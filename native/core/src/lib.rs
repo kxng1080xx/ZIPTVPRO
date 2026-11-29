@@ -20,6 +20,7 @@ mod xtream;
 
 pub use cast::{CastDevice, CastStatus, Caster};
 pub use lan::LanServer;
+pub use stream::SourceProbe;
 pub use cloud::{Cloud, CloudPlaylist, DeviceState, PairedDevice, VpnConfig, WatchContent, WatchState};
 pub use recorder::{Recorder, Recording, RecordingStatus};
 pub use tmdb::{CastMember, Meta, RelatedTitle, Tmdb};
@@ -927,4 +928,174 @@ pub fn qr_code(text: String) -> Option<QrCode> {
     let q = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::M).ok()?;
     let size = q.width() as u32;
     Some(QrCode { size, modules: q.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect() })
+}
+
+// ---------------------------------------------------------------- adaptive source lineup
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct SourceCandidate {
+    pub url: String,
+    pub height: u32,
+    /// 2 = preferred audio language, 1 = unspecified, 0 = other language.
+    pub lang_tier: u8,
+    /// Format richness score (Dolby Vision / HDR10+ / HDR10 / HEVC / Atmos) for tie-breaking within a rung.
+    pub format_score: u32,
+    /// Known file size in bytes (from release label or probe Content-Range), 0 = unknown.
+    pub size_bytes: u64,
+    /// Declared HLS master variant bandwidth in bps, 0 = unknown.
+    pub declared_bps: u64,
+    /// Measured download throughput for this host in bps (0 = not probed yet).
+    pub probed_bps: u64,
+    /// -1 = failed probe, 0 = unprobed, 1 = verified reachable.
+    pub probe_state: i8,
+    pub is_provider: bool,
+    /// Original discovery/scraper priority index (lower = higher priority).
+    pub order: u32,
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct RankedSource {
+    pub url: String,
+    /// Estimated sustained bitrate required (with 25% headroom) in bits/sec.
+    pub required_bps: u64,
+    /// True when probed/rolling bandwidth indicates this link can play without buffering.
+    pub sustainable: bool,
+}
+
+/// Estimates the sustained network bitrate (with 25% safety headroom) required to play `c` smoothly.
+pub fn estimate_required_bps(c: &SourceCandidate, duration_secs: u32) -> u64 {
+    if c.declared_bps > 0 {
+        return (c.declared_bps.saturating_mul(5) / 4).max(800_000);
+    }
+    if c.size_bytes > 0 {
+        let dur = if duration_secs >= 180 { duration_secs as u64 } else { 6_000 };
+        let raw = c.size_bytes.saturating_mul(8) / dur;
+        return (raw.saturating_mul(5) / 4).clamp(800_000, 120_000_000);
+    }
+    match c.height {
+        2160.. => 20_000_000,
+        1440..=2159 => 11_000_000,
+        1080..=1439 => 6_500_000,
+        720..=1079 => 3_000_000,
+        1..=719 => 1_500_000,
+        0 => 5_000_000,
+    }
+}
+
+fn quality_rung(height: u32, screen_4k: bool) -> u8 {
+    if screen_4k && height >= 2160 {
+        0
+    } else if (1080..2160).contains(&height) {
+        1
+    } else if (720..1080).contains(&height) {
+        2
+    } else if height >= 2160 {
+        3
+    } else if height == 0 {
+        4
+    } else {
+        5
+    }
+}
+
+/// Ranks every candidate (provider copies + scraped sources in one unified pool) for Auto playback:
+/// reachable links first, preferred audio language first, screen-capped highest resolution first,
+/// then bandwidth sustainability on that host, format richness, and discovery priority.
+#[uniffi::export]
+pub fn lineup_sources(
+    candidates: Vec<SourceCandidate>,
+    screen_4k: bool,
+    duration_secs: u32,
+    bandwidth_bps: u64,
+) -> Vec<RankedSource> {
+    let mut decorated: Vec<(SourceCandidate, u64, u8)> = candidates
+        .into_iter()
+        .map(|c| {
+            let req = estimate_required_bps(&c, duration_secs);
+            let eff_bps = if c.probed_bps > 0 { c.probed_bps } else { bandwidth_bps };
+            // 2 = measured fast enough, 1 = speed not measured yet, 0 = measured slower than required bitrate
+            let speed_fit = if eff_bps == 0 { 1 } else if eff_bps >= req { 2 } else { 0 };
+            (c, req, speed_fit)
+        })
+        .collect();
+
+    decorated.sort_by(|(a, _, fit_a), (b, _, fit_b)| {
+        let alive_a = a.probe_state >= 0;
+        let alive_b = b.probe_state >= 0;
+        alive_b
+            .cmp(&alive_a)
+            .then_with(|| b.lang_tier.cmp(&a.lang_tier))
+            .then_with(|| quality_rung(a.height, screen_4k).cmp(&quality_rung(b.height, screen_4k)))
+            .then_with(|| fit_b.cmp(fit_a))
+            .then_with(|| b.probe_state.cmp(&a.probe_state))
+            .then_with(|| b.height.cmp(&a.height))
+            .then_with(|| b.format_score.cmp(&a.format_score))
+            .then_with(|| a.order.cmp(&b.order))
+    });
+
+    decorated
+        .into_iter()
+        .map(|(c, req, fit)| RankedSource {
+            url: c.url,
+            required_bps: req,
+            sustainable: fit != 0 && c.probe_state >= 0,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod lineup_tests {
+    use super::*;
+
+    fn cand(url: &str, height: u32, lang_tier: u8, is_provider: bool, order: u32) -> SourceCandidate {
+        SourceCandidate {
+            url: url.into(),
+            height,
+            lang_tier,
+            format_score: 0,
+            size_bytes: 0,
+            declared_bps: 0,
+            probed_bps: 0,
+            probe_state: 0,
+            is_provider,
+            order,
+        }
+    }
+
+    #[test]
+    fn provider_is_treated_as_just_another_source_and_screen_cap_applies() {
+        let items = vec![
+            cand("provider-1080", 1080, 2, true, 0),
+            cand("scraper-4k", 2160, 2, false, 1),
+            cand("scraper-720", 720, 2, false, 2),
+            cand("hindi-4k", 2160, 0, false, 3),
+        ];
+        let on_4k: Vec<String> = lineup_sources(items.clone(), true, 7200, 0).into_iter().map(|r| r.url).collect();
+        assert_eq!(on_4k, vec!["scraper-4k", "provider-1080", "scraper-720", "hindi-4k"]);
+
+        let on_hd: Vec<String> = lineup_sources(items, false, 7200, 0).into_iter().map(|r| r.url).collect();
+        assert_eq!(on_hd, vec!["provider-1080", "scraper-720", "scraper-4k", "hindi-4k"]);
+    }
+
+    #[test]
+    fn within_same_quality_tier_sustainable_probed_host_wins_and_dead_sinks() {
+        let mut slow_remux = cand("remux-4k", 2160, 2, false, 0);
+        slow_remux.size_bytes = 36_000_000_000; // 36 GB over 2h = 40 Mbps raw -> 50 Mbps required
+        slow_remux.probed_bps = 18_000_000;
+        slow_remux.probe_state = 1;
+
+        let mut fast_webdl = cand("webdl-4k", 2160, 2, false, 1);
+        fast_webdl.size_bytes = 9_000_000_000; // 9 GB over 2h = 10 Mbps raw -> 12.5 Mbps required
+        fast_webdl.probed_bps = 25_000_000;
+        fast_webdl.probe_state = 1;
+
+        let mut dead_4k = cand("dead-4k", 2160, 2, true, 2);
+        dead_4k.probe_state = -1;
+
+        let ranked = lineup_sources(vec![slow_remux, fast_webdl, dead_4k], true, 7200, 0);
+        assert_eq!(ranked.iter().map(|r| r.url.as_str()).collect::<Vec<_>>(), vec!["webdl-4k", "remux-4k", "dead-4k"]);
+        assert!(ranked[0].sustainable);
+        assert!(!ranked[1].sustainable);
+        assert!(!ranked[2].sustainable);
+    }
 }

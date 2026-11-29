@@ -59,6 +59,22 @@ interface VideoPlayer {
     fun subtitleTrack(): Int = -1
     /** Adds a subtitle file (http URL) to what's playing; [select] turns it on. */
     fun addSubtitle(url: String, select: Boolean) {}
+    /**
+     * Cross-cuts to [url] (another quality rung of the same movie/episode): pre-buffers a muted standby decoder
+     * slightly ahead on desktop (or pre-warms the upstream stream on Android's hardware SurfaceView), verifies
+     * duration compatibility within [maxDurationDiffMs] so Extended/Director's Cuts don't jump mid-scene, and swaps.
+     */
+    fun switchSeamless(
+        url: String,
+        subtitles: List<Pair<String, Boolean>> = emptyList(),
+        maxDurationDiffMs: Long = 20_000L,
+        urgent: Boolean = false,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        play(url, positionMs())
+        subtitles.forEach { (u, sel) -> addSubtitle(u, sel) }
+        onResult(true)
+    }
     /** 0..100 */
     var volume: Int
     var muted: Boolean

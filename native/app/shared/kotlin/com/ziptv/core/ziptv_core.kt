@@ -943,6 +943,12 @@ internal open class UniffiVTableCallbackInterfaceSyncListener(
 
 
 
+
+
+
+
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -961,6 +967,8 @@ internal interface IntegrityCheckingUniffiLib : Library {
     fun uniffi_ziptv_core_checksum_func_check_update(
 ): Short
 fun uniffi_ziptv_core_checksum_func_clean_name(
+): Short
+fun uniffi_ziptv_core_checksum_func_lineup_sources(
 ): Short
 fun uniffi_ziptv_core_checksum_func_qr_code(
 ): Short
@@ -1030,6 +1038,8 @@ fun uniffi_ziptv_core_checksum_method_lanserver_base_url(
 ): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_port(
 ): Short
+fun uniffi_ziptv_core_checksum_method_lanserver_probe_source(
+): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_set_provider(
 ): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_set_recorder(
@@ -1037,6 +1047,8 @@ fun uniffi_ziptv_core_checksum_method_lanserver_set_recorder(
 fun uniffi_ziptv_core_checksum_method_lanserver_set_tmdb(
 ): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_share_link(
+): Short
+fun uniffi_ziptv_core_checksum_method_lanserver_throughput_bps(
 ): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_tv_url(
 ): Short
@@ -1294,6 +1306,8 @@ fun uniffi_ziptv_core_fn_method_lanserver_base_url(`ptr`: Pointer,`peer`: RustBu
 ): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_method_lanserver_port(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Short
+fun uniffi_ziptv_core_fn_method_lanserver_probe_source(`ptr`: Pointer,`url`: RustBuffer.ByValue,`headers`: RustBuffer.ByValue,`probeBytes`: Int,`timeoutMs`: Int,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_method_lanserver_set_provider(`ptr`: Pointer,`provider`: RustBuffer.ByValue,`user`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 fun uniffi_ziptv_core_fn_method_lanserver_set_recorder(`ptr`: Pointer,`recorder`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1302,6 +1316,8 @@ fun uniffi_ziptv_core_fn_method_lanserver_set_tmdb(`ptr`: Pointer,`tmdb`: RustBu
 ): Unit
 fun uniffi_ziptv_core_fn_method_lanserver_share_link(`ptr`: Pointer,`tunnelUrl`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_ziptv_core_fn_method_lanserver_throughput_bps(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): Long
 fun uniffi_ziptv_core_fn_method_lanserver_tv_url(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_clone_provider(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
@@ -1429,6 +1445,8 @@ fun uniffi_ziptv_core_fn_init_callback_vtable_synclistener(`vtable`: UniffiVTabl
 fun uniffi_ziptv_core_fn_func_check_update(`current`: RustBuffer.ByValue,`platform`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_func_clean_name(`raw`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_ziptv_core_fn_func_lineup_sources(`candidates`: RustBuffer.ByValue,`screen4k`: Byte,`durationSecs`: Int,`bandwidthBps`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_func_qr_code(`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1564,6 +1582,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_func_clean_name() != 42609.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_ziptv_core_checksum_func_lineup_sources() != 40282.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ziptv_core_checksum_func_qr_code() != 21886.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1666,6 +1687,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_port() != 8267.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_ziptv_core_checksum_method_lanserver_probe_source() != 25309.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_set_provider() != 63390.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1676,6 +1700,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_share_link() != 36472.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_method_lanserver_throughput_bps() != 20259.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_tv_url() != 63219.toShort()) {
@@ -2024,6 +2051,52 @@ private class JavaLangRefCleanable(
     val cleanable: java.lang.ref.Cleaner.Cleanable
 ) : UniffiCleaner.Cleanable {
     override fun clean() = cleanable.clean()
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterUByte: FfiConverter<UByte, Byte> {
+    override fun lift(value: Byte): UByte {
+        return value.toUByte()
+    }
+
+    override fun read(buf: ByteBuffer): UByte {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: UByte): Byte {
+        return value.toByte()
+    }
+
+    override fun allocationSize(value: UByte) = 1UL
+
+    override fun write(value: UByte, buf: ByteBuffer) {
+        buf.put(value.toByte())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterByte: FfiConverter<Byte, Byte> {
+    override fun lift(value: Byte): Byte {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Byte {
+        return buf.get()
+    }
+
+    override fun lower(value: Byte): Byte {
+        return value
+    }
+
+    override fun allocationSize(value: Byte) = 1UL
+
+    override fun write(value: Byte, buf: ByteBuffer) {
+        buf.put(value)
+    }
 }
 
 /**
@@ -3588,6 +3661,12 @@ public interface LanServerInterface {
     fun `port`(): kotlin.UShort
     
     /**
+     * Probes a candidate stream URL (`headers` = newline-separated `"Name: value"` lines) for reachability,
+     * total byte size, and sustained host throughput.
+     */
+    fun `probeSource`(`url`: kotlin.String, `headers`: kotlin.String, `probeBytes`: kotlin.UInt, `timeoutMs`: kotlin.UInt): SourceProbe
+    
+    /**
      * The active playlist: its catalog, the user's progress/favorites, its display name.
      */
     fun `setProvider`(`provider`: Provider?, `user`: UserStore?, `name`: kotlin.String)
@@ -3606,6 +3685,11 @@ public interface LanServerInterface {
      * The link to open away from home: the tunnel's public URL plus this launch's share token.
      */
     fun `shareLink`(`tunnelUrl`: kotlin.String): kotlin.String
+    
+    /**
+     * Rolling download throughput measured across proxied VOD and HLS segments (bits/sec, 0 = idle).
+     */
+    fun `throughputBps`(): kotlin.ULong
     
     /**
      * The address to type into the TV's browser.
@@ -3739,6 +3823,22 @@ open class LanServer: Disposable, AutoCloseable, LanServerInterface
 
     
     /**
+     * Probes a candidate stream URL (`headers` = newline-separated `"Name: value"` lines) for reachability,
+     * total byte size, and sustained host throughput.
+     */override fun `probeSource`(`url`: kotlin.String, `headers`: kotlin.String, `probeBytes`: kotlin.UInt, `timeoutMs`: kotlin.UInt): SourceProbe {
+            return FfiConverterTypeSourceProbe.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_lanserver_probe_source(
+        it, FfiConverterString.lower(`url`),FfiConverterString.lower(`headers`),FfiConverterUInt.lower(`probeBytes`),FfiConverterUInt.lower(`timeoutMs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * The active playlist: its catalog, the user's progress/favorites, its display name.
      */override fun `setProvider`(`provider`: Provider?, `user`: UserStore?, `name`: kotlin.String)
         = 
@@ -3788,6 +3888,21 @@ open class LanServer: Disposable, AutoCloseable, LanServerInterface
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_lanserver_share_link(
         it, FfiConverterString.lower(`tunnelUrl`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Rolling download throughput measured across proxied VOD and HLS segments (bits/sec, 0 = idle).
+     */override fun `throughputBps`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_lanserver_throughput_bps(
+        it, _status)
 }
     }
     )
@@ -6321,6 +6436,48 @@ public object FfiConverterTypeQrCode: FfiConverterRustBuffer<QrCode> {
 
 
 
+data class RankedSource (
+    var `url`: kotlin.String, 
+    /**
+     * Estimated sustained bitrate required (with 25% headroom) in bits/sec.
+     */
+    var `requiredBps`: kotlin.ULong, 
+    /**
+     * True when probed/rolling bandwidth indicates this link can play without buffering.
+     */
+    var `sustainable`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRankedSource: FfiConverterRustBuffer<RankedSource> {
+    override fun read(buf: ByteBuffer): RankedSource {
+        return RankedSource(
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RankedSource) = (
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterULong.allocationSize(value.`requiredBps`) +
+            FfiConverterBoolean.allocationSize(value.`sustainable`)
+    )
+
+    override fun write(value: RankedSource, buf: ByteBuffer) {
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterULong.write(value.`requiredBps`, buf)
+            FfiConverterBoolean.write(value.`sustainable`, buf)
+    }
+}
+
+
+
 data class Recording (
     var `id`: kotlin.String, 
     var `title`: kotlin.String, 
@@ -6542,6 +6699,142 @@ public object FfiConverterTypeSeries: FfiConverterRustBuffer<Series> {
             FfiConverterFloat.write(value.`rating`, buf)
             FfiConverterOptionalString.write(value.`year`, buf)
             FfiConverterLong.write(value.`added`, buf)
+    }
+}
+
+
+
+data class SourceCandidate (
+    var `url`: kotlin.String, 
+    var `height`: kotlin.UInt, 
+    /**
+     * 2 = preferred audio language, 1 = unspecified, 0 = other language.
+     */
+    var `langTier`: kotlin.UByte, 
+    /**
+     * Format richness score (Dolby Vision / HDR10+ / HDR10 / HEVC / Atmos) for tie-breaking within a rung.
+     */
+    var `formatScore`: kotlin.UInt, 
+    /**
+     * Known file size in bytes (from release label or probe Content-Range), 0 = unknown.
+     */
+    var `sizeBytes`: kotlin.ULong, 
+    /**
+     * Declared HLS master variant bandwidth in bps, 0 = unknown.
+     */
+    var `declaredBps`: kotlin.ULong, 
+    /**
+     * Measured download throughput for this host in bps (0 = not probed yet).
+     */
+    var `probedBps`: kotlin.ULong, 
+    /**
+     * -1 = failed probe, 0 = unprobed, 1 = verified reachable.
+     */
+    var `probeState`: kotlin.Byte, 
+    var `isProvider`: kotlin.Boolean, 
+    /**
+     * Original discovery/scraper priority index (lower = higher priority).
+     */
+    var `order`: kotlin.UInt
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSourceCandidate: FfiConverterRustBuffer<SourceCandidate> {
+    override fun read(buf: ByteBuffer): SourceCandidate {
+        return SourceCandidate(
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterByte.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SourceCandidate) = (
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterUInt.allocationSize(value.`height`) +
+            FfiConverterUByte.allocationSize(value.`langTier`) +
+            FfiConverterUInt.allocationSize(value.`formatScore`) +
+            FfiConverterULong.allocationSize(value.`sizeBytes`) +
+            FfiConverterULong.allocationSize(value.`declaredBps`) +
+            FfiConverterULong.allocationSize(value.`probedBps`) +
+            FfiConverterByte.allocationSize(value.`probeState`) +
+            FfiConverterBoolean.allocationSize(value.`isProvider`) +
+            FfiConverterUInt.allocationSize(value.`order`)
+    )
+
+    override fun write(value: SourceCandidate, buf: ByteBuffer) {
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterUInt.write(value.`height`, buf)
+            FfiConverterUByte.write(value.`langTier`, buf)
+            FfiConverterUInt.write(value.`formatScore`, buf)
+            FfiConverterULong.write(value.`sizeBytes`, buf)
+            FfiConverterULong.write(value.`declaredBps`, buf)
+            FfiConverterULong.write(value.`probedBps`, buf)
+            FfiConverterByte.write(value.`probeState`, buf)
+            FfiConverterBoolean.write(value.`isProvider`, buf)
+            FfiConverterUInt.write(value.`order`, buf)
+    }
+}
+
+
+
+/**
+ * Result of probing a candidate stream URL from the details page or before an ABR upgrade.
+ */
+data class SourceProbe (
+    var `ok`: kotlin.Boolean, 
+    var `bps`: kotlin.ULong, 
+    var `totalBytes`: kotlin.ULong, 
+    var `isHls`: kotlin.Boolean, 
+    var `maxHeight`: kotlin.UInt, 
+    var `declaredBps`: kotlin.ULong
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSourceProbe: FfiConverterRustBuffer<SourceProbe> {
+    override fun read(buf: ByteBuffer): SourceProbe {
+        return SourceProbe(
+            FfiConverterBoolean.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SourceProbe) = (
+            FfiConverterBoolean.allocationSize(value.`ok`) +
+            FfiConverterULong.allocationSize(value.`bps`) +
+            FfiConverterULong.allocationSize(value.`totalBytes`) +
+            FfiConverterBoolean.allocationSize(value.`isHls`) +
+            FfiConverterUInt.allocationSize(value.`maxHeight`) +
+            FfiConverterULong.allocationSize(value.`declaredBps`)
+    )
+
+    override fun write(value: SourceProbe, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`ok`, buf)
+            FfiConverterULong.write(value.`bps`, buf)
+            FfiConverterULong.write(value.`totalBytes`, buf)
+            FfiConverterBoolean.write(value.`isHls`, buf)
+            FfiConverterUInt.write(value.`maxHeight`, buf)
+            FfiConverterULong.write(value.`declaredBps`, buf)
     }
 }
 
@@ -7808,6 +8101,34 @@ public object FfiConverterSequenceTypeProgramme: FfiConverterRustBuffer<List<Pro
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeRankedSource: FfiConverterRustBuffer<List<RankedSource>> {
+    override fun read(buf: ByteBuffer): List<RankedSource> {
+        val len = buf.getInt()
+        return List<RankedSource>(len) {
+            FfiConverterTypeRankedSource.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RankedSource>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRankedSource.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RankedSource>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRankedSource.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeRecording: FfiConverterRustBuffer<List<Recording>> {
     override fun read(buf: ByteBuffer): List<Recording> {
         val len = buf.getInt()
@@ -7920,6 +8241,34 @@ public object FfiConverterSequenceTypeSeries: FfiConverterRustBuffer<List<Series
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeSourceCandidate: FfiConverterRustBuffer<List<SourceCandidate>> {
+    override fun read(buf: ByteBuffer): List<SourceCandidate> {
+        val len = buf.getInt()
+        return List<SourceCandidate>(len) {
+            FfiConverterTypeSourceCandidate.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SourceCandidate>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSourceCandidate.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SourceCandidate>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSourceCandidate.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeWatchProgress: FfiConverterRustBuffer<List<WatchProgress>> {
     override fun read(buf: ByteBuffer): List<WatchProgress> {
         val len = buf.getInt()
@@ -8016,6 +8365,20 @@ public object FfiConverterSequenceOptionalString: FfiConverterRustBuffer<List<ko
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_ziptv_core_fn_func_clean_name(
         FfiConverterString.lower(`raw`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Ranks every candidate (provider copies + scraped sources in one unified pool) for Auto playback:
+         * reachable links first, preferred audio language first, screen-capped highest resolution first,
+         * then bandwidth sustainability on that host, format richness, and discovery priority.
+         */ fun `lineupSources`(`candidates`: List<SourceCandidate>, `screen4k`: kotlin.Boolean, `durationSecs`: kotlin.UInt, `bandwidthBps`: kotlin.ULong): List<RankedSource> {
+            return FfiConverterSequenceTypeRankedSource.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_func_lineup_sources(
+        FfiConverterSequenceTypeSourceCandidate.lower(`candidates`),FfiConverterBoolean.lower(`screen4k`),FfiConverterUInt.lower(`durationSecs`),FfiConverterULong.lower(`bandwidthBps`),_status)
 }
     )
     }

@@ -55,10 +55,26 @@ data class SourceLink(
     val langs: Set<String> = emptySet(),
     val formats: List<String> = emptyList(),
     val fileSize: String? = null,
+    val isProvider: Boolean = false,
+    val heightAdvertised: Boolean = true,
+    val sizeBytes: Long = 0L,
+    val declaredBps: Long = 0L,
+    val probedBps: Long = 0L,
+    /** -1 = failed probe, 0 = unprobed, 1 = verified reachable. */
+    val probeState: Int = 0,
+    val requiredBps: Long = 0L,
+    val sustainable: Boolean = true,
 ) {
-    /** 2 = has [lang], 1 = doesn't say, 0 = other languages only. */
-    fun langTier(lang: String) = when { lang in langs -> 2; langs.isEmpty() -> 1; else -> 0 }
+    /** 2 = has [lang] (or untagged copy from the user's own IPTV provider), 1 = doesn't say, 0 = other languages only. */
+    fun langTier(lang: String) = when {
+        lang in langs -> 2
+        isProvider && langs.isEmpty() -> 2
+        langs.isEmpty() -> 1
+        else -> 0
+    }
     val is4k get() = height >= 2160
+    /** Scraper/provider family key ("4KHDHub", "Movy", "Your provider") for preferring same-cut rungs during ABR. */
+    val family get() = source.substringBefore(" ·").trim()
 }
 
 object Sources {
@@ -107,14 +123,62 @@ object Sources {
         .filter { r -> r.url.startsWith("http") && r.infoHash == null }
         .map { r ->
             val audio = AUDIO.find(listOfNotNull(r.name, r.title, r.language).joinToString(" "))?.value?.uppercase()
-            SourceLink(r.url, r.headers.orEmpty(), CinemaKit.qualityNum(listOfNotNull(r.quality, r.title, r.name).joinToString(" ")),
+            val (_, gb) = CinemaKit.parseSize(r.size.orEmpty())
+            val h = CinemaKit.qualityNum(listOfNotNull(r.quality, r.title, r.name).joinToString(" "))
+            SourceLink(
+                r.url, r.headers.orEmpty(), h,
                 listOfNotNull(name.substringAfter("· ").trim(), audio).joinToString(" · "),
                 audio = if (anime) animeAudio(r) else null,
                 subtitles = r.subtitles.orEmpty().map { s -> subFile(s) },
                 formats = SourceFormat.parse(listOfNotNull(r.formatText ?: r.title, r.name, r.quality).joinToString(" ")),
                 fileSize = r.size?.trim()?.takeIf { it.isNotEmpty() },
-                langs = SourceLanguage.parse(listOfNotNull(r.language, r.name, r.title).joinToString(" ")).codes)
+                langs = SourceLanguage.parse(listOfNotNull(r.language, r.name, r.title).joinToString(" ")).codes,
+                heightAdvertised = h > 0,
+                sizeBytes = if (gb > 0.0) (gb * 1_073_741_824.0).toLong() else 0L,
+            )
         }
+
+    private val PROVIDER_TAG = Regex(
+        """^\s*(?:\[\s*([a-z]{2,6})\s*]|\|\s*([a-z]{2,6})\s*\||([a-z]{2,6})\s*(?::|\s-\s))\s*""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun providerLangs(rawTitle: String): Set<String> {
+        val out = LinkedHashSet(SourceLanguage.parse(rawTitle).codes)
+        val tag = PROVIDER_TAG.find(rawTitle)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.lowercase()
+        when (tag) {
+            "en", "eng", "us", "usa", "uk", "ca" -> out += "en"
+            "fr", "fre", "fra", "vf", "vff", "vfq", "vostfr" -> out += "fr"
+            "es", "esp", "lat", "latam" -> out += "es"
+            "pt", "por", "br", "ptbr" -> out += "pt"
+            "de", "ger", "deu" -> out += "de"
+            "it", "ita" -> out += "it"
+            "ru", "rus" -> out += "ru"
+            "ar", "ara" -> out += "ar"
+            "tr", "tur" -> out += "tr"
+            "nl", "nld", "dut" -> out += "nl"
+            "pl", "pol" -> out += "pl"
+            "hi", "hin" -> out += "hi"
+        }
+        return out
+    }
+
+    /** Wraps an IPTV provider VOD copy as a normal [SourceLink] so Auto ranks provider + scrapers in one unified pool. */
+    fun providerLink(url: String, rawTitle: String, label: String = "Your provider"): SourceLink {
+        val advertised = SourceFormat.nameHeight(rawTitle)
+        // Standard Xtream VOD without an explicit 4K/720p/SD tag is typically 1080p, so place it in the 1080p rung.
+        val height = if (advertised > 0) advertised else 1080
+        return SourceLink(
+            url = url,
+            headers = emptyMap(),
+            height = height,
+            source = label,
+            formats = SourceFormat.parse(rawTitle),
+            langs = providerLangs(rawTitle),
+            isProvider = true,
+            heightAdvertised = advertised > 0,
+        )
+    }
 
     /** CinemaOS's anime audio label: "Japanese (Sub)", "English (Dub)", "Hindi (Dub)"… null = can't tell. */
     private fun animeAudio(r: PluginRuntimeResult): String? {
@@ -177,12 +241,78 @@ object Sources {
     }
 
     /**
-     * Best first. A 4K screen gets 4K, then 1080p, 720p…; anything else gets 1080p first and 4K only
-     * after 720p (big files for no visible gain). Same quality keeps the sources' priority order.
+     * Best first via the Rust core's `lineupSources` engine (with a pure-Kotlin mirror fallback for unit tests
+     * running without the native library): reachable links first, chosen audio language first, screen-capped
+     * highest quality first (4K on 4K screens, 1080p on HD screens), then host sustainability & format richness.
      */
-    fun ranked(links: List<SourceLink>, screen4k: Boolean, lang: String = "en"): List<SourceLink> = links.sortedWith(
-        // The chosen audio language first (a 4K copy in another language is no use), then quality.
-        compareByDescending<SourceLink> { it.langTier(lang) }.thenBy { l -> quality(l, screen4k) })
+    fun ranked(
+        links: List<SourceLink>,
+        screen4k: Boolean,
+        lang: String = "en",
+        durationSecs: Int = 0,
+        bandwidthBps: Long = 0L,
+    ): List<SourceLink> {
+        if (links.isEmpty()) return emptyList()
+        val unique = links.distinctBy { it.url }
+        val byUrl = unique.associateBy { it.url }
+        val candidates = unique.mapIndexed { idx, l ->
+            com.ziptv.core.SourceCandidate(
+                url = l.url,
+                height = l.height.coerceAtLeast(0).toUInt(),
+                langTier = l.langTier(lang).toUByte(),
+                formatScore = SourceFormat.score(l.formats).toUInt(),
+                sizeBytes = l.sizeBytes.coerceAtLeast(0L).toULong(),
+                declaredBps = l.declaredBps.coerceAtLeast(0L).toULong(),
+                probedBps = l.probedBps.coerceAtLeast(0L).toULong(),
+                probeState = l.probeState.coerceIn(-1, 1).toByte(),
+                isProvider = l.isProvider,
+                order = idx.toUInt(),
+            )
+        }
+        val rustRanked = runCatching {
+            com.ziptv.core.lineupSources(
+                candidates,
+                screen4k,
+                durationSecs.coerceAtLeast(0).toUInt(),
+                bandwidthBps.coerceAtLeast(0L).toULong(),
+            )
+        }.getOrNull()
+        if (rustRanked != null) {
+            return rustRanked.mapNotNull { r ->
+                byUrl[r.url]?.copy(requiredBps = r.requiredBps.toLong(), sustainable = r.sustainable)
+            }
+        }
+        return unique.map { l ->
+            val req = defaultRequiredBps(l, durationSecs)
+            val eff = if (l.probedBps > 0L) l.probedBps else bandwidthBps
+            val fit = if (eff <= 0L) 1 else if (eff >= req) 2 else 0
+            Triple(l.copy(requiredBps = req, sustainable = fit != 0 && l.probeState >= 0), fit, SourceFormat.score(l.formats))
+        }.sortedWith(
+            compareByDescending<Triple<SourceLink, Int, Int>> { it.first.probeState >= 0 }
+                .thenByDescending { it.first.langTier(lang) }
+                .thenBy { quality(it.first, screen4k) }
+                .thenByDescending { it.second }
+                .thenByDescending { it.first.probeState }
+                .thenByDescending { it.first.height }
+                .thenByDescending { it.third }
+        ).map { it.first }
+    }
+
+    private fun defaultRequiredBps(l: SourceLink, durationSecs: Int): Long {
+        if (l.declaredBps > 0L) return (l.declaredBps * 5L / 4L).coerceAtLeast(800_000L)
+        if (l.sizeBytes > 0L) {
+            val dur = if (durationSecs >= 180) durationSecs.toLong() else 6_000L
+            return ((l.sizeBytes * 8L / dur) * 5L / 4L).coerceIn(800_000L, 120_000_000L)
+        }
+        return when {
+            l.height >= 2160 -> 20_000_000L
+            l.height >= 1440 -> 11_000_000L
+            l.height >= 1080 -> 6_500_000L
+            l.height >= 720 -> 3_000_000L
+            l.height > 0 -> 1_500_000L
+            else -> 5_000_000L
+        }
+    }
 
     private fun quality(l: SourceLink, screen4k: Boolean): Int {
         val h = l.height

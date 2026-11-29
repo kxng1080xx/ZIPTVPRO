@@ -63,6 +63,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -431,10 +432,10 @@ private fun MovieDetail(model: AppModel, m: Movie, onBack: () -> Unit) {
     val is4k = { v: Movie -> qualityBadge(v.name) == "4K" }
     val started = model.userVersion.let { versions.firstOrNull { model.user?.progress("movie:${it.streamId}") != null } }
     val pick = started ?: if (model.platform.screen4k) versions.firstOrNull(is4k) ?: m else versions.firstOrNull { !is4k(it) } ?: m
-    val sources by key(lib, m.streamId) {
+    // Start searching, probing, and Rust-ranking all sources (provider copies + scrapers) as soon as Details opens.
+    val sources by key(lib, m.streamId, versions) {
         produceState(emptyList<SourceLink>()) {
-            val query = model.moviePlayable(lib, m).source ?: return@produceState
-            runCatching { model.sourceSearch(query) }.getOrNull()?.found?.collect { value = it }
+            model.prepareLineup(model.moviePlayable(lib, pick, versions)).ranked.collect { value = it }
         }
     }
     val badges = remember(versions, sources) { SourceFormat.detailBadges(versions.map { it.name }, sources) }
@@ -442,7 +443,7 @@ private fun MovieDetail(model: AppModel, m: Movie, onBack: () -> Unit) {
     val fav = model.userVersion.let { model.isFavorite(ContentKind.MOVIE, m.streamId) }
     fun play(fromStart: Boolean) {
         if (fromStart) model.user?.removeProgress("movie:${pick.streamId}")
-        model.play(model.moviePlayable(lib, pick), true)
+        model.play(model.moviePlayable(lib, pick, versions), true)
     }
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
     DetailBackdrop(model, ContentKind.MOVIE, m.name, m.year, m.poster)
@@ -582,21 +583,24 @@ private fun EpisodesScreen(model: AppModel, series: Series, onBack: () -> Unit) 
     // Never look up null: a TreeMap throws on it, and season is null on the first frame.
     val current = seasons?.let { season ?: it.firstKey() }
     val shown = seasons?.let { it[current] ?: it.values.first() }
-    val probeTarget = model.userVersion.let {
-        val pick = shown?.let { list ->
+    val probeEp = model.userVersion.let {
+        shown?.let { list ->
             list.filter { model.user?.progress("episode:${it.id}") != null }
                 .maxByOrNull { model.user?.progress("episode:${it.id}")?.updatedAt ?: 0 } ?: list.firstOrNull()
         }
-        (pick?.season?.toInt() ?: 1) to (pick?.number?.toInt() ?: 1)
     }
-    val sources by key(lib, series.seriesId, probeTarget) {
+    val sources by key(lib, series.seriesId, probeEp?.id ?: current) {
         produceState(emptyList<SourceLink>()) {
-            val query = SourceQuery(
-                series.name, series.year, series = true,
-                season = probeTarget.first, episode = probeTarget.second,
-                imdb = Extras.imdbOf(series.seriesId),
-            )
-            runCatching { model.sourceSearch(query) }.getOrNull()?.found?.collect { value = it }
+            val playable = if (probeEp != null) {
+                model.episodePlayable(lib, series.name, series.seriesId, series.year, series.cover, probeEp, episodeTitle(probeEp.title, series.name, probeEp.number.toInt()))
+            } else {
+                Playable(
+                    series.name, series.year.orEmpty(), series.seriesId, PlayKind.Episode, series.seriesId, series.cover,
+                    seriesId = series.seriesId,
+                    source = SourceQuery(series.name, series.year, series = true, season = 1, episode = 1, imdb = Extras.imdbOf(series.seriesId)),
+                )
+            }
+            model.prepareLineup(playable).ranked.collect { value = it }
         }
     }
     val badges = remember(rawNames, sources) { SourceFormat.detailBadges(rawNames, sources) }
@@ -697,8 +701,15 @@ private fun EpisodeRow(model: AppModel, series: Series, e: Episode, modifier: Mo
     val title = episodeTitle(e.title, series.name, e.number.toInt())
     val wide = LocalWide.current
     val done = prog != null && prog.durationMs > 0 && prog.positionMs > prog.durationMs * 0.92
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(focused, e.id) {
+        if (focused) {
+            delay(400) // warm the lineup while the user rests on an episode row before pressing OK
+            model.prepareLineup(model.episodePlayable(lib, series.name, series.seriesId, series.year, series.cover, e, title))
+        }
+    }
     Row(
-        modifier.fillMaxWidth().focusRing(RoundedCornerShape(14.dp), lift = 1.01f)
+        modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.focusRing(RoundedCornerShape(14.dp), lift = 1.01f)
             .clip(RoundedCornerShape(14.dp)).background(Z.surface)
             .clickable {
                 model.play(model.episodePlayable(lib, series.name, series.seriesId, series.year, series.cover, e, title), full = true)

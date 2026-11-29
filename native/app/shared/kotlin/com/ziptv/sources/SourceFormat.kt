@@ -63,18 +63,34 @@ internal object SourceFormat {
         }
     }
 
-    private fun nameHeight(name: String): Int = when {
+    fun nameHeight(name: String): Int = when {
         Regex("""\b(4K|UHD|2160P?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(name) -> 2160
         Regex("""\b(QHD|1440P)\b""", RegexOption.IGNORE_CASE).containsMatchIn(name) -> 1440
-        Regex("""\b(FHD|1080P?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(name) -> 1080
+        Regex("""\b(FHD|1080[PI]?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(name) -> 1080
         Regex("""\b(HD|720P?)\b""", RegexOption.IGNORE_CASE).containsMatchIn(name) -> 720
+        Regex("""\b(SD|480P?|576P?|CAM|HDTS)\b""", RegexOption.IGNORE_CASE).containsMatchIn(name) -> 480
         else -> CinemaKit.qualityNum(name)
+    }
+
+    /** Richness score for tie-breaking two candidates of the same resolution rung in Rust's `lineup_sources`. */
+    fun score(formats: Collection<String>): Int = formats.sumOf {
+        when (it) {
+            "Dolby Vision" -> 12
+            "HDR10+" -> 10
+            "HDR10", "HDR", "HLG" -> 8
+            "HEVC", "AV1", "VVC" -> 5
+            "Atmos", "DTS:X" -> 4
+            "TrueHD", "DTS-HD MA" -> 3
+            "10-bit", "DD+", "DD", "DTS-HD", "DTS" -> 2
+            "7.1", "5.1" -> 1
+            else -> 0
+        }
     }
 
     /** Resolution + video/HDR/audio format badges advertised across provider copies and built-in sources. */
     fun detailBadges(names: Collection<String>, sources: Collection<SourceLink>): List<String> {
         val maxHeight = maxOf(
-            sources.maxOfOrNull { it.height } ?: 0,
+            sources.filter { it.heightAdvertised }.maxOfOrNull { it.height } ?: 0,
             names.maxOfOrNull(::nameHeight) ?: 0,
         )
         val res = when {

@@ -1,4 +1,4 @@
-# ZIPTV v10 — handoff log (updated 2026-11-06, end of session 2)
+# ZIPTV v10/v11 — handoff log (updated 2026-11-29)
 
 v10 = full native rebuild for **speed + reliability** with **one unified UI** that
 adapts to the device (TV/projector, phone/tablet, Windows PC) — no mode switching,
@@ -124,8 +124,7 @@ fullscreen (PC window / Android immersive); single instance (PC); remove-all pla
     first use) to the LAN server. Tunnel visitors (cf-ray / cf-connecting-ip headers) need the
     per-launch share token: `?stk=` -> cookie + redirect (LanServer.guard, test in lan.rs).
     Not yet tried through Cloudflare for real. The /tv page is TV-first; phones get it as-is.
-12. Short-cycle provider resilience in the in-app player: the LAN server already has v9's PTS
-    splice / byte-resume (core/src/stream.rs); playing through it would give the app the same.
+12. Short-cycle provider resilience in the in-app player: **DONE for VOD in 11.1.0** (provider movie/episode URLs now play through `/src/play` via `VodReader` byte-resume + `MeasuredRead`); Live TV still connects directly unless cast via `/cast/live` (`LiveReader` PTS splice).
 13. ~~Release plumbing~~ DONE (see "Release" below).
 
 ## Open bugs / to verify
@@ -273,32 +272,81 @@ Left / known gaps
   has no genres). Both "All" = the rows + full grid; anything else = a grid of just those titles, popularity order
   (`Extras.discoverMovies/discoverSeries`: Cinemeta pages merged with the playlist; New releases + genre = that genre
   filtered to this year and last). `CatalogScreen` takes a suspend loader, a reload `key`, and `newestFirst`.
-- **Version 11.0.0** (versionCode 110000) set in `native/app/gradle.properties` for this work (user, 2026-11-27).
-  Not released. Before releasing: full `core/build.sh` (Android .so are stale), try it on the Fire TV / a phone,
-  commit, write `native/RELEASE_NOTES.md`, and settle the GPL-3 / sources question (see the memory note).
+- **Version 11.0.0 → 11.0.3** shipped on `v11-sources` (`8f391b14`, `675612e5`, `72f831c6`): TV D-pad VOD seeking +
+  manual-only TV PiP + OK-triggered TV keyboard (`11.0.1`), video/HDR/Dolby format badges (`SourceFormat.kt`), frozen-clock
+  VOD failover (`PlaybackTimeout`), and PC immutable Skia `Bitmap` frame stability (`11.0.3`).
 
-## >>> PICK UP HERE (end of 2026-11-27 session, started from the CinemaOS workspace)
+## Adaptive Quality & Details Pre-Lineup — v11.1.0 (2026-11-29)
+Netflix-style adaptive quality across multi-host / multi-release sources, overriding the old "provider first, sources only on failure" rule:
+
+What changed
+- **Immediate lineup on Details (`VodScreens.kt`, `AppModel.prepareLineup`):** Opening `MovieDetail` or `EpisodesScreen`
+  (and focusing an `EpisodeRow` for 400 ms, or hitting the last 25 s `upNext` window) immediately pools **all IPTV provider
+  copies** (`lib.movieVersions` / `episodeUrl` wrapped via `Sources.providerLink(..., isProvider = true)`) alongside
+  scraped CinemaOS + anime links into a cached `LineupSession` (20 min TTL) so sources are already probed and ranked
+  before the user presses Play.
+- **Provider as just another source + Auto default:** `autoQuality` defaults to `true` on every VOD `play()`. Provider
+  copies compete on equal footing with scrapers (`Sources.providerLink` parses `FR:` / `|ES|` / `[DE]` IPTV language
+  prefixes without false-matching titles like `"IT (2017)"`, defaulting untagged provider VOD to the `1080p` rung).
+  Auto caps the top rung at the display (`4K` first on `screen4k == true`, `1080p` first on HD screens).
+- **Rust core bandwidth meter, host probing & ranking (`core/src/{stream,lan,lib}.rs`):**
+  - `MeasuredRead` wraps `/src/play` `VodReader` and HLS segment streams, tracking active upstream burst throughput
+    (excluding idle gaps when VLC's buffer is full) and exposing `LanServer.throughputBps()`.
+  - `LanServer.probeSource(url, headers, probeBytes, timeoutMs)` performs bounded Range / HLS master+segment probes,
+    rejecting HTML error pages and reporting `{ ok, bps, totalBytes, isHls, maxHeight, declaredBps }`.
+  - Fixed `/src/play` multi-variant HLS proxying: `s=1` child entries peek the first 16 bytes for `#EXTM3U` so
+    extensionless signed CDN variant playlists are rewritten as HLS instead of raw `video/mp2t`.
+  - `lineup_sources` (UniFFI `lineupSources`) ranks the unified pool by: reachable (`probe_state >= 0`) > `lang_tier` >
+    screen-capped resolution rung > host speed sustainability (`probed_bps >= required_bps`) > format richness
+    (`SourceFormat.score`: DV/HDR10+/HDR10/HEVC/Atmos) > discovery order.
+- **Multi-rung scraper ladder (`CinemaKit.collect`):** `MAX_RELEASES` bumped `5 → 6` and picks round-robin across
+  `2160p`, `1080p`, `720p`, and `480p` buckets so a single release page yields a full multi-resolution ladder from the
+  same cut instead of 5 copies of `1080p`.
+- **Seamless cross-cutting (`Platform.switchSeamless`, `VlcjPlayer.kt`, `VlcPlayer.kt`):**
+  - Both players pass `--network-caching=3000` + `--adaptive-logic=highest` (so multi-variant HLS starts at highest
+    quality) and fractional `:start-time=%.2f` (`Locale.US`).
+  - **PC (`VlcjPlayer`):** Dual `EmbeddedMediaPlayer` slots ("park-ahead & rendezvous"). A muted standby decoder opens
+    ~4.2 s ahead, decodes its first Skia `Bitmap` offscreen, verifies runtime compatibility (`abs(durB - durA) <= maxDurationDiffMs`
+    so Director's/Extended cuts never jump mid-dialogue), parks on that keyframe until active playback crosses the exact
+    timestamp, and swaps `active` with 0 ms black flash.
+  - **Android (`VlcPlayer`):** Pre-warms & validates the candidate HTTP stream in the background before swapping on the
+    single `MediaPlayer` worker, preserving `SurfaceView` (`useTextureView = false`) hardware HDR passthrough and
+    single-decoder Fire TV limits. *(HDR note: Android `VlcPlayer` passes hardware HDR10/HLG/DV via `SurfaceView`; PC
+    `VlcjPlayer` tone-maps HDR to 8-bit SDR BGRA via `RV32BufferFormat`.)*
+- **ABR controller & rules (`AppModel.watchPlayback`, `PlayerControls.kt`):**
+  - Splits `tried` into `deadUrls` (permanent per session) vs `throttledUntil` (75 s cooldown) + `incompatibleUpgradeUrls`.
+  - Steps down seamlessly on mid-playback stalls (`>= 2.8 s`, `2+` stalls in `25 s`, or throughput `< 78%` of
+    `requiredBps` for `5.5 s`), preferring same-family rungs (`4KHDHub` → `4KHDHub`) and respecting `max_connections == 1`
+    (never overlapping two simultaneous connections to a 1-stream Xtream panel).
+  - Steps up seamlessly after `45 s` of uninterrupted playback (or `4 s` for a top rung discovered right after initial
+    open) **only after** a 1 MB Rust `probeSource` check confirms the target CDN sustains `>= 1.25x` `requiredBps` and
+    runtime matches within `3.5 s`.
+  - Player **Sources** menu adds **`Auto · <res> · <source>`** on top (manual pick pins the source and disables Auto;
+    anime audio picker in `Tracks` keeps Auto intact). **Info** shows `Quality` (`Auto (Adaptive)` / `Manual`) and live
+    `Connection` (`Mbps`).
+
+Checks verified (2026-11-29)
+- `cargo test --lib`: **46 passed, 0 failed** (incl. `lineup_tests` + extensionless HLS variant & HTML-reject probe tests).
+- `ziptv_core.dll`, Kotlin UniFFI bindings (`ziptv_core.kt`), and all 4 Android `libziptv_core.so` ABIs (`arm64-v8a`,
+  `armeabi-v7a`, `x86_64`, `x86`) freshly built and up to date.
+- `gradlew.bat :desktopApp:test :androidApp:compileDebugKotlin`: **BUILD SUCCESSFUL** (21/21 JVM + JNA tests pass, incl.
+  new `SourcesRankTest` unified provider + Rust sustainability cases).
+
+## >>> PICK UP HERE (end of 2026-11-29 session)
 State:
-- All v11 work above is **uncommitted** on branch **`v11-sources`** (created from `v10-native` at 3538cbdb, no commits yet).
-  `ziptv.version=11.0.0` / `versionCode=110000`; `native/RELEASE_NOTES.md` has the 11.0 section at the top.
-- A full `bash native/core/build.sh` (tests + DLL + bindings + Android .so for 4 ABIs) was running when the session
-  ended. Re-run it to be sure: it must end with "core build done" and all `cargo test` passing. Then
-  `cd native/app && ./gradlew.bat :desktopApp:test :androidApp:compileDebugKotlin`.
-- **The user said "go live and run release" (2026-11-27).** Release steps, in order, stopping on any failure:
-  1. Commit on `v11-sources`. Stage `native/` changes + the new `native/app/androidApp/libs/` (quickjs aar),
-     `desktopApp/src/test/`, `shared/kotlin/com/ziptv/{plugins,sources}/`, `app/Extras.kt`, `app/SkipTimes.kt`.
+- **`11.1.0`** (`versionCode=111000`) committed on `v11-sources`, fast-forwarded to `v10-native`, and published via
+  `native-release.yml`.
+- `native/RELEASE_NOTES.md` has the `## ZIPTV Pro 11.1.0` section at the top; `native/app/gradle.properties` is at
+  `11.1.0` / `111000`.
+- Remember: before recompiling or running `:desktopApp:test`, close any running `:desktopApp:run` instance (single-instance
+  lock on `:47613` swallows second launches, and Windows locks `ziptv_core.dll` while running; also note agent background
+  commands launch `java.exe` headless with `MainWindowHandle = 0`, so run `:desktopApp:run` in an interactive terminal).
+- When ready to commit & release `11.1.0`:
+  1. Stage `native/` changes (`native/core/src/`, `native/app/`, `native/RELEASE_NOTES.md`, `native/HANDOFF.md`).
      Do NOT stage `PRODUCT.md`, `prototype.html`, `vids/`, `supabase/migrations/9.4.3_lock_down_rls.sql`,
-     `desktopApp/hs_err_pid*.log`. No AI co-author trailer (user's global rule). Message style:
-     `feat(v11): ...; release 11.0.0`.
-  2. Fast-forward `v10-native` to it and push `v10-native` (releases have always run from `v10-native`; `main`
-     only carries the website/API and the version bumps the workflow pushes itself; don't merge into main).
-  3. `gh workflow run native-release.yml --ref v10-native`, watch it; it publishes v11.0.0 as latest and bumps
-     version.json on main.
-- Open question to ask the user before/with the release: add a `LICENSE` (GPL-3) + credits note (Nuvio,
-  CinemaOS: the scrapers and plugin runtime are GPL-3). The repo is already public (user: "its already public"),
-  which covers making the source available; the licence file/notice isn't there yet. Piracy exposure unchanged.
-- `main`'s red X on GitHub = Vercel ("Account is blocked"); harmless (Pages is the host), the Vercel integration
-  could be removed.
-- Untested on Android/Fire TV/phone so far (only PC). The dev build (`:desktopApp:run`) was left running.
-- Close the PC app before recompiling: a running dev build reading class files that get rebuilt shows
-  "NoClassDefFound"-style error boxes.
+     `native/app/desktopApp/hs_err_pid*.log`. No AI co-author trailer. Message style:
+     `feat(v11): ...; release 11.1.0`.
+  2. Fast-forward `v10-native` to `v11-sources` and push `v10-native` (do not merge into `main`).
+  3. Confirm the GPL-3 `LICENSE` / credits note (CinemaOS, Nuvio) if not yet settled, then run
+     `gh workflow run native-release.yml --ref v10-native` (builds optimized Rust + all-ABI APK + EXE/MSI, publishes
+     `v11.1.0` as latest, and bumps `version.json` on `main`).

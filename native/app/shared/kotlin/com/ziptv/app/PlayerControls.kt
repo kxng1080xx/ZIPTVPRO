@@ -182,7 +182,7 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
             MenuItem(Icons.Rounded.ArrowBack, "Back") { pop = Pop.More }
             Label("AUDIO")
             // Anime: Japanese (Sub) / English (Dub)… each is another source, picked up at the same moment.
-            choices.forEach { (label, l) -> Choice(label, l == model.link) { if (l != model.link) model.useSource(l) } }
+            choices.forEach { (label, l) -> Choice(label, l == model.link) { if (l != model.link) model.selectAnimeAudio(l) } }
             if (choices.isEmpty() || audio.size > 1) {
                 if (audio.size <= 1 && choices.isEmpty()) Text("Only one track", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                 else audio.forEach { t -> Choice(t.name, t.id == onAudio) { model.player.selectAudio(t.id) } }
@@ -192,36 +192,49 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
             subs.filter { it.id >= 0 }.forEach { t -> Choice(t.name, t.id == onSub) { model.player.selectSubtitle(t.id) } }
         }
         Pop.Cast -> Menu { CastPicker(model, item) { pop = Pop.None } }
-        // Where this movie/episode can play from: the provider, then every link the built-in sources found (best first).
+        // Unified source pool: Auto (adaptive) on top, followed by every ranked source (provider + scrapers).
         Pop.Sources -> Menu {
             LaunchedEffect(item) { model.findSources() }
             val now = model.link
-            if (!Extras.isExt(item.url)) {
-                MenuItem(if (now == null) Icons.Rounded.Check else null, "Your provider", tint = if (now == null) Z.focus else Z.text) {
-                    model.useSource(null); pop = Pop.None
-                }
-            }
+            val autoLabel = "Auto" + (now?.let { " · " + listOfNotNull(heightLabel(it.height).takeIf { _ -> it.heightAdvertised }, it.source).joinToString(" · ") } ?: "")
+            MenuItem(
+                if (model.autoQuality) Icons.Rounded.Check else null,
+                autoLabel,
+                detail = "Adjusts quality to your connection",
+                tint = if (model.autoQuality) Z.focus else Z.text,
+            ) { model.enableAutoQuality(); pop = Pop.None }
             val opts = model.sourceOptions
             when {
-                opts == null -> Text("Searching…", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
-                opts.isEmpty() -> Text("No other sources found", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
-                else -> opts.sortedByDescending { it.height }.forEach { l -> // 4K at the top, then 1080p…
-                    val on = l == now
-                    MenuItem(if (on) Icons.Rounded.Check else null, listOfNotNull(heightLabel(l.height), l.source).joinToString(" · "),
-                        detail = l.formats.joinToString(" · "),
+                opts == null && model.searchingSources -> Text("Searching…", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                opts.isNullOrEmpty() -> Text("No sources found", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                else -> opts.forEach { l ->
+                    val pinned = !model.autoQuality && l.url == now?.url
+                    val activeInAuto = model.autoQuality && l.url == now?.url
+                    val detailParts = buildList {
+                        if (activeInAuto) add("Playing now")
+                        if (l.formats.isNotEmpty()) add(l.formats.joinToString(" · "))
+                    }.joinToString(" · ")
+                    MenuItem(
+                        if (pinned) Icons.Rounded.Check else null,
+                        listOfNotNull(heightLabel(l.height).takeIf { l.heightAdvertised || !l.isProvider }, l.source).joinToString(" · "),
+                        detail = detailParts,
                         trailingLabel = l.fileSize,
-                        tint = if (on) Z.focus else Z.text) { model.useSource(l); pop = Pop.None }
+                        tint = if (pinned || activeInAuto) Z.focus else Z.text,
+                    ) { model.useSource(l); pop = Pop.None }
                 }
             }
         }
         Pop.Info -> Menu {
-            val picture by androidx.compose.runtime.produceState(model.player.videoSize(), item) {
-                while (true) { value = model.player.videoSize(); kotlinx.coroutines.delay(1000) }
+            val stats by androidx.compose.runtime.produceState(model.player.videoSize() to model.throughputMbps(), item) {
+                while (true) { value = model.player.videoSize() to model.throughputMbps(); kotlinx.coroutines.delay(1000) }
             }
+            val (picture, mbps) = stats
             val l = model.link
+            if (item.source != null) InfoRow("Quality", if (model.autoQuality) "Auto (Adaptive)" else "Manual")
             InfoRow("Playing from", l?.source ?: "Your provider")
-            l?.let { heightLabel(it.height) }?.let { InfoRow("Listed as", it) }
+            l?.takeIf { it.heightAdvertised }?.let { heightLabel(it.height) }?.let { InfoRow("Listed as", it) }
             InfoRow("Picture", picture?.let { (w, h) -> "$w × $h" + (heightLabel(if (w >= 3800) 2160 else h)?.let { " ($it)" } ?: "") } ?: "Loading…")
+            mbps?.let { InfoRow("Connection", String.format(java.util.Locale.US, "%.1f Mbps", it)) }
             InfoRow("Your screen", if (model.platform.screen4k) "4K" else "HD")
         }
         Pop.Sleep -> Menu {

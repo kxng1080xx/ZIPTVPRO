@@ -44,7 +44,7 @@ internal class CinemaBreaker {
  */
 internal object CinemaKit {
     private const val DOMAINS_URL = "https://raw.githubusercontent.com/phisher98/TVVVV/main/domains.json"
-    const val MAX_RELEASES = 5
+    const val MAX_RELEASES = 6
 
     val HTML_HEADERS: Map<String, String> = mapOf(
         "User-Agent" to CinemaHttp.SAFARI_UA,
@@ -338,8 +338,8 @@ internal object CinemaKit {
         if (Regex("\\.mp4(\\?|&|$)", RegexOption.IGNORE_CASE).containsMatchIn(url)) "mp4" else "mkv"
 
     /**
-     * Resolves the best releases in parallel, keeps only links that pass the head Range probe, best quality first
-     * (1080p, 720p, 4K, rest). Per-release failures and timeouts are swallowed.
+     * Resolves releases across distinct quality rungs (4K, 1080p, 720p, 480p) in parallel so adaptive playback
+     * gets a full multi-resolution ladder from the same release family instead of 5 copies of 1080p.
      */
     suspend fun collect(
         http: CinemaHttp,
@@ -347,9 +347,24 @@ internal object CinemaKit {
         rels: List<Rel>,
         perRelTimeoutMs: Long = 13_000L
     ): List<PluginRuntimeResult> {
-        val picked = rels
-            .sortedWith(compareBy<Rel>({ rank(it.q) }, { it.sizeGb }))
-            .take(MAX_RELEASES)
+        val byBucket = listOf(2160, 1080, 720, 480, 0).map { target ->
+            rels.filter { r ->
+                when (target) {
+                    2160 -> r.q >= 2160
+                    1080 -> r.q in 1080 until 2160
+                    720 -> r.q in 720 until 1080
+                    480 -> r.q in 1 until 720
+                    else -> r.q <= 0
+                }
+            }.sortedBy { it.sizeGb }.toMutableList()
+        }
+        val picked = ArrayList<Rel>(MAX_RELEASES)
+        while (picked.size < MAX_RELEASES && byBucket.any { it.isNotEmpty() }) {
+            for (b in byBucket) {
+                if (picked.size >= MAX_RELEASES) break
+                if (b.isNotEmpty()) picked += b.removeAt(0)
+            }
+        }
         val groups = parallelUntil<Rel, List<PluginRuntimeResult>>(picked, perRelTimeoutMs) { rel ->
             val links = rel.resolve().distinctBy { it.url }.take(4)
             val ok = parallelUntil<DirectLink, DirectLink>(links, 8_000L) { l ->

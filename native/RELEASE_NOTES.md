@@ -1,3 +1,10 @@
+## ZIPTV Pro 11.1.0
+
+**Adaptive quality & instant source lineup**
+- Opening a movie or TV series details page now immediately searches, speed-probes, and lines up every source (your IPTV provider copies and built-in sources together in one pool) in the Rust engine before you press Play.
+- Playback defaults to **Auto (Adaptive)** quality: starts on the highest sustainable resolution for your screen (`4K` on 4K displays, `1080p` on HD displays, treating your provider as just another source) and seamlessly steps down or back up as network speed changes.
+- Player **Sources** menu adds an **Auto** option at the top (picking a specific source locks onto it), and **Info** now displays the quality mode (`Auto` vs `Manual`) and live connection speed (`Mbps`).
+
 ## ZIPTV Pro 11.0.3
 
 **Movies, series and player**

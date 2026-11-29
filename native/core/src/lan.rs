@@ -96,6 +96,23 @@ impl LanServer {
     pub fn tv_url(&self) -> Option<String> {
         (self.port != 0).then(|| format!("{}/tv", self.base_url(None)))
     }
+
+    /// Rolling download throughput measured across proxied VOD and HLS segments (bits/sec, 0 = idle).
+    pub fn throughput_bps(&self) -> u64 {
+        crate::stream::current_throughput_bps()
+    }
+
+    /// Probes a candidate stream URL (`headers` = newline-separated `"Name: value"` lines) for reachability,
+    /// total byte size, and sustained host throughput.
+    pub fn probe_source(&self, url: String, headers: String, probe_bytes: u32, timeout_ms: u32) -> crate::stream::SourceProbe {
+        let parsed: Vec<(String, String)> = headers
+            .lines()
+            .filter_map(|l| l.split_once(':'))
+            .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+            .filter(|(k, _)| !k.is_empty())
+            .collect();
+        crate::stream::probe_source_url(&url, &parsed, probe_bytes, timeout_ms)
+    }
 }
 
 /// Our address on the route to `peer`: the OS routing table picks the adapter the TV can
@@ -381,9 +398,26 @@ impl LanServer {
             Ok((mut r, head)) => {
                 let ct = head.content_type.clone().unwrap_or_else(|| "video/mp4".into());
                 if segment && !ct.contains("mpegurl") {
+                    // Peek the opening bytes: an HLS master playlist's variant URLs don't always end in .m3u8
+                    // or carry an mpegurl content-type; if it starts with #EXTM3U, rewrite its segments too.
+                    let mut prefix = Vec::with_capacity(16);
+                    let mut byte = [0u8; 16];
+                    while prefix.len() < 16 {
+                        match r.read(&mut byte[..16 - prefix.len()]) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => prefix.extend_from_slice(&byte[..n]),
+                        }
+                    }
+                    let trimmed: Vec<u8> = prefix.iter().copied().skip_while(|b| b.is_ascii_whitespace()).collect();
+                    if trimmed.starts_with(b"#EXTM3U") {
+                        let mut text = String::new();
+                        let _ = std::io::Cursor::new(prefix).chain(r).read_to_string(&mut text);
+                        return m3u8(req, hls_body(text, &u));
+                    }
                     // Anime CDNs disguise segments (image/jpeg, text/html, a PNG glued in front of the video):
                     // serve them as MPEG-TS, with anything before the first TS packets dropped.
-                    let body: Box<dyn Read + Send> = Box::new(crate::stream::TsAlign::new(r));
+                    let chained = std::io::Cursor::new(prefix).chain(r);
+                    let body: Box<dyn Read + Send> = Box::new(crate::stream::MeasuredRead::new(crate::stream::TsAlign::new(chained)));
                     let _ = req.respond(Response::new(200.into(), vec![header("Content-Type", "video/mp2t")], body, None, None));
                     return;
                 }
@@ -398,7 +432,7 @@ impl LanServer {
                 }
                 let mut h = vec![header("Content-Type", &ct), header("Accept-Ranges", "bytes")];
                 if let Some(cr) = &head.content_range { h.push(header("Content-Range", cr)); }
-                let body: Box<dyn Read + Send> = Box::new(r);
+                let body: Box<dyn Read + Send> = Box::new(crate::stream::MeasuredRead::new(r));
                 let _ = req.respond(Response::new(head.status.into(), h, body, head.content_length.map(|l| l as usize), None));
             }
             Err(code) => { let _ = req.respond(Response::empty(if code == 0 { 502 } else { code })); }
@@ -598,5 +632,39 @@ Referer: https://site.example/")), (200, "VIDEO".into()));
         assert_eq!(lines[4], "/cast/seg?u=http%3A%2F%2Fh%3A8080%2Fabs%2Fseg2.ts");
         let q = query(&format!("/x?{}", lines[5].split('?').nth(1).unwrap()));
         assert_eq!(q[0].1, "http://cdn/x.ts?a=1");
+    }
+
+    #[test]
+    fn master_hls_rewrites_extensionless_variant_and_probe_rejects_html() {
+        let host = Server::http("127.0.0.1:0").unwrap();
+        let hport = host.server_addr().to_ip().unwrap().port();
+        let big_video = vec![0x47u8; 128 * 1024];
+        std::thread::spawn(move || for req in host.incoming_requests() {
+            let path = req.url().to_string();
+            let _ = match path.as_str() {
+                "/master.m3u8" => req.respond(Response::from_string("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080\n/variant/1080?tok=abc\n")),
+                // Extensionless variant served as text/plain (common on signed CDNs).
+                "/variant/1080?tok=abc" => req.respond(Response::from_string("#EXTM3U\n#EXTINF:4,\n/seg/1\n").with_header(header("Content-Type", "text/plain"))),
+                "/seg/1" => req.respond(Response::from_data(big_video.clone()).with_header(header("Content-Type", "video/mp2t"))),
+                "/html" => req.respond(Response::from_string("<html>blocked</html>").with_header(header("Content-Type", "text/html"))),
+                _ => req.respond(Response::empty(404)),
+            };
+        });
+        let lan = LanServer::new(18860);
+        let base = format!("http://127.0.0.1:{}", lan.port());
+        let master = ureq::get(&format!("{base}/src/play?u={}", pct_encode(&format!("http://127.0.0.1:{hport}/master.m3u8"))))
+            .call().unwrap().into_string().unwrap();
+        let variant_rel = master.lines().nth(2).unwrap();
+        assert!(variant_rel.starts_with("/src/play?u="));
+        let variant_body = ureq::get(&format!("{base}{variant_rel}")).call().unwrap().into_string().unwrap();
+        assert!(variant_body.contains("#EXTM3U"), "variant should be rewritten as HLS: {variant_body}");
+        let seg_rel = variant_body.lines().nth(2).unwrap();
+        assert!(seg_rel.starts_with("/src/play?u="));
+
+        // Probe: real HLS master reports 1080p + 8 Mbps; HTML error page is rejected.
+        let p_ok = lan.probe_source(format!("http://127.0.0.1:{hport}/master.m3u8"), String::new(), 65536, 4000);
+        assert!(p_ok.ok && p_ok.is_hls && p_ok.max_height == 1080 && p_ok.declared_bps == 8_000_000);
+        let p_bad = lan.probe_source(format!("http://127.0.0.1:{hport}/html"), String::new(), 65536, 4000);
+        assert!(!p_bad.ok);
     }
 }
