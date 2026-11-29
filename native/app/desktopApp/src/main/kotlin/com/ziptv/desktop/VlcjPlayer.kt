@@ -61,9 +61,10 @@ class VlcjPlayer : VideoPlayer {
     private val _state = MutableStateFlow<PlayerState>(PlayerState.Idle)
     override val state: StateFlow<PlayerState> = _state
 
-    // Two bitmaps: VLC writes one while Compose draws the other.
+    // Compose can retain a frame after VLC delivers the next one.
     @Volatile private var front: Bitmap? = null
-    private var back: Bitmap? = null
+    @Volatile private var position = 0L
+    @Volatile private var duration = 0L
     private var pixels = ByteArray(0)
     private var width = 0
     private var height = 0
@@ -74,7 +75,7 @@ class VlcjPlayer : VideoPlayer {
             override fun getBufferFormat(sourceWidth: Int, sourceHeight: Int): BufferFormat {
                 width = sourceWidth; height = sourceHeight
                 pixels = ByteArray(width * height * 4)
-                front = null; back = null
+                front = null
                 return RV32BufferFormat(sourceWidth, sourceHeight)
             }
             override fun newFormatSize(bufferWidth: Int, bufferHeight: Int, displayWidth: Int, displayHeight: Int) {}
@@ -86,9 +87,9 @@ class VlcjPlayer : VideoPlayer {
                 val buf = nativeBuffers[0]
                 buf.rewind(); buf.get(pixels, 0, minOf(pixels.size, buf.remaining()))
                 // RV32 is BGRA in memory = Skia's N32 on Windows.
-                val bmp = back ?: Bitmap().also { it.allocPixels(ImageInfo.makeN32(width, height, ColorAlphaType.OPAQUE)) }
-                bmp.installPixels(bmp.imageInfo, pixels, width * 4)
-                back = front
+                val bmp = Bitmap()
+                if (!bmp.installPixels(ImageInfo.makeN32(width, height, ColorAlphaType.OPAQUE), pixels, width * 4)) return
+                bmp.setImmutable()
                 front = bmp
                 frame.intValue++
             }
@@ -96,6 +97,8 @@ class VlcjPlayer : VideoPlayer {
         }
         mp.videoSurface().set(factory.videoSurfaces().newVideoSurface(formatCb, renderCb, true))
         mp.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
+            override fun timeChanged(mediaPlayer: MediaPlayer, newTime: Long) { position = newTime.coerceAtLeast(0) }
+            override fun lengthChanged(mediaPlayer: MediaPlayer, newLength: Long) { if (newLength > 0) duration = newLength }
             override fun buffering(mediaPlayer: MediaPlayer, newCache: Float) {
                 _state.value = if (newCache < 100f) PlayerState.Buffering(newCache.toInt()) else PlayerState.Playing
             }
@@ -132,11 +135,17 @@ class VlcjPlayer : VideoPlayer {
             if (upscale) { add(":video-filter=sharpen"); add(":sharpen-sigma=0.45") }
             add(":audio-language=$audioLanguage")
         }.toTypedArray()
-        worker.execute { mp.media().play(url, *opts) }
+        worker.execute {
+            mp.controls().stop()
+            position = startMs
+            duration = 0L
+            _state.value = PlayerState.Buffering(0)
+            if (!mp.media().play(url, *opts)) _state.value = PlayerState.Failed("The source could not be opened.")
+        }
     }
 
-    override fun positionMs(): Long = mp.status().time().coerceAtLeast(0)
-    override fun durationMs(): Long = mp.status().length().coerceAtLeast(0)
+    override fun positionMs(): Long = position
+    override fun durationMs(): Long = duration
     override fun videoSize(): Pair<Int, Int>? = runCatching { mp.video().videoDimension()?.let { it.width to it.height } }.getOrNull()?.takeIf { it.first > 0 }
     override fun seekTo(ms: Long) = worker.execute { mp.controls().setTime(ms.coerceAtLeast(0)) }
     // VLC lists "Disable" (id -1) as an audio track: picking it mutes with no way back from the menu.
@@ -150,7 +159,7 @@ class VlcjPlayer : VideoPlayer {
     override fun selectSubtitle(id: Int) = worker.execute { mp.subpictures().setTrack(id) }
 
     override fun togglePause() = worker.execute { mp.controls().pause() }
-    override fun stop() = worker.execute { mp.controls().stop(); front = null; frame.intValue++ }
+    override fun stop() = worker.execute { mp.controls().stop(); position = 0L; duration = 0L; front = null; frame.intValue++ }
 
     override fun release() {
         worker.execute { mp.controls().stop(); mp.release(); factory.release() }

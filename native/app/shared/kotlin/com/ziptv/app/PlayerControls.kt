@@ -78,6 +78,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 private enum class Pop { None, More, Tracks, Sleep, Volume, Cast, Sources, Info }
 
@@ -207,6 +208,8 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
                 else -> opts.sortedByDescending { it.height }.forEach { l -> // 4K at the top, then 1080p…
                     val on = l == now
                     MenuItem(if (on) Icons.Rounded.Check else null, listOfNotNull(heightLabel(l.height), l.source).joinToString(" · "),
+                        detail = l.formats.joinToString(" · "),
+                        trailingLabel = l.fileSize,
                         tint = if (on) Z.focus else Z.text) { model.useSource(l); pop = Pop.None }
                 }
             }
@@ -303,14 +306,21 @@ private fun Popover(modifier: Modifier, onDismiss: () -> Unit, content: @Composa
 }
 
 @Composable
-private fun MenuItem(icon: ImageVector?, label: String, tint: Color = Z.text, onClick: () -> Unit) {
+private fun MenuItem(icon: ImageVector?, label: String, tint: Color = Z.text, detail: String = "", trailingLabel: String? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().focusRing(RoundedCornerShape(10.dp), lift = 1f).clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) { Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(12.dp)) }
-        Text(label, color = tint, fontWeight = FontWeight.Medium)
+        Column(Modifier.weight(1f)) {
+            Text(label, color = tint, fontWeight = FontWeight.Medium)
+            if (detail.isNotEmpty()) Text(detail, color = Z.textMuted, fontSize = 13.sp)
+        }
+        if (trailingLabel != null) {
+            Spacer(Modifier.width(8.dp))
+            Text(trailingLabel, color = Z.textMuted, fontSize = 13.sp, maxLines = 1)
+        }
     }
 }
 
@@ -407,14 +417,14 @@ private fun SeekInline(model: AppModel, item: Playable, modifier: Modifier, poke
     // One seek, 700 ms after the last press (each press restarts the wait).
     LaunchedEffect(target) { if (target != null) { kotlinx.coroutines.delay(700); pos = target; scrub.commit(model) } }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { scrub.commit(model) } } // controls faded mid-scrub
-    if (dur <= 0) { Spacer(modifier); return }
     val colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Z.focus, inactiveTrackColor = Color.White.copy(alpha = 0.22f))
     val shown = when { dragging -> (dragValue * dur).toLong(); target != null -> target; else -> pos }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         val time = MaterialTheme.typography.labelMedium
         Text(hms(shown), color = if (target != null) Z.focus else Color.White, style = time, fontWeight = if (target != null) FontWeight.Bold else null)
         Slider(
-            value = (shown.toFloat() / dur).coerceIn(0f, 1f),
+            enabled = dur > 0,
+            value = if (dur > 0) (shown.toFloat() / dur).coerceIn(0f, 1f) else 0f,
             onValueChange = { dragging = true; dragValue = it; poke() },
             onValueChangeFinished = { model.player.seekTo((dragValue * dur).toLong()); pos = (dragValue * dur).toLong(); dragging = false },
             colors = colors,
@@ -447,6 +457,6 @@ private fun SeekInline(model: AppModel, item: Playable, modifier: Modifier, poke
                 }
                 .focusRing(RoundedCornerShape(12.dp), lift = 1f),
         )
-        Text("-" + hms((dur - shown).coerceAtLeast(0)), color = Z.textMuted, style = time)
+        Text(if (dur > 0) "-" + hms((dur - shown).coerceAtLeast(0)) else "--:--", color = Z.textMuted, style = time)
     }
 }

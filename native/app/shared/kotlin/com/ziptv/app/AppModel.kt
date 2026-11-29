@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -76,7 +77,24 @@ sealed interface Screen {
 private const val MAX_RETRIES = 4
 private const val LOAD_TIMEOUT_MS = 20_000L // loading this long with no picture counts as a failed attempt
 private const val VOD_TIMEOUT_MS = 12_000L  // movies/episodes have a backup (the built-in sources), so give up on a link sooner
+
 private const val FIND_4K_MS = 10_000L      // 4K screens: how long to look for a 4K source before playing the provider's copy
+
+/** A source can keep reporting Playing after its media clock stops. */
+internal class PlaybackTimeout(private val seekable: Boolean, startedAt: Long) {
+    var lastProgress = startedAt
+        private set
+    private var lastPosition = -1L
+
+    fun expired(state: PlayerState, position: Long, now: Long, limit: Long): Boolean {
+        if (state == PlayerState.Paused || (state == PlayerState.Playing && (!seekable || position != lastPosition))) {
+            lastProgress = now
+        }
+        lastPosition = position
+        return (state == PlayerState.Playing || state is PlayerState.Buffering || state == PlayerState.Idle) &&
+            now - lastProgress > limit
+    }
+}
 
 enum class PlayKind { Live, Catchup, Movie, Episode, Recording }
 
@@ -578,6 +596,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         // Same stream already running (preview -> fullscreen): just resize, never reconnect —
         // a restart costs a provider connection and is often refused on busy accounts.
         if (nowPlaying?.url == item.url && player.state.value !is PlayerState.Failed && playError == null) { fullscreen = full; return }
+        sourceSearchJob?.cancel(); searchingSources = false
         progressJob?.cancel()
         saveProgress() // the item being replaced
         nowPlaying = item
@@ -625,10 +644,10 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     var playError by mutableStateOf<String?>(null); private set
     private var watchJob: Job? = null
 
-    private fun startStream(item: Playable) {
+    private fun startStream(item: Playable, resumeMs: Long? = null) {
         // A built-in source link once the provider failed; an extra title has nothing to play until one is found.
         val url = link?.let { viaProxy(it) } ?: item.url.takeUnless { Extras.isExt(it) } ?: return
-        player.play(url, item.progressKey?.let { user?.progress(it) }?.positionMs ?: 0L) // VOD: back where it was
+        player.play(url, resumeMs ?: item.progressKey?.let { user?.progress(it) }?.positionMs ?: 0L) // VOD: back where it was
         link?.let { addSubtitles(item, it) }
     }
 
@@ -712,15 +731,18 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         return com.ziptv.sources.Sources.lookup(id, !q.series, q.season, q.episode)
     }
 
+    private var sourceSearchJob: Job? = null
+
     /** Sources panel: look the links up now (without switching to them). */
     fun findSources() {
         val item = nowPlaying ?: return
         val q = item.source ?: return
         if (sourceOptions != null || searchingSources) return
         searchingSources = true
-        scope.launch {
+        sourceSearchJob = scope.launch {
             val found = runCatching { sourceLinks(q) }.getOrDefault(emptyList())
-            if (nowPlaying === item) sourceOptions = com.ziptv.sources.Sources.ranked(found, platform.screen4k, audioLanguage)
+            if (!isActive || nowPlaying !== item) return@launch
+            sourceOptions = com.ziptv.sources.Sources.ranked(found, platform.screen4k, audioLanguage)
             searchingSources = false
         }
     }
@@ -734,7 +756,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         links = if (l == null) null else all.drop(all.indexOf(l) + 1).toMutableList()
         retry = 0; playError = null; finding = null; providerLeft = false
         l?.let { tried += it.url }
-        startStream(item)
+        startStream(item, player.positionMs().takeIf { it > 0 })
         watchPlayback(item)
     }
 
@@ -745,7 +767,9 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             val what = if (item.kind == PlayKind.Episode) "episode" else "movie"
             finding = if (Extras.isExt(item.url)) "Finding your $what…" else "Hold on, finding your $what elsewhere…"
             val found = runCatching { sourceLinks(q) }.getOrDefault(emptyList())
-            if (nowPlaying === item) finding = null
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (nowPlaying !== item) return false
+            finding = null
             val ranked = com.ziptv.sources.Sources.ranked(found, platform.screen4k, audioLanguage)
             if (nowPlaying === item) sourceOptions = ranked
             ranked.filter { it.url !in tried }.toMutableList().also { links = it }
@@ -766,7 +790,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 val l = item.source?.let { q ->
                     runCatching { withTimeoutOrNull(FIND_4K_MS) { sourceSearch(q)?.found?.first { f -> f.any { it.is4k && it.langTier(audioLanguage) > 0 } } } }.getOrNull()
                 }?.filter { it.is4k && it.langTier(audioLanguage) > 0 }?.maxByOrNull { it.langTier(audioLanguage) } // 4K in your language
-                if (nowPlaying !== item) return@launch
+                if (!isActive || nowPlaying !== item) return@launch
                 finding = null
                 if (l != null) { link = l; tried += l.url; providerLeft = true }
                 startStream(item)
@@ -775,30 +799,30 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 if (nowPlaying === item) { playError = "Not found on any source right now."; player.stop() }
                 return@launch
             }
-            var loadingSince = System.currentTimeMillis()
+            fun newTimeout() = PlaybackTimeout(item.seekable, System.nanoTime() / 1_000_000)
+            var timeout = newTimeout()
             var playingSince = 0L
             while (isActive && nowPlaying === item) {
                 delay(500)
                 val s = player.state.value
-                val t = System.currentTimeMillis()
-                if (s == PlayerState.Playing || s == PlayerState.Paused) {
+                val t = System.nanoTime() / 1_000_000
+                val limit = if (item.source != null) VOD_TIMEOUT_MS else LOAD_TIMEOUT_MS
+                val stuck = timeout.expired(s, if (item.seekable) player.positionMs() else 0L, t, limit)
+                if (!stuck && (s == PlayerState.Playing || s == PlayerState.Paused)) {
                     if (playingSince == 0L) playingSince = t
-                    if (t - playingSince > 10_000) retry = 0 // it really plays: a later drop gets its own 4 retries
-                    loadingSince = t
+                    if (timeout.lastProgress - playingSince > 10_000) retry = 0
                     continue
                 }
                 playingSince = 0
-                val limit = if (item.source != null) VOD_TIMEOUT_MS else LOAD_TIMEOUT_MS
-                val stuck = (s is PlayerState.Buffering || s == PlayerState.Idle) && t - loadingSince > limit
                 // A live stream never "ends": Ended there is the provider dropping the connection.
                 if (s !is PlayerState.Failed && !(item.live && s == PlayerState.Ended) && !stuck) continue
                 if (item.source != null) {
                     // Movies/episodes: one go on the provider, then each source link once.
                     saveProgress()
                     if (providerLeft) { // the 4K source failed: the provider's own copy
-                        providerLeft = false; link = null; startStream(item); loadingSince = System.currentTimeMillis(); continue
+                        providerLeft = false; link = null; startStream(item); timeout = newTimeout(); continue
                     }
-                    if (nextSource(item)) { loadingSince = System.currentTimeMillis(); continue }
+                    if (nextSource(item)) { timeout = newTimeout(); continue }
                     if (nowPlaying === item) {
                         playError = if (Extras.isExt(item.url)) "Not found on any source right now." else "Your provider and the other sources couldn't play it."
                         player.stop()
@@ -815,7 +839,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 if (nowPlaying !== item) break
                 saveProgress()
                 startStream(item)
-                loadingSince = System.currentTimeMillis()
+                timeout = newTimeout()
             }
         }
     }
@@ -830,6 +854,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     fun stop() {
         pip = false
+        sourceSearchJob?.cancel(); searchingSources = false
         upNextJob?.cancel(); upNext = null
         progressJob?.cancel()
         watchJob?.cancel(); retry = 0; playError = null; link = null; links = null; finding = null; sourceOptions = null

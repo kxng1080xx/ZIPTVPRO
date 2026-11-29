@@ -368,6 +368,7 @@ internal object CinemaKit {
         return PluginRuntimeResult(
             name = "$provider · ${l.server} · $quality",
             title = title,
+            formatText = listOfNotNull(l.file, rel.title).joinToString(" "),
             language = languageOf(rel.title + " " + title),
             url = l.url,
             quality = quality,

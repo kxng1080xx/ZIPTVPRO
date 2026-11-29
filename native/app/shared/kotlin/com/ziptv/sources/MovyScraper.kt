@@ -17,7 +17,7 @@ class MovyScraper(private val http: CinemaHttp) : CinemaScraper {
     override val description = "Movy (movy.sx) HLS / MP4 streams"
     override val budgetMs = 19_000L
 
-    private data class Src(val url: String, val quality: String, val type: String, val shard: String)
+    private data class Src(val url: String, val quality: String, val type: String, val shard: String, val formatText: String = "")
     private data class ShardResult(val shard: String, val data: JSONObject)
 
     override suspend fun getStreams(req: CinemaScrapeRequest): List<PluginRuntimeResult> {
@@ -100,8 +100,8 @@ class MovyScraper(private val http: CinemaHttp) : CinemaScraper {
             enough = { false },
         ) { st ->
             if (st.type != "hls") return@parallelUntil st
-            val real = verifiedHeight(st.url, headers) ?: return@parallelUntil null
-            if (real > 0) st.copy(quality = "${real}p") else st
+            val (height, format) = verifiedVariant(st.url, headers) ?: return@parallelUntil null
+            st.copy(quality = if (height > 0) "${height}p" else st.quality, formatText = format)
         }
         val sorted = checked.sortedByDescending { rank(it.quality) }
 
@@ -114,6 +114,7 @@ class MovyScraper(private val http: CinemaHttp) : CinemaScraper {
                     title = "Movy · ${st.quality} · ${st.shard}",
                     url = st.url,
                     quality = st.quality,
+                    formatText = st.formatText,
                     provider = "Movy",
                     language = "English",
                     type = st.type,
@@ -173,12 +174,17 @@ class MovyScraper(private val http: CinemaHttp) : CinemaScraper {
      * Walks master -> variant -> first segment. Returns the best RESOLUTION= height declared by the master
      * (0 when the playlist is not a master), or null when the playlist or its first segment fails.
      */
-    private suspend fun verifiedHeight(url: String, headers: Map<String, String>): Int? {
+    private suspend fun verifiedVariant(url: String, headers: Map<String, String>): Pair<Int, String>? {
         val master = http.fetch(url, headers, timeoutMs = 5_000, maxBytes = 512 * 1024)
         if (master == null || !master.ok || !master.text.contains("#EXTM3U")) return null
-        val height = Regex("RESOLUTION=\\d+x(\\d+)", RegexOption.IGNORE_CASE)
-            .findAll(master.text).mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
-        return if (playlistOk(url, headers)) height else null
+        if (!playlistOk(url, headers)) return null
+        val resolution = Regex("""RESOLUTION=\d+x(\d+)""", RegexOption.IGNORE_CASE)
+        return master.text.lineSequence().filter { it.startsWith("#EXT-X-STREAM-INF:") }.map { line ->
+            val height = resolution.find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val codecs = Regex("""\bCODECS="([^"]+)"""").find(line)?.groupValues?.get(1).orEmpty()
+            val range = Regex("""\bVIDEO-RANGE=(PQ|HLG|SDR)\b""").find(line)?.value.orEmpty()
+            height to "$codecs $range"
+        }.maxByOrNull { it.first } ?: (0 to "")
     }
 
     private fun resolveUrl(base: String, ref: String): String {

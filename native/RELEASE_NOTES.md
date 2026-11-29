@@ -1,3 +1,11 @@
+## ZIPTV Pro 11.0.3
+
+**Movies, series and player**
+- Movie and TV series detail pages now show the available visual and audio quality badges: resolution (`4K`, `1080p`, `720p`…), video codecs (`HEVC`, `H.264`, `AV1`, `VP9`, `VVC`, `10-bit`…), dynamic range (`Dolby Vision`, `HDR10+`, `HDR10`, `HDR`, `HLG`), and audio formats (`Dolby Digital`, `Dolby Digital Plus`, `Dolby Atmos`, `Dolby TrueHD`, `DTS-HD MA`, `DTS:X`, `FLAC`, `AAC`, `5.1`, `7.1`…).
+- Player Sources menu now displays each link's video/HDR/audio formats and file size.
+- Movies and episodes automatically switch to the next source if a stream freezes mid-playback without advancing.
+- PC: improved video frame stability and faster recovery when switching sources.
+
 ## ZIPTV Pro 11.0.1
 
 **TV fixes**

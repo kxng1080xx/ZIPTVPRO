@@ -28,6 +28,7 @@ data class PluginRuntimeResult(
     val infoHash: String? = null,
     val headers: Map<String, String>? = null,
     val subtitles: List<PluginSubtitleResult>? = null,
+    val formatText: String? = null,
 )
 
 data class PluginSubtitleResult(
@@ -52,6 +53,8 @@ data class SourceLink(
     val audio: String? = null, val subtitles: List<SubFile> = emptyList(),
     /** Audio languages the link says it has (ISO codes, e.g. "en", "hi"); empty = not stated. */
     val langs: Set<String> = emptySet(),
+    val formats: List<String> = emptyList(),
+    val fileSize: String? = null,
 ) {
     /** 2 = has [lang], 1 = doesn't say, 0 = other languages only. */
     fun langTier(lang: String) = when { lang in langs -> 2; langs.isEmpty() -> 1; else -> 0 }
@@ -108,6 +111,8 @@ object Sources {
                 listOfNotNull(name.substringAfter("· ").trim(), audio).joinToString(" · "),
                 audio = if (anime) animeAudio(r) else null,
                 subtitles = r.subtitles.orEmpty().map { s -> subFile(s) },
+                formats = SourceFormat.parse(listOfNotNull(r.formatText ?: r.title, r.name, r.quality).joinToString(" ")),
+                fileSize = r.size?.trim()?.takeIf { it.isNotEmpty() },
                 langs = SourceLanguage.parse(listOfNotNull(r.language, r.name, r.title).joinToString(" ")).codes)
         }
 

@@ -4,10 +4,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.animation.core.animateFloat
 
 import androidx.compose.foundation.background
+import androidx.compose.runtime.key
+import com.ziptv.sources.SourceFormat
+import com.ziptv.sources.SourceLink
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -392,22 +397,47 @@ fun hms(ms: Long): String {
 }
 
 @Composable
+private fun FormatBadge(label: String) {
+    Text(label, Modifier.clip(RoundedCornerShape(6.dp)).background(Z.accentGradient).padding(horizontal = 8.dp, vertical = 2.dp),
+        color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DetailMetaRow(year: String?, rating: Float, badges: List<String>, modifier: Modifier = Modifier) {
+    val info = listOfNotNull(year, if (rating > 0) "★ %.1f".format(rating) else null).joinToString(" · ")
+    if (info.isEmpty() && badges.isEmpty()) return
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (info.isNotEmpty()) Text(info, color = Z.textMuted)
+        badges.forEach { FormatBadge(it) }
+    }
+}
+
+@Composable
 private fun MovieDetail(model: AppModel, m: Movie, onBack: () -> Unit) {
     val lib = model.library ?: return
     val ext = Extras.isExt(m.streamId)
     // Every copy the playlist has of this film ("Dune", "Dune 4K"): 4K screens play the 4K one, others the regular one.
-    val versions by produceState(listOf(m), m.streamId, model.catalogVersion) {
-        if (!ext) value = withContext(Dispatchers.IO) { runCatching { lib.movieVersions(m.streamId) }.getOrDefault(emptyList()) }.ifEmpty { listOf(m) }
+    val versions by key(lib, m.streamId) {
+        produceState(listOf(m), model.catalogVersion) {
+            if (!ext) value = withContext(Dispatchers.IO) { runCatching { lib.movieVersions(m.streamId) }.getOrDefault(emptyList()) }.ifEmpty { listOf(m) }
+        }
     }
     val is4k = { v: Movie -> qualityBadge(v.name) == "4K" }
     val started = model.userVersion.let { versions.firstOrNull { model.user?.progress("movie:${it.streamId}") != null } }
     val pick = started ?: if (model.platform.screen4k) versions.firstOrNull(is4k) ?: m else versions.firstOrNull { !is4k(it) } ?: m
-    // Also asks the built-in sources now: the badge shows if one has it in 4K, and Play reuses what they found.
-    val sources4k by produceState(false, m.streamId) {
-        val search = runCatching { model.sourceSearch(model.moviePlayable(lib, m).source!!) }.getOrNull() ?: return@produceState
-        search.found.collect { links -> if (links.any { it.is4k }) value = true } // the first source with 4K is enough
+    val sources by key(lib, m.streamId) {
+        produceState(emptyList<SourceLink>()) {
+            val query = model.moviePlayable(lib, m).source ?: return@produceState
+            runCatching { model.sourceSearch(query) }.getOrNull()?.found?.collect { value = it }
+        }
     }
-    val has4k = versions.any(is4k) || sources4k
+    val badges = remember(versions, sources) { SourceFormat.detailBadges(versions.map { it.name }, sources) }
     val resume = model.userVersion.let { model.user?.progress("movie:${pick.streamId}") }
     val fav = model.userVersion.let { model.isFavorite(ContentKind.MOVIE, m.streamId) }
     fun play(fromStart: Boolean) {
@@ -422,11 +452,7 @@ private fun MovieDetail(model: AppModel, m: Movie, onBack: () -> Unit) {
             IconAction(Icons.Rounded.ArrowBack, "Back", onClick = onBack)
             Text(m.name, style = MaterialTheme.typography.headlineMedium)
             Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(listOfNotNull(m.year, if (m.rating > 0) "★ %.1f".format(m.rating) else null).joinToString(" · "), color = Z.textMuted)
-                if (has4k) Text("4K", Modifier.clip(RoundedCornerShape(6.dp)).background(Z.accentGradient).padding(horizontal = 8.dp, vertical = 2.dp),
-                    color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-            }
+            DetailMetaRow(m.year, m.rating, badges)
             Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (resume != null) {
@@ -523,8 +549,27 @@ private fun DetailBackdrop(model: AppModel, kind: ContentKind, title: String, ye
 @Composable
 private fun EpisodesScreen(model: AppModel, series: Series, onBack: () -> Unit) {
     val lib = model.library ?: return
-    val episodes by produceState<List<Episode>?>(null, series.seriesId) {
+    val ext = Extras.isExt(series.seriesId)
+    val episodes by produceState<List<Episode>?>(null, lib, series.seriesId) {
         value = withContext(Dispatchers.IO) { runCatching { model.episodes(lib, series.seriesId, series.name, series.year) }.getOrDefault(emptyList()) }
+    }
+    val rawNames by key(lib, series.seriesId) {
+        produceState(listOf(series.name), model.catalogVersion) {
+            if (ext) return@produceState
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    val canonical = lib.matchTitles(ContentKind.SERIES, listOf(com.ziptv.core.RelatedTitle(series.name, series.year))).firstOrNull()
+                    val copies = lib.search(com.ziptv.core.cleanName(series.name).title, 20u).series.let { hits ->
+                        if (canonical == null) hits.filter { it.seriesId == series.seriesId }
+                        else {
+                            val matched = lib.matchTitles(ContentKind.SERIES, hits.map { com.ziptv.core.RelatedTitle(it.name, it.year) })
+                            hits.filterIndexed { i, s -> s.seriesId == series.seriesId || matched.getOrNull(i) == canonical }
+                        }
+                    } + lib.seriesByIds(listOf(series.seriesId))
+                    (listOf(series.name) + copies.map { it.name } + lib.episodes(series.seriesId).map { it.title }).distinct()
+                }.getOrDefault(listOf(series.name))
+            }
+        }
     }
     val fav = model.userVersion.let { model.isFavorite(ContentKind.SERIES, series.seriesId) }
     var season by rememberSaveable(series.seriesId) { mutableStateOf<Int?>(null) }
@@ -533,6 +578,28 @@ private fun EpisodesScreen(model: AppModel, series: Series, onBack: () -> Unit) 
         if (season == null) season = eps.filter { model.user?.progress("episode:${it.id}") != null }
             .maxByOrNull { model.user?.progress("episode:${it.id}")?.updatedAt ?: 0 }?.season?.toInt() ?: eps.minOfOrNull { it.season.toInt() }
     }
+    val seasons = remember(episodes) { episodes?.takeIf { it.isNotEmpty() }?.groupBy { it.season.toInt() }?.toSortedMap() }
+    // Never look up null: a TreeMap throws on it, and season is null on the first frame.
+    val current = seasons?.let { season ?: it.firstKey() }
+    val shown = seasons?.let { it[current] ?: it.values.first() }
+    val probeTarget = model.userVersion.let {
+        val pick = shown?.let { list ->
+            list.filter { model.user?.progress("episode:${it.id}") != null }
+                .maxByOrNull { model.user?.progress("episode:${it.id}")?.updatedAt ?: 0 } ?: list.firstOrNull()
+        }
+        (pick?.season?.toInt() ?: 1) to (pick?.number?.toInt() ?: 1)
+    }
+    val sources by key(lib, series.seriesId, probeTarget) {
+        produceState(emptyList<SourceLink>()) {
+            val query = SourceQuery(
+                series.name, series.year, series = true,
+                season = probeTarget.first, episode = probeTarget.second,
+                imdb = Extras.imdbOf(series.seriesId),
+            )
+            runCatching { model.sourceSearch(query) }.getOrNull()?.found?.collect { value = it }
+        }
+    }
+    val badges = remember(rawNames, sources) { SourceFormat.detailBadges(rawNames, sources) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
           Box {
@@ -547,9 +614,10 @@ private fun EpisodesScreen(model: AppModel, series: Series, onBack: () -> Unit) 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconAction(Icons.Rounded.ArrowBack, "Back", onClick = onBack)
                 Text(series.name, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!Extras.isExt(series.seriesId)) IconAction(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                if (!ext) IconAction(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                     if (fav) "Remove favorite" else "Add favorite", if (fav) Z.gold else Z.textMuted) { model.toggleFavorite(ContentKind.SERIES, series.seriesId) }
             }
+            DetailMetaRow(series.year, series.rating, badges, Modifier.padding(start = 12.dp, top = 4.dp))
             MetaSection(model, ContentKind.SERIES, series.name, series.year)
           }
           }
@@ -559,15 +627,13 @@ private fun EpisodesScreen(model: AppModel, series: Series, onBack: () -> Unit) 
             eps == null -> items(6) { EpisodeSkeleton() }
             eps.isEmpty() -> item { Text("No episodes found", color = Z.textMuted) }
             else -> {
-                val seasons = eps.groupBy { it.season.toInt() }.toSortedMap()
-                // Never look up null: a TreeMap throws on it, and season is null on the first frame
-                // (the LaunchedEffect above picks it after this composes) — that crashed every series.
-                val current = season ?: seasons.firstKey()
-                val shown = seasons[current] ?: seasons.values.first()
+                val seasonMap = seasons!!
+                val cur = current!!
+                val list = shown!!
                 item(key = "seasons") {
-                    SeasonPicker(seasons.keys.toList(), current, shown.size) { season = it }
+                    SeasonPicker(seasonMap.keys.toList(), cur, list.size) { season = it }
                 }
-                items(shown, key = { it.id }) { e -> EpisodeRow(model, series, e, Modifier.animateItem()) }
+                items(list, key = { it.id }) { e -> EpisodeRow(model, series, e, Modifier.animateItem()) }
             }
         }
     }

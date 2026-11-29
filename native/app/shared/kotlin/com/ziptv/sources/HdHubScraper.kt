@@ -102,6 +102,7 @@ class HdHubScraper(private val http: CinemaHttp) : CinemaScraper {
                 name = "HDHub · ${x.host} · ${x.quality}",
                 title = x.label.replace(Regex("\\.(mkv|mp4|avi|webm|m4v)$", RegexOption.IGNORE_CASE), "").replace('.', ' ').replace('_', ' ').trim(),
                 language = x.language,
+                formatText = x.label,
                 url = x.url,
                 quality = x.quality,
                 size = x.size.ifEmpty { null },
