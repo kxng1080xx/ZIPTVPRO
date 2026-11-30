@@ -206,7 +206,8 @@ private fun Hero(model: AppModel, d: HomeData) {
         val liveFirst = live != null && (cont == null || System.currentTimeMillis() / 1000 - cont.updatedAt > 6 * 3600)
         listOfNotNull(live.takeIf { liveFirst }) + d.cont.take(5).map { Slide.Vod(it) } + listOfNotNull(live.takeIf { !liveFirst })
     }
-    if (slides.isEmpty()) return
+    // No hero: keep the first row out from under the floating navigation.
+    if (slides.isEmpty()) return androidx.compose.foundation.layout.Spacer(Modifier.height(LocalTopInset.current))
     var i by androidx.compose.runtime.remember(slides) { androidx.compose.runtime.mutableIntStateOf(0) }
     var held by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(slides, held, i) {
@@ -220,7 +221,8 @@ private fun Hero(model: AppModel, d: HomeData) {
         arts.filterNotNull().forEach { loader.enqueue(coil3.request.ImageRequest.Builder(ctx).data(it).build()) }
     }
     val wide = LocalWide.current
-    Box(Modifier.fillMaxWidth().height(if (wide) 440.dp else 360.dp).clipToBounds() // zoom + slide stay inside
+    // The art runs up under the floating navigation; the inset is added so the visible hero keeps its size.
+    Box(Modifier.fillMaxWidth().height((if (wide) 440.dp else 360.dp) + LocalTopInset.current).clipToBounds() // zoom + slide stay inside
         .onFocusChanged { held = it.hasFocus }
         .pointerInput(Unit) {
             awaitPointerEventScope {

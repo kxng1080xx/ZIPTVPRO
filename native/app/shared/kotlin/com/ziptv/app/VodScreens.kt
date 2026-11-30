@@ -57,6 +57,8 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.DropdownMenuItem
@@ -87,6 +89,7 @@ private data class Poster(val id: String, val title: String, val image: String?,
 
 @Composable
 fun MoviesScreen(model: AppModel) {
+    var category by rememberSaveable(model.active?.id) { mutableStateOf(CAT_ALL) }
     model.openMovie?.let { m ->
         model.platform.BackHandler(enabled = !model.fullscreen) { model.openMovie = null }
         androidx.compose.runtime.key(m.streamId) { MovieDetail(model, m) { model.openMovie = null } } // new movie = back to the top
@@ -105,10 +108,10 @@ fun MoviesScreen(model: AppModel) {
     var show by rememberSaveable { mutableStateOf(0) }  // index into SHOW
     var genre by rememberSaveable { mutableStateOf(0) } // 0 = all genres, else MOVIE_GENRES[genre - 1]
     val filtered = show != 0 || genre != 0
-    CatalogScreen(model, ContentKind.MOVIE, key = show to genre, newestFirst = !filtered,
+    CatalogScreen(model, ContentKind.MOVIE, category, { category = it }, key = show to genre, newestFirst = !filtered,
         load = { cat ->
             val lib = model.library ?: return@CatalogScreen emptyList()
-            if (filtered) return@CatalogScreen Extras.discoverMovies(lib, SHOW[show], MOVIE_GENRES.getOrNull(genre - 1), model::isHiddenCategory)
+            if (filtered && cat == CAT_ALL) return@CatalogScreen Extras.discoverMovies(lib, SHOW[show], MOVIE_GENRES.getOrNull(genre - 1), model::isHiddenCategory)
                 .map { Poster(it.streamId, it.name, it.poster, it.rating, it.year, it) }
             val list = when (cat) {
                 CAT_FAV -> lib.moviesByIds(model.user?.favorites(ContentKind.MOVIE) ?: emptyList())
@@ -129,6 +132,7 @@ fun MoviesScreen(model: AppModel) {
 
 @Composable
 fun SeriesScreen(model: AppModel) {
+    var category by rememberSaveable(model.active?.id) { mutableStateOf(CAT_ALL) }
     model.openSeries?.let { s ->
         model.platform.BackHandler(enabled = !model.fullscreen) { model.openSeries = null }
         EpisodesScreen(model, s) { model.openSeries = null }
@@ -137,10 +141,10 @@ fun SeriesScreen(model: AppModel) {
     var show by rememberSaveable { mutableStateOf(0) }
     var genre by rememberSaveable { mutableStateOf(0) }
     val filtered = show != 0 || genre != 0
-    CatalogScreen(model, ContentKind.SERIES, key = show to genre, newestFirst = !filtered,
+    CatalogScreen(model, ContentKind.SERIES, category, { category = it }, key = show to genre, newestFirst = !filtered,
         load = { cat ->
             val lib = model.library ?: return@CatalogScreen emptyList()
-            if (filtered) return@CatalogScreen Extras.discoverSeries(lib, SHOW[show], SERIES_GENRES.getOrNull(genre - 1), model::isHiddenCategory)
+            if (filtered && cat == CAT_ALL) return@CatalogScreen Extras.discoverSeries(lib, SHOW[show], SERIES_GENRES.getOrNull(genre - 1), model::isHiddenCategory)
                 .map { Poster(it.seriesId, it.name, it.cover, it.rating, it.year, it) }
             val list = when (cat) {
                 CAT_FAV -> lib.seriesByIds(model.user?.favorites(ContentKind.SERIES) ?: emptyList())
@@ -274,21 +278,37 @@ private fun com.ziptv.core.Provider.distinctSeries(list: List<Series>): List<Ser
 }
 
 @Composable
-private fun CatalogScreen(model: AppModel, kind: ContentKind, load: suspend (String) -> List<Poster>, onOpen: (Poster) -> Unit,
+private fun CatalogScreen(model: AppModel, kind: ContentKind, selected: String, onCategory: (String) -> Unit,
+                          load: suspend (String) -> List<Poster>, onOpen: (Poster) -> Unit,
                           extra: suspend () -> List<Poster> = { emptyList() }, header: (@Composable () -> Unit)? = null,
                           key: Any? = null, newestFirst: Boolean = true) {
-    // ponytail: no category browsing for movies/series — everything in one grid, search finds the rest.
-    val own by produceState<List<Poster>?>(null, model.library, kind, model.catalogVersion, key) {
-        value = null // a new filter: skeleton until its titles arrive
-        value = withContext(Dispatchers.IO) { runCatching { load(CAT_ALL) }.getOrDefault(emptyList()) }
+    // No category chip row on Movies/Series: the page is always the full catalog (rows + discover filter).
+    val topCategories = false
+    val categories = if (topCategories) rememberCategories(model, kind) else emptyList()
+    val category = selected.takeIf { id -> categories.any { it.id == id } } ?: CAT_ALL
+    val own by produceState<List<Poster>?>(null, model.library, kind, model.catalogVersion, key, category,
+        if (category == CAT_FAV) model.userVersion else 0) {
+        value = null
+        value = withContext(Dispatchers.IO) { runCatching { load(category) }.getOrDefault(emptyList()) }
     }
     // Titles the playlist doesn't have (built-in sources), after its own once they arrive.
-    val more by produceState(emptyList<Poster>(), model.library, kind, model.catalogVersion, key) {
-        value = runCatching { extra() }.getOrDefault(emptyList())
+    val more by produceState(emptyList<Poster>(), model.library, kind, model.catalogVersion, key, category) {
+        value = if (category == CAT_ALL) runCatching { extra() }.getOrDefault(emptyList()) else emptyList()
     }
     // Newest first (the provider's own order buries this year's releases under old ones); a filter keeps its own order.
-    val posters = own?.let { (it + more).distinctBy { p -> p.id }.let { l -> if (newestFirst) l.sortedByDescending { p -> p.year?.take(4)?.toIntOrNull() ?: 0 } else l } }
-    PosterGrid(posters, Modifier.fillMaxSize().padding(horizontal = if (LocalWide.current) 16.dp else 6.dp), onOpen, header)
+    val posters = remember(own, more, newestFirst, category) {
+        own?.let { loaded ->
+            val combined = (if (category == CAT_ALL) loaded + more else loaded).distinctBy { it.id }
+            if (newestFirst) combined.sortedByDescending { it.year?.take(4)?.toIntOrNull() ?: 0 } else combined
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (topCategories) CategoryChips(model, kind, categories, category, onCategory)
+        androidx.compose.runtime.key(category) {
+            PosterGrid(posters, Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (LocalWide.current) 16.dp else 6.dp),
+                onOpen, header.takeIf { category == CAT_ALL })
+        }
+    }
 }
 
 @Composable
@@ -758,13 +778,14 @@ fun SearchScreen(model: AppModel) {
     val movies = results.movies + extra.first
     val series = results.series + extra.second
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        // Wide layouts type in the header pill; compact gets the field at the top of this page.
-        if (!LocalWide.current || LocalShort.current) {
+        if (!LocalWide.current || LocalShort.current || LocalDevice.current != DeviceClass.Touch) {
+            val fieldFocus = remember { FocusRequester() }
+            if (LocalDevice.current == DeviceClass.Desktop) LaunchedEffect(Unit) { fieldFocus.requestFocus() }
             OutlinedTextField(
                 query, { model.searchQuery = it }, singleLine = true, placeholder = { Text("Search live, movies & series…") },
                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Z.focus, unfocusedBorderColor = Z.surfaceHigh),
                 keyboardOptions = tvKeyboard(),
-                modifier = Modifier.fillMaxWidth().okOpensKeyboard(),
+                modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus).okOpensKeyboard(),
             )
             Spacer(Modifier.height(16.dp))
         }

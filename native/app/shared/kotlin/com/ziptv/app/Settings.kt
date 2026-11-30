@@ -343,7 +343,12 @@ private fun NetworkSection(model: AppModel) {
     if (model.platform.device == DeviceClass.Desktop) {
         Group("Smart TV access") {
             val url = remember { model.lan.tvUrl() }
-            SettingRow(Icons.Rounded.Tv, url ?: "Unavailable", if (url != null) "Open this in your TV's web browser" else "Couldn't start the TV server")
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            var copied by remember(url) { mutableStateOf(false) }
+            androidx.compose.runtime.LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(1500); copied = false } }
+            SettingRow(Icons.Rounded.Tv, url ?: "Unavailable",
+                if (url == null) "Couldn't start the TV server" else if (copied) "Copied" else "Copy the address to open in your TV's browser",
+                onClick = url?.let { address -> { clipboard.setText(androidx.compose.ui.text.AnnotatedString(address)); copied = true } })
         }
         Text("Works while ZIPTV Pro is open on this device. Recordings started on the TV are saved here.", color = Z.textMuted,
             style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))

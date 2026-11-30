@@ -12,6 +12,11 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.focusGroup
@@ -90,6 +96,9 @@ val LocalWide = compositionLocalOf { true }
 
 /** Landscape phone: wide but too short for the header, so the rail carries search and Watch Together. */
 val LocalShort = compositionLocalOf { false }
+
+/** Height of the floating navigation pill drawn over the page (PC/TV). Hero art extends up under it. */
+val LocalTopInset = compositionLocalOf { 0.dp }
 
 private data class TabItem(val tab: Tab, val label: String, val icon: ImageVector)
 
@@ -262,7 +271,26 @@ private fun MainScaffold(model: AppModel, wide: Boolean) {
     }
     // Only hidden, never moved: a web tab's page must stay in place in the tree or it reloads.
     val webFull = model.webFullscreen && model.tab == Tab.Web
-    if (wide) {
+    if (model.platform.device != DeviceClass.Touch) {
+        // The pill floats over the page. Home lets its hero art run up under it (the hero adds the inset to its
+        // own height); every other tab starts below it, so nothing is covered.
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        var navHeight by remember { mutableStateOf(0.dp) }
+        val overHero = model.tab == Tab.Home
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().padding(top = if (webFull || overHero) 0.dp else navHeight)) {
+                CompositionLocalProvider(LocalTopInset provides if (webFull) 0.dp else navHeight) { TabContent(model) }
+            }
+            if (!webFull) {
+                // Soft shade so the wordmark and icons stay readable on bright art / rows scrolling underneath.
+                if (overHero) Box(Modifier.fillMaxWidth().height(navHeight + 24.dp).background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Z.bg.copy(alpha = 0.75f), Color.Transparent))))
+                Box(Modifier.fillMaxWidth().onSizeChanged { navHeight = with(density) { it.height.toDp() } }) {
+                    FloatingNavigation(model)
+                }
+            }
+        }
+    } else if (wide) {
         // Rail: icons only, widens with labels on mouse hover / D-pad focus. It floats over the page
         // (content keeps the narrow width as padding), so opening it never reflows the screen.
         Box(Modifier.fillMaxSize()) {
@@ -290,6 +318,62 @@ private fun MainScaffold(model: AppModel, wide: Boolean) {
                 tabs.filter { it.tab == Tab.Settings }.forEach { BottomItem(model, it) }
             }
         }
+    }
+}
+
+@Composable
+private fun FloatingNavigation(model: AppModel) {
+    var joining by remember { mutableStateOf(false) }
+    NavigationToolbar(model.platform.device == DeviceClass.Desktop, model.tab, model.webTabId, model.webTabs,
+        allTabs.map { it.tab }.filterNot(model::isHiddenTab), { model.tab = it }, model::openWebTab, { joining = true })
+    if (joining) WatchJoinDialog(model) { joining = false }
+}
+
+@Composable
+internal fun NavigationToolbar(desktop: Boolean, current: Tab, webTabId: String?, webTabs: List<com.ziptv.core.WebTab>,
+                               visible: List<Tab>, onTab: (Tab) -> Unit, onWebTab: (String) -> Unit, onJoin: () -> Unit) {
+    val capsule = RoundedCornerShape(50)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
+        val showBrand = desktop && maxWidth >= 640.dp
+        val gutter = if (showBrand) 116.dp else if (desktop) 92.dp else 0.dp
+        if (showBrand) Box(Modifier.align(Alignment.CenterStart)) { Wordmark(18) }
+        Row(Modifier.align(Alignment.Center).padding(horizontal = gutter)
+            .shadow(6.dp, capsule).clip(capsule).background(Color(0xFF20232B))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), capsule)
+            .horizontalScroll(rememberScrollState()).focusGroup().padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+            allTabs.filter { it.tab != Tab.Settings && !(desktop && it.tab == Tab.Search) && it.tab in visible }.forEach { tab ->
+                NavigationPillItem(tab.label, current == tab.tab) { onTab(tab.tab) }
+            }
+            webTabs.forEach { tab ->
+                NavigationPillItem(tab.name, current == Tab.Web && webTabId == tab.id) { onWebTab(tab.id) }
+            }
+            if (!desktop) {
+                if (Tab.Settings in visible) NavigationPillItem("Settings", current == Tab.Settings) { onTab(Tab.Settings) }
+                Icon(Icons.Rounded.Groups, "Watch Together", tint = Z.text,
+                    modifier = Modifier.focusRing(capsule).clip(capsule).clickable(onClick = onJoin).padding(9.dp))
+            }
+        }
+        if (desktop) Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (Tab.Search in visible) IconAction(Icons.Rounded.Search, "Search",
+                tint = if (current == Tab.Search) Z.focus else Z.textMuted) { onTab(Tab.Search) }
+            if (Tab.Settings in visible) IconAction(Icons.Rounded.Settings, "Settings",
+                tint = if (current == Tab.Settings) Z.focus else Z.textMuted) { onTab(Tab.Settings) }
+        }
+    }
+}
+
+@Composable
+private fun NavigationPillItem(label: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val fill by androidx.compose.animation.animateColorAsState(
+        when { focused -> Color.White; selected -> Color(0xFFDFE4ED); else -> Color.Transparent },
+        tween(140), label = "Navigation focus")
+    Box(Modifier.onFocusChanged { focused = it.isFocused }.clip(RoundedCornerShape(50)).background(fill)
+        .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+        .padding(horizontal = 16.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
+        Text(label, color = if (focused || selected) Color(0xFF15171D) else Color(0xFFCED0D6),
+            maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
     }
 }
 
@@ -416,19 +500,6 @@ private fun Header(model: AppModel, wide: Boolean) {
         if (!wide) { Wordmark(17); Spacer(Modifier.width(12.dp)) }
         Text(model.active?.name ?: "", Modifier.weight(1f), color = Z.textMuted, maxLines = 1,
             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-        // v9's header TV link: the address to type into a Smart TV's browser (re-read each minute: Wi-Fi can change).
-        // The Smart TV page link: PC only.
-        if (wide && model.platform.device == DeviceClass.Desktop) remember(now / 60_000) { model.lan.tvUrl() }?.let { TvLink(it) }
-        // One click to "Watch away from home": starts the link and shows its QR.
-        model.platform.tunnel?.let { t ->
-            val tunnelUrl by t.url.collectAsState()
-            var sharing by remember { mutableStateOf(false) }
-            Icon(Icons.Rounded.Public, "Watch away from home", tint = if (tunnelUrl.isNullOrEmpty()) Z.text else Z.focus,
-                modifier = Modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
-                    .clickable { if (tunnelUrl == null) t.start(model.lan.port().toInt()); sharing = true }.padding(8.dp))
-            Spacer(Modifier.width(4.dp))
-            if (sharing) ShareDialog(model, t) { sharing = false }
-        }
         // v9's header icon: the guest's way into a friend's Watch Together room.
         var joining by remember { mutableStateOf(false) }
         Icon(Icons.Rounded.Groups, "Watch Together", Modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
@@ -448,24 +519,6 @@ private fun Header(model: AppModel, wide: Boolean) {
             if (wide) Text(SimpleDateFormat("MMMM d, yyyy", Locale.getDefault()).format(Date(now)),
                 color = Z.textMuted, style = MaterialTheme.typography.labelMedium)
         }
-    }
-}
-
-/** "TV  10.0.0.5:8790/tv" pill; click copies the full link. */
-@Composable
-private fun TvLink(url: String) {
-    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) { if (copied) { delay(1500); copied = false } }
-    Row(
-        Modifier.padding(end = 12.dp).focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50)).background(Z.surface)
-            .clickable { clip.setText(androidx.compose.ui.text.AnnotatedString(url)); copied = true }
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Rounded.Tv, null, tint = Z.focus,
-            modifier = Modifier.padding(end = 8.dp).height(18.dp).width(18.dp))
-        Text(if (copied) "Copied" else url.removePrefix("http://"), style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
 
