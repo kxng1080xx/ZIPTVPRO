@@ -1,3 +1,9 @@
+## ZIPTV Pro 11.1.1
+
+- Auto prefers sources with a known file size and can choose a lighter 4K copy when bandwidth is limited. The 4KHDHub movie limit is now 50 GB.
+- Browsing episodes generates fewer background requests. Auto keeps monitoring playback while checking upgrade candidates and uses the measured runtime to estimate bandwidth.
+- On Android, VLC can adapt within multi-quality HLS streams. Source switches check that playback advances near the resume position. Stream info shows buffering time and dropped frames when available.
+
 ## ZIPTV Pro 11.1.0
 
 **Adaptive quality & instant source lineup**

@@ -2,6 +2,9 @@ package com.ziptv.app.android
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
+import com.ziptv.app.PlaybackDiagnostics
+import com.ziptv.app.SwitchProgress
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
@@ -31,7 +34,7 @@ import kotlin.math.abs
 class VlcPlayer(context: Context) : VideoPlayer {
     private val vlc = LibVLC(
         context.applicationContext,
-        arrayListOf("--network-caching=3000", "--adaptive-logic=highest", "--http-reconnect"),
+        arrayListOf("--network-caching=3000", "--stats", "--http-reconnect"),
     )
     private val mp = MediaPlayer(vlc)
     private val worker = Executors.newSingleThreadExecutor()
@@ -41,16 +44,42 @@ class VlcPlayer(context: Context) : VideoPlayer {
     override val state: StateFlow<PlayerState> = _state
     @Volatile private var currentUrl: String? = null
 
+    private var bufferingStarted: Long? = null
+    private var bufferedMs = 0L
+
+    @Synchronized
+    private fun recordState(state: PlayerState, newSource: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (newSource) {
+            bufferedMs = 0L
+            bufferingStarted = null
+        }
+        if (state is PlayerState.Buffering) {
+            if (bufferingStarted == null) bufferingStarted = now
+        } else {
+            bufferingStarted?.let { bufferedMs += now - it }
+            bufferingStarted = null
+        }
+        _state.value = state
+    }
+
+    @Synchronized
+    override fun diagnostics(): PlaybackDiagnostics {
+        val media = mp.media
+        val lost = try { media?.stats?.lostPictures } finally { media?.release() }
+        return PlaybackDiagnostics(bufferedMs + (bufferingStarted?.let { SystemClock.elapsedRealtime() - it } ?: 0L), lost)
+    }
+
     init {
         mp.setEventListener { e ->
             when (e.type) {
-                MediaPlayer.Event.Buffering -> if (e.buffering < 100f) _state.value = PlayerState.Buffering(e.buffering.toInt())
-                    else if (mp.isPlaying) _state.value = PlayerState.Playing
-                MediaPlayer.Event.Playing -> _state.value = PlayerState.Playing
-                MediaPlayer.Event.Paused -> _state.value = PlayerState.Paused
-                MediaPlayer.Event.EncounteredError -> _state.value = PlayerState.Failed("The provider refused or dropped the stream.")
-                MediaPlayer.Event.EndReached -> _state.value = PlayerState.Ended
-                MediaPlayer.Event.Stopped -> if (_state.value !is PlayerState.Failed && _state.value != PlayerState.Ended) _state.value = PlayerState.Idle
+                MediaPlayer.Event.Buffering -> if (e.buffering < 100f) recordState(PlayerState.Buffering(e.buffering.toInt()))
+                    else if (mp.isPlaying) recordState(PlayerState.Playing)
+                MediaPlayer.Event.Playing -> recordState(PlayerState.Playing)
+                MediaPlayer.Event.Paused -> recordState(PlayerState.Paused)
+                MediaPlayer.Event.EncounteredError -> recordState(PlayerState.Failed("The provider refused or dropped the stream."))
+                MediaPlayer.Event.EndReached -> recordState(PlayerState.Ended)
+                MediaPlayer.Event.Stopped -> if (_state.value !is PlayerState.Failed && _state.value != PlayerState.Ended) recordState(PlayerState.Idle)
             }
         }
     }
@@ -77,7 +106,7 @@ class VlcPlayer(context: Context) : VideoPlayer {
     override fun play(url: String, startMs: Long) {
         switchGen.incrementAndGet()
         currentUrl = url
-        _state.value = PlayerState.Buffering(0)
+        recordState(PlayerState.Buffering(0), newSource = true)
         worker.execute {
             val media = buildMedia(url, startMs)
             mp.media = media
@@ -96,6 +125,7 @@ class VlcPlayer(context: Context) : VideoPlayer {
         val gen = switchGen.incrementAndGet()
         val prevUrl = currentUrl
         val prevDur = durationMs()
+        val deadline = SystemClock.elapsedRealtime() + 12_000L
         switchExec.execute {
             // Pre-warm the target stream before touching Android's single hardware SurfaceView / MediaCodec:
             // if the candidate CDN is unreachable or returns HTML, active playback never blinks.
@@ -104,40 +134,33 @@ class VlcPlayer(context: Context) : VideoPlayer {
                 return@execute
             }
             if (switchGen.get() != gen) return@execute
+            if (SystemClock.elapsedRealtime() >= deadline) {
+                onResult(false)
+                return@execute
+            }
             val resumeMs = positionMs().coerceAtLeast(0L)
-            currentUrl = url
-            worker.execute {
-                if (switchGen.get() != gen) return@execute
+            val opened = worker.submit<Boolean> {
+                if (switchGen.get() != gen) return@submit false
+                mp.stop()
+                recordState(PlayerState.Buffering(0), newSource = true)
                 val media = buildMedia(url, resumeMs)
                 mp.media = media
                 media.release()
+                currentUrl = url
                 mp.play()
+                true
             }
-            val deadline = System.currentTimeMillis() + 10_000L
-            while (System.currentTimeMillis() < deadline) {
+            val progress = SwitchProgress(resumeMs)
+            while (SystemClock.elapsedRealtime() < deadline) {
                 if (switchGen.get() != gen) return@execute
-                val s = _state.value
-                if (s is PlayerState.Failed) {
-                    onResult(false)
-                    return@execute
+                if (!opened.isDone) {
+                    Thread.sleep(40)
+                    continue
                 }
-                if (s == PlayerState.Playing) {
+                if (!runCatching { opened.get() }.getOrDefault(false)) break
+                if (progress.advanced(mp.isPlaying, mp.time)) {
                     val newDur = durationMs()
-                    if (prevDur > 60_000L && newDur > 60_000L && abs(newDur - prevDur) > maxDurationDiffMs) {
-                        // Different cut: roll back to the previous stream at the current timestamp.
-                        if (prevUrl != null && switchGen.get() == gen) {
-                            val backMs = positionMs().coerceAtLeast(resumeMs)
-                            currentUrl = prevUrl
-                            worker.execute {
-                                val m = buildMedia(prevUrl, backMs)
-                                mp.media = m
-                                m.release()
-                                mp.play()
-                            }
-                        }
-                        onResult(false)
-                        return@execute
-                    }
+                    if (prevDur > 60_000L && newDur > 60_000L && abs(newDur - prevDur) > maxDurationDiffMs) break
                     if (subtitles.isNotEmpty()) {
                         worker.execute {
                             if (switchGen.get() == gen) {
@@ -152,7 +175,18 @@ class VlcPlayer(context: Context) : VideoPlayer {
                 }
                 Thread.sleep(40)
             }
-            if (switchGen.get() == gen) onResult(_state.value == PlayerState.Playing)
+            if (switchGen.get() != gen) return@execute
+            if (prevUrl != null) worker.execute {
+                if (switchGen.get() == gen) {
+                    val previous = buildMedia(prevUrl, resumeMs)
+                    recordState(PlayerState.Buffering(0), newSource = true)
+                    mp.media = previous
+                    previous.release()
+                    currentUrl = prevUrl
+                    mp.play()
+                }
+            }
+            onResult(false)
         }
     }
 

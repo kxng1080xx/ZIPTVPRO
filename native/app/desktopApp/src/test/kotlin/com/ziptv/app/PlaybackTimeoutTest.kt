@@ -5,6 +5,16 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PlaybackTimeoutTest {
+    @Test fun sourceSwitchWaitsForPlaybackAfterTheResumeSeek() {
+        val switch = SwitchProgress(60_000)
+        assertFalse(switch.advanced(true, 0))
+        assertFalse(switch.advanced(true, 60_000))
+        assertFalse(switch.advanced(true, 60_000))
+        assertFalse(switch.advanced(false, 60_100))
+        assertFalse(switch.advanced(true, 60_100))
+        assertTrue(switch.advanced(true, 60_350))
+    }
+
     @Test fun bufferingEventsCannotMaskAFrozenMovieClock() {
         val timeout = PlaybackTimeout(true, 0)
         assertFalse(timeout.expired(PlayerState.Playing, 4500, 500, 12000))

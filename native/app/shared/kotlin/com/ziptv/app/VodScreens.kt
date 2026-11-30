@@ -63,7 +63,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -435,7 +434,7 @@ private fun MovieDetail(model: AppModel, m: Movie, onBack: () -> Unit) {
     // Start searching, probing, and Rust-ranking all sources (provider copies + scrapers) as soon as Details opens.
     val sources by key(lib, m.streamId, versions) {
         produceState(emptyList<SourceLink>()) {
-            model.prepareLineup(model.moviePlayable(lib, pick, versions)).ranked.collect { value = it }
+            model.observeDetailLineup(model.moviePlayable(lib, pick, versions)) { value = it }
         }
     }
     val badges = remember(versions, sources) { SourceFormat.detailBadges(versions.map { it.name }, sources) }
@@ -600,7 +599,7 @@ private fun EpisodesScreen(model: AppModel, series: Series, onBack: () -> Unit) 
                     source = SourceQuery(series.name, series.year, series = true, season = 1, episode = 1, imdb = Extras.imdbOf(series.seriesId)),
                 )
             }
-            model.prepareLineup(playable).ranked.collect { value = it }
+            model.observeDetailLineup(playable) { value = it }
         }
     }
     val badges = remember(rawNames, sources) { SourceFormat.detailBadges(rawNames, sources) }
@@ -701,15 +700,8 @@ private fun EpisodeRow(model: AppModel, series: Series, e: Episode, modifier: Mo
     val title = episodeTitle(e.title, series.name, e.number.toInt())
     val wide = LocalWide.current
     val done = prog != null && prog.durationMs > 0 && prog.positionMs > prog.durationMs * 0.92
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focused, e.id) {
-        if (focused) {
-            delay(400) // warm the lineup while the user rests on an episode row before pressing OK
-            model.prepareLineup(model.episodePlayable(lib, series.name, series.seriesId, series.year, series.cover, e, title))
-        }
-    }
     Row(
-        modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.focusRing(RoundedCornerShape(14.dp), lift = 1.01f)
+        modifier.fillMaxWidth().focusRing(RoundedCornerShape(14.dp), lift = 1.01f)
             .clip(RoundedCornerShape(14.dp)).background(Z.surface)
             .clickable {
                 model.play(model.episodePlayable(lib, series.name, series.seriesId, series.year, series.cover, e, title), full = true)

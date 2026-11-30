@@ -29,6 +29,20 @@ enum class PictureSize { Fit, Fill, Stretch }
 /** An audio or subtitle track. id -1 = "off" (subtitles). */
 data class Track(val id: Int, val name: String)
 
+/** A resume seek can jump from zero to the requested time before the decoder starts. */
+internal class SwitchProgress(resumeMs: Long) {
+    private val earliest = (resumeMs - 2_000).coerceAtLeast(0)
+    private var previous: Long? = null
+
+    fun advanced(playing: Boolean, positionMs: Long): Boolean {
+        val last = previous
+        previous = positionMs.takeIf { playing && it >= earliest }
+        return previous != null && last != null && positionMs > last
+    }
+}
+
+data class PlaybackDiagnostics(val bufferingMs: Long, val droppedFrames: Int?)
+
 /** libVLC on Android, vlcj (VLC 3) on desktop. */
 interface VideoPlayer {
     val state: StateFlow<PlayerState>
@@ -49,6 +63,7 @@ interface VideoPlayer {
     fun durationMs(): Long
     /** The picture's real size (width to height) once playing; null = not known yet. */
     fun videoSize(): Pair<Int, Int>? = null
+    fun diagnostics(): PlaybackDiagnostics? = null
     fun seekTo(ms: Long)
     fun audioTracks(): List<Track>
     fun subtitleTracks(): List<Track>

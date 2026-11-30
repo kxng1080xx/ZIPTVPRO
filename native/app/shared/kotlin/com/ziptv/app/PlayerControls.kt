@@ -225,16 +225,26 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
             }
         }
         Pop.Info -> Menu {
-            val stats by androidx.compose.runtime.produceState(model.player.videoSize() to model.throughputMbps(), item) {
-                while (true) { value = model.player.videoSize() to model.throughputMbps(); kotlinx.coroutines.delay(1000) }
+            val stats by androidx.compose.runtime.produceState<Triple<Pair<Int, Int>?, Double?, PlaybackDiagnostics?>?>(
+                null, item,
+            ) {
+                while (true) {
+                    value = Triple(model.player.videoSize(), model.throughputMbps(), model.player.diagnostics())
+                    kotlinx.coroutines.delay(1000)
+                }
             }
-            val (picture, mbps) = stats
+            val picture = stats?.first
+            val mbps = stats?.second
             val l = model.link
             if (item.source != null) InfoRow("Quality", if (model.autoQuality) "Auto (Adaptive)" else "Manual")
             InfoRow("Playing from", l?.source ?: "Your provider")
             l?.takeIf { it.heightAdvertised }?.let { heightLabel(it.height) }?.let { InfoRow("Listed as", it) }
             InfoRow("Picture", picture?.let { (w, h) -> "$w × $h" + (heightLabel(if (w >= 3800) 2160 else h)?.let { " ($it)" } ?: "") } ?: "Loading…")
             mbps?.let { InfoRow("Connection", String.format(java.util.Locale.US, "%.1f Mbps", it)) }
+            stats?.third?.let { diagnostics ->
+                InfoRow("Buffering this source", String.format(java.util.Locale.US, "%.1f s", diagnostics.bufferingMs / 1000.0))
+                diagnostics.droppedFrames?.let { InfoRow("Dropped frames", it.toString()) }
+            }
             InfoRow("Your screen", if (model.platform.screen4k) "4K" else "HD")
         }
         Pop.Sleep -> Menu {

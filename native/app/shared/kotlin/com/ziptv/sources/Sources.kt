@@ -2,13 +2,13 @@ package com.ziptv.sources
 
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.ConcurrentHashMap
 
 // The CinemaOS built-in sources (ported from github.com/cinema-os/CinemaOS-Mobile, GPL-3.0).
 // Everything else in this package is the scrapers as they were there; this file is ZIPTV's entry point.
@@ -72,6 +72,7 @@ data class SourceLink(
         langs.isEmpty() -> 1
         else -> 0
     }
+    val hasKnownSize get() = sizeBytes > 0L
     val is4k get() = height >= 2160
     /** Scraper/provider family key ("4KHDHub", "Movy", "Your provider") for preferring same-cut rungs during ABR. */
     val family get() = source.substringBefore(" ·").trim()
@@ -89,28 +90,19 @@ object Sources {
         )
     }
 
-    // Links expire (signed CDN URLs), so a lookup is reused for a while only. The details page starts it
-    // (for the 4K badge) and Play picks up the same one, often already finished.
-    private const val KEEP_MS = 20 * 60_000L
-    private val cache = ConcurrentHashMap<String, Pair<Long, SourceSearch>>()
-
-    /**
-     * Every source at once. Returns as soon as all have answered, or after [EARLY_MS] once something was
-     * found (the slow ones rarely add anything); nothing at all after [MAX_MS]. Unranked; see [ranked].
-     */
-    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-    fun lookup(tmdbId: String, movie: Boolean, season: Int?, episode: Int?): SourceSearch {
-        val key = "$tmdbId:$movie:$season:$episode"
-        val now = System.currentTimeMillis()
-        cache[key]?.let { (at, s) ->
-            val d = s.result
-            val empty = d.isCompleted && runCatching { d.getCompleted().isEmpty() }.getOrDefault(true)
-            if (now - at < KEEP_MS && !empty) return s // nothing found last time: look again
-        }
+    /** The lineup owns the lookup so leaving the title cancels its scraper jobs. */
+    suspend fun lookup(tmdbId: String, movie: Boolean, season: Int?, episode: Int?): SourceSearch {
         val found = kotlinx.coroutines.flow.MutableStateFlow<List<SourceLink>>(emptyList())
-        // ponytail: GlobalScope so a lookup outlives the screen that started it (Play reuses it).
-        val d = GlobalScope.async(Dispatchers.IO) { find(CinemaScrapeRequest(tmdbId, if (movie) "movie" else "tv", season ?: 1, episode ?: 1), found) }
-        return SourceSearch(found, d).also { cache[key] = now to it }
+        val result = CoroutineScope(currentCoroutineContext()).async(Dispatchers.IO) {
+            try {
+                find(CinemaScrapeRequest(tmdbId, if (movie) "movie" else "tv", season ?: 1, episode ?: 1), found)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                found.value
+            }
+        }
+        return SourceSearch(found, result)
     }
 
     private const val EARLY_MS = 12_000L
@@ -240,6 +232,19 @@ object Sources {
         done
     }
 
+    internal fun preferredAutoSource(ranked: List<SourceLink>, audioLanguage: String): SourceLink? {
+        val first = ranked.firstOrNull() ?: return null
+        val languageMatches = ranked.filter { it.langTier(audioLanguage) == first.langTier(audioLanguage) }
+        val best = languageMatches.firstOrNull { it.sustainable } ?: first
+        if (best.height < 2160) return best
+        // Keep 4K when a lighter known encode fits. Unknown bitrates are resolution-based guesses.
+        return languageMatches.filter {
+            it.height == best.height && it.sustainable == best.sustainable && it.hasKnownSize == best.hasKnownSize &&
+                it.probeState == best.probeState &&
+                (it.sizeBytes > 0 || it.declaredBps > 0)
+        }.minByOrNull { it.requiredBps } ?: best
+    }
+
     /**
      * Best first via the Rust core's `lineupSources` engine (with a pure-Kotlin mirror fallback for unit tests
      * running without the native library): reachable links first, chosen audio language first, screen-capped
@@ -277,25 +282,34 @@ object Sources {
                 bandwidthBps.coerceAtLeast(0L).toULong(),
             )
         }.getOrNull()
-        if (rustRanked != null) {
-            return rustRanked.mapNotNull { r ->
+        val ranked = if (rustRanked != null) {
+            rustRanked.mapNotNull { r ->
                 byUrl[r.url]?.copy(requiredBps = r.requiredBps.toLong(), sustainable = r.sustainable)
             }
+        } else {
+            unique.map { l ->
+                val req = defaultRequiredBps(l, durationSecs)
+                val eff = if (l.probedBps > 0L) l.probedBps else bandwidthBps
+                val fit = if (eff <= 0L) 1 else if (eff >= req) 2 else 0
+                Triple(l.copy(requiredBps = req, sustainable = fit != 0 && l.probeState >= 0), fit, SourceFormat.score(l.formats))
+            }.sortedWith(
+                compareByDescending<Triple<SourceLink, Int, Int>> { it.first.probeState >= 0 }
+                    .thenByDescending { it.first.langTier(lang) }
+                    .thenBy { quality(it.first, screen4k) }
+                    .thenByDescending { it.second }
+                    .thenByDescending { it.first.probeState }
+                    .thenByDescending { it.first.height }
+                    .thenByDescending { it.third }
+            ).map { it.first }
         }
-        return unique.map { l ->
-            val req = defaultRequiredBps(l, durationSecs)
-            val eff = if (l.probedBps > 0L) l.probedBps else bandwidthBps
-            val fit = if (eff <= 0L) 1 else if (eff >= req) 2 else 0
-            Triple(l.copy(requiredBps = req, sustainable = fit != 0 && l.probeState >= 0), fit, SourceFormat.score(l.formats))
-        }.sortedWith(
-            compareByDescending<Triple<SourceLink, Int, Int>> { it.first.probeState >= 0 }
-                .thenByDescending { it.first.langTier(lang) }
-                .thenBy { quality(it.first, screen4k) }
-                .thenByDescending { it.second }
-                .thenByDescending { it.first.probeState }
-                .thenByDescending { it.first.height }
-                .thenByDescending { it.third }
-        ).map { it.first }
+        // Stable sort keeps the core's host and format ordering inside each size group.
+        return ranked.sortedWith(
+            compareByDescending<SourceLink> { it.probeState >= 0 }
+                .thenByDescending { it.langTier(lang) }
+                .thenBy { quality(it, screen4k) }
+                .thenByDescending { it.sustainable }
+                .thenByDescending { it.hasKnownSize }
+        )
     }
 
     private fun defaultRequiredBps(l: SourceLink, durationSecs: Int): Long {

@@ -18,6 +18,33 @@ class SourcesRankTest {
         assertEquals("hindi4k", Sources.ranked(links, screen4k = true, lang = "hi").first().source)
     }
 
+    @Test fun knownSizeBeatsComparableUnsizedSourcesAcrossResolutions() {
+        for (height in listOf(1080, 2160)) {
+            val movy = l("Movy", height, "en").copy(declaredBps = 2_000_000, probeState = 1)
+            val sized = l("Sized", height, "en").copy(sizeBytes = 9_000_000_000)
+            fun pick(bandwidth: Long): SourceLink? {
+                val ranked = Sources.ranked(listOf(movy, sized), true, durationSecs = 7200, bandwidthBps = bandwidth)
+                assertEquals(ranked.first(), Sources.preferredAutoSource(ranked, "en"))
+                return ranked.first()
+            }
+            assertEquals("Sized", pick(30_000_000)?.source)
+            assertEquals("Movy", pick(4_000_000)?.source)
+        }
+    }
+
+    @Test fun autoChoosesLighter4kBeforeDroppingResolution() {
+        val heavy = l("heavy", 2160, "en").copy(declaredBps = 80_000_000)
+        val light = l("light", 2160, "en").copy(declaredBps = 25_000_000)
+        val hd = l("hd", 1080, "en").copy(declaredBps = 10_000_000)
+        fun pick(speed: Long): String? {
+            val ranked = Sources.ranked(listOf(heavy, light, hd), true, bandwidthBps = speed)
+            return Sources.preferredAutoSource(ranked, "en")?.source
+        }
+        assertEquals("light", pick(120_000_000))
+        assertEquals("light", pick(40_000_000))
+        assertEquals("hd", pick(16_000_000))
+    }
+
     @Test fun providerTreatedAsRegularSourceInUnifiedPool() {
         val providerHd = Sources.providerLink("http://panel/movie/1.mkv", "Dune (2021)")
         val scraper4k = l("4KHDHub", 2160, "en").copy(formats = listOf("HEVC", "HDR10"))

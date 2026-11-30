@@ -3,6 +3,7 @@ package com.ziptv.app
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.ziptv.sources.Sources
 import com.ziptv.core.Channel
 import com.ziptv.core.Cloud
 import com.ziptv.core.ContentKind
@@ -17,6 +18,8 @@ import com.ziptv.core.WatchProgress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -267,7 +270,6 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 if (!looked && dur > 0 && (left <= 25_000 || ended || inCredits)) {
                     looked = true
                     next = withContext(Dispatchers.IO) { runCatching { nextEpisode(item) }.getOrNull() }
-                    next?.let { prepareLineup(it) } // pre-lineup the next episode while credits roll
                 }
                 val n = next ?: continue
                 if (upNextCancelled) continue
@@ -617,6 +619,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         lineupCollectJob?.cancel()
         progressJob?.cancel()
         saveProgress() // the item being replaced
+        val previousLineup = playbackLineup
         nowPlaying = item
         fullscreen = full
         retry = 0; playError = null; link = null; finding = null; sourceOptions = null
@@ -624,6 +627,8 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         deadUrls.clear(); throttledUntil.clear(); incompatibleUpgradeUrls.clear()
         loadSegments(item)
         val session = if (item.source != null) prepareLineup(item) else null
+        playbackLineup = session
+        previousLineup?.let { releaseUnusedLineup(it) }
         if (session == null) startStream(item) // live, catch-up, local recording: open immediately
         item.progressKey?.let { startProgressSaver() }
         watchForNext(item)
@@ -764,10 +769,33 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         internal val probes = ConcurrentHashMap<String, com.ziptv.core.SourceProbe>()
         internal val probing = ConcurrentHashMap.newKeySet<String>()
         @Volatile internal var durationSecs: Int = 0
+        internal var detailObservers = 0
         @Volatile internal var job: Job? = null
     }
 
     private val lineups = ConcurrentHashMap<String, LineupSession>()
+
+    private val probeBudget = Semaphore(2)
+    @Volatile private var playbackLineup: LineupSession? = null
+
+    suspend fun observeDetailLineup(item: Playable, onUpdate: (List<com.ziptv.sources.SourceLink>) -> Unit) {
+        val session = prepareLineup(item)
+        session.detailObservers++
+        try {
+            session.ranked.collect { onUpdate(it) }
+        } finally {
+            session.detailObservers--
+            releaseUnusedLineup(session)
+        }
+    }
+
+    private fun releaseUnusedLineup(session: LineupSession) {
+        if (session === playbackLineup || session.detailObservers > 0) return
+        if (session.job?.isActive == true) {
+            session.job?.cancel()
+            if (!session.finished.value) lineups.entries.removeIf { it.value === session }
+        }
+    }
 
     private fun lineupKey(item: Playable): String {
         val q = item.source ?: return item.url
@@ -835,11 +863,12 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 session.finished.value = true
                 return@launch
             }
+            val lineupScope = this
             val collector = launch {
                 search.found.collect { list ->
                     session.scrapedLinks = list
                     recomputeLineup(session)
-                    probeTopCandidates(session)
+                    lineupScope.probeTopCandidates(session)
                 }
             }
             val finalScraped = runCatching { search.result.await() }.getOrDefault(emptyList())
@@ -852,6 +881,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         return session
     }
 
+    @Synchronized
     private fun recomputeLineup(session: LineupSession) {
         val merged = (session.providerLinks + session.scrapedLinks).distinctBy { it.url }.map { l ->
             val p = session.probes[l.url] ?: return@map l
@@ -877,19 +907,28 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     }
 
     /** Probes the top unprobed candidates in the background so dead hosts sink and sustainable hosts win before Play. */
-    private fun probeTopCandidates(session: LineupSession) {
+    private fun CoroutineScope.probeTopCandidates(session: LineupSession) {
         val candidates = session.ranked.value
             .filter { it.probeState == 0 && it.langTier(audioLanguage) > 0 }
             .take(3)
         for (c in candidates) {
             if (!session.probing.add(c.url)) continue
-            scope.launch(Dispatchers.IO) {
+            launch(Dispatchers.IO) {
                 try {
-                    // Never open a background probe against a 1-stream IPTV panel while another stream is already playing.
-                    if (c.isProvider && nowPlaying != null && isSingleConnectionPlan()) return@launch
-                    val p = lan.probeSource(c.url, headersText(c.headers), 196_608u, 4_500u)
-                    session.probes[c.url] = p
-                    recomputeLineup(session)
+                    probeBudget.withPermit {
+                        val cur = link
+                        if (playbackLineup === session && cur != null && isTopRung(cur) &&
+                            player.state.value == PlayerState.Playing &&
+                            session.ranked.value.any { it.probeState == 1 && it.url != cur.url &&
+                                it.audio == cur.audio && it.langTier(audioLanguage) > 0 && it.sustainable &&
+                                (it.height in 1 until cur.height || (it.height == cur.height && it.requiredBps < cur.requiredBps)) }
+                        ) return@withPermit
+                        if (c.isProvider && nowPlaying != null && isSingleConnectionPlan()) return@withPermit
+                        val p = lan.probeSource(c.url, headersText(c.headers), 196_608u, 4_500u)
+                        ensureActive()
+                        session.probes[c.url] = p
+                        recomputeLineup(session)
+                    }
                 } finally {
                     session.probing.remove(c.url)
                 }
@@ -1005,7 +1044,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     private fun bestPlayable(pool: List<com.ziptv.sources.SourceLink>, nowMs: Long = System.currentTimeMillis()): com.ziptv.sources.SourceLink? {
         val alive = pool.filter { it.url !in deadUrls && it.probeState >= 0 }
-        return alive.firstOrNull { (throttledUntil[it.url] ?: 0L) <= nowMs }
+        return Sources.preferredAutoSource(alive.filter { (throttledUntil[it.url] ?: 0L) <= nowMs }, audioLanguage)
             ?: alive.firstOrNull()
             ?: pool.firstOrNull { it.url !in deadUrls }
     }
@@ -1025,12 +1064,14 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 c.audio == cur.audio &&
                 c.langTier(audioLanguage) >= minLang &&
                 (cur.langTier(audioLanguage) == 0 || c.langTier(audioLanguage) > 0) &&
-                ((c.height in 1 until cur.height) || (c.height == cur.height && cur.requiredBps > 0L && c.requiredBps in 1L..(cur.requiredBps * 72L / 100L)))
+                ((c.height in 1 until cur.height) || (c.height == cur.height && cur.requiredBps > 0L && c.requiredBps in 1L until cur.requiredBps))
         }
         return candidates.sortedWith(
             compareByDescending<com.ziptv.sources.SourceLink> { measuredBps <= 0L || it.requiredBps <= measuredBps }
-                .thenByDescending { it.family == cur.family }
                 .thenByDescending { it.height }
+                .thenByDescending { it.hasKnownSize }
+                .thenBy { it.requiredBps }
+                .thenByDescending { it.family == cur.family }
                 .thenByDescending { it.probeState }
         ).firstOrNull()
     }
@@ -1042,7 +1083,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         nowMs: Long,
     ): com.ziptv.sources.SourceLink? {
         val curLang = cur.langTier(audioLanguage)
-        return pool.filter { c ->
+        return Sources.preferredAutoSource(pool.filter { c ->
             c.url != cur.url &&
                 c.url !in deadUrls &&
                 c.url !in incompatibleUpgradeUrls &&
@@ -1052,11 +1093,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 c.langTier(audioLanguage) >= curLang &&
                 c.height > cur.height &&
                 (platform.screen4k || c.height <= ceiling)
-        }.sortedWith(
-            compareByDescending<com.ziptv.sources.SourceLink> { it.family == cur.family }
-                .thenByDescending { it.height }
-                .thenByDescending { it.sustainable }
-        ).firstOrNull()
+        }, audioLanguage)
     }
 
     private fun watchPlayback(item: Playable, session: LineupSession? = null) {
@@ -1081,14 +1118,14 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             val playStartedAt = System.nanoTime() / 1_000_000
             if (session != null && link == null) {
                 val what = if (item.kind == PlayKind.Episode) "episode" else "movie"
-                val hasTopAlready = session.ranked.value.any { it.probeState >= 0 && it.langTier(audioLanguage) > 0 && isTopRung(it) }
+                val hasTopAlready = session.ranked.value.any { it.probeState >= 0 && it.langTier(audioLanguage) > 0 && isTopRung(it) && it.hasKnownSize }
                 if (!hasTopAlready && !session.finished.value) {
                     finding = if (session.ranked.value.isEmpty()) "Finding your $what…" else "Lining up best quality…"
                     val waitMs = if (session.ranked.value.isNotEmpty()) INITIAL_LINEUP_MS else 28_000L
                     runCatching {
                         withTimeoutOrNull(waitMs) {
                             session.ranked.first { list ->
-                                val haveTop = list.any { it.probeState >= 0 && it.langTier(audioLanguage) > 0 && isTopRung(it) }
+                                val haveTop = list.any { it.probeState >= 0 && it.langTier(audioLanguage) > 0 && isTopRung(it) && it.hasKnownSize }
                                 haveTop || (session.finished.value && list.isNotEmpty()) || (waitMs > INITIAL_LINEUP_MS && list.isNotEmpty())
                             }
                         }
@@ -1119,6 +1156,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             fun newTimeout() = PlaybackTimeout(item.seekable, System.nanoTime() / 1_000_000)
             var timeout = newTimeout()
             var playingSince = 0L
+            var measuredRuntime = false
             var hasPlayed = false
             var continuousPlaySince = 0L
             var bufferingSince = 0L
@@ -1126,9 +1164,21 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             var lastSwitchAt = playStartedAt
             val recentStalls = ArrayDeque<Long>()
 
+            var upgradeProbe: kotlinx.coroutines.Deferred<com.ziptv.core.SourceProbe?>? = null
+            var upgradeFrom: String? = null
+            var upgradeTo: String? = null
+
+            fun cancelUpgradeProbe() {
+                upgradeProbe?.cancel()
+                upgradeProbe = null
+                upgradeFrom = null
+                upgradeTo = null
+            }
+
             while (isActive && nowPlaying === item) {
                 delay(500)
                 if (switching) {
+                    cancelUpgradeProbe()
                     timeout = newTimeout()
                     continue
                 }
@@ -1138,24 +1188,30 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 val limit = if (item.source != null) VOD_TIMEOUT_MS else LOAD_TIMEOUT_MS
                 val stuck = timeout.expired(s, if (item.seekable) player.positionMs() else 0L, t, limit)
 
+                if (!autoQuality || s != PlayerState.Playing || stuck || upgradeFrom != link?.url) {
+                    cancelUpgradeProbe()
+                }
                 // Update duration in LineupSession once VLC knows the exact runtime so bitrate estimates sharpen.
-                if (session != null && session.durationSecs == 0) {
+                if (session != null && !measuredRuntime && s == PlayerState.Playing) {
                     val durS = (player.durationMs() / 1000L).toInt()
                     if (durS >= 180) {
-                        session.durationSecs = durS
-                        recomputeLineup(session)
+                        measuredRuntime = true
+                        if (session.durationSecs != durS) {
+                            session.durationSecs = durS
+                            recomputeLineup(session)
+                        }
                     }
                 }
 
                 // ---- Adaptive Bitrate (ABR) for VOD in Auto mode ----
-                val cur = link
+                val cur = link?.let { active -> session?.ranked?.value?.firstOrNull { it.url == active.url } ?: active }
                 if (session != null && autoQuality && cur != null && !stuck && s !is PlayerState.Failed) {
                     if (s == PlayerState.Playing) {
                         hasPlayed = true
                         bufferingSince = 0L
                         if (continuousPlaySince == 0L) continuousPlaySince = t
                         val bps = lan.throughputBps().toLong()
-                        if (cur.requiredBps > 0L && bps in 1L until (cur.requiredBps * 78L / 100L)) {
+                        if (session.probes[cur.url]?.isHls != true && cur.requiredBps > 0L && bps in 1L until (cur.requiredBps * 78L / 100L)) {
                             if (lowSpeedSince == 0L) lowSpeedSince = t
                         } else {
                             lowSpeedSince = 0L
@@ -1163,6 +1219,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                     } else if (s is PlayerState.Buffering && hasPlayed) {
                         if (bufferingSince == 0L) {
                             bufferingSince = t
+                            probeTopCandidates(session)
                             recentStalls.addLast(t)
                             while (recentStalls.isNotEmpty() && t - recentStalls.first() > 25_000L) recentStalls.removeFirst()
                         }
@@ -1177,6 +1234,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                     val multiStall = hasPlayed && recentStalls.size >= 2
                     val slowDrain = hasPlayed && lowSpeedSince > 0L && (t - lowSpeedSince) >= 5_500L && (t - lastSwitchAt) >= 12_000L
                     if (stallLong || multiStall || slowDrain) {
+                        cancelUpgradeProbe()
                         val bps = lan.throughputBps().toLong()
                         val lower = pickStepDown(cur, session.ranked.value, bps, nowWall)
                         if (lower != null) {
@@ -1204,18 +1262,38 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
                     // 2. Step up seamlessly when a higher rung finishes scraping or after sustained smooth playback.
                     val ceiling = if (platform.screen4k) 2160 else 1080
-                    if (hasPlayed && s == PlayerState.Playing && cur.height < ceiling && (t - lastSwitchAt) >= 12_000L) {
+                    if (hasPlayed && s == PlayerState.Playing && !multiStall && !slowDrain && cur.height < ceiling && (t - lastSwitchAt) >= 12_000L) {
                         val higher = pickStepUp(cur, ceiling, session.ranked.value, nowWall)
+                        if (upgradeTo != higher?.url) cancelUpgradeProbe()
                         if (higher != null) {
                             val wasThrottledBefore = throttledUntil.containsKey(higher.url)
                             val lateDiscovery = !wasThrottledBefore && (t - playStartedAt) <= 30_000L
                             val neededStable = if (lateDiscovery) 4_000L else UPGRADE_STABLE_MS
                             if (continuousPlaySince > 0L && (t - continuousPlaySince) >= neededStable) {
-                                val conflict = cur.isProvider && higher.isProvider && isSingleConnectionPlan()
-                                if (!conflict) {
-                                    // Verify the candidate CDN can actually deliver 1.25x its required bitrate right now.
-                                    val probe = withContext(Dispatchers.IO) {
-                                        lan.probeSource(higher.url, headersText(higher.headers), 1_048_576u, 6_000u)
+                                val pending = upgradeProbe
+                                if (pending == null) {
+                                    val conflict = cur.isProvider && higher.isProvider && isSingleConnectionPlan()
+                                    if (!conflict) {
+                                        upgradeFrom = cur.url
+                                        upgradeTo = higher.url
+                                        upgradeProbe = async(Dispatchers.IO) {
+                                            probeBudget.withPermit {
+                                                try {
+                                                    lan.probeSource(higher.url, headersText(higher.headers), 1_048_576u, 6_000u)
+                                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                    throw cancelled
+                                                } catch (_: Exception) {
+                                                    null
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else if (pending.isCompleted) {
+                                    val probe = pending.await()
+                                    cancelUpgradeProbe()
+                                    if (probe == null) {
+                                        throttledUntil[higher.url] = nowWall + 90_000L
+                                        continue
                                     }
                                     session.probes[higher.url] = probe
                                     recomputeLineup(session)
@@ -1301,6 +1379,9 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         saveProgress()
         player.stop()
         nowPlaying = null
+        val previousLineup = playbackLineup
+        playbackLineup = null
+        previousLineup?.let { releaseUnusedLineup(it) }
         fullscreen = false
     }
 

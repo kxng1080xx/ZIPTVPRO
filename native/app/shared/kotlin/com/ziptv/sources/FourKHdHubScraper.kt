@@ -95,7 +95,7 @@ class FourKHdHubScraper(private val http: CinemaHttp) : CinemaScraper {
     }
 
     private companion object {
-        const val MAX_MOVIE_GB = 14.0
+        const val MAX_MOVIE_GB = 50.0
         const val MAX_EPISODE_GB = 6.0
     }
 }
