@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -115,20 +117,17 @@ fun LiveScreen(model: AppModel) {
     }
 
     val phone = model.platform.device == DeviceClass.Touch
-    model.platform.BackHandler(enabled = phone && showChannels && !model.fullscreen) { showChannels = false }
+    model.platform.BackHandler(enabled = showChannels && !model.fullscreen) { showChannels = false }
     if (wide && !phone) {
-        Column(Modifier.fillMaxSize()) {
-            CategoryChips(model, ContentKind.LIVE, categories, categoryId) { categoryId = it }
-            Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                // One panel like phones: categories, then that category's channels with a back arrow.
-                val playingId = model.nowPlaying?.takeIf { it.live }?.streamId
-                LivePanel(model, categories, categoryId, channels, selected ?: channels.firstOrNull { it.streamId == playingId },
-                    true, { showChannels = it }, { categoryId = it }, ::choose,
-                    Modifier.weight(1f).widthIn(min = 320.dp, max = 520.dp).fillMaxHeight().clip(RoundedCornerShape(16.dp)).background(Z.surface.copy(alpha = 0.5f)))
-                // Started elsewhere (Home, mini player)? Show the playing channel's info anyway.
-                val shown = selected ?: model.nowPlaying?.takeIf { it.live }?.let { p -> model.zapList.firstOrNull { it.streamId == p.streamId } }
-                PreviewPane(model, shown, Modifier.weight(1.6f).fillMaxHeight())
-            }
+        Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            // One panel like phones: categories, then that category's channels with a back arrow.
+            val playingId = model.nowPlaying?.takeIf { it.live }?.streamId
+            LivePanel(model, categories, categoryId, channels, selected ?: channels.firstOrNull { it.streamId == playingId },
+                showChannels, { showChannels = it }, { categoryId = it }, ::choose,
+                Modifier.weight(1f).widthIn(min = 320.dp, max = 520.dp).fillMaxHeight().clip(RoundedCornerShape(16.dp)).background(Z.surface.copy(alpha = 0.5f)))
+            // Started elsewhere (Home, mini player)? Show the playing channel's info anyway.
+            val shown = selected ?: model.nowPlaying?.takeIf { it.live }?.let { p -> model.zapList.firstOrNull { it.streamId == p.streamId } }
+            PreviewPane(model, shown, Modifier.weight(1.6f).fillMaxHeight())
         }
     } else {
         // Phones: the page's player plus one panel (categories, then that category's channels):
@@ -231,12 +230,14 @@ private fun LivePanel(
         (androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInHorizontally { dir * it / 3 }) togetherWith
             (androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutHorizontally { -dir * it / 3 })
     }, label = "livePanel") { channelsMode ->
-
-        Column(Modifier.fillMaxSize().focusGroup()) {
+        // TV remote: the focused row disappears with the swap, so hand focus to the new list.
+        val fr = remember { androidx.compose.ui.focus.FocusRequester() }
+        if (model.platform.device == DeviceClass.Tv) LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+        Column(Modifier.fillMaxSize().focusRequester(fr).focusGroup()) {
             if (channelsMode) {
                 var query by remember(categoryId) { mutableStateOf("") }
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (model.platform.device == DeviceClass.Touch) IconAction(Icons.Rounded.ArrowBack, "Back to categories") { setShowChannels(false) }
+                    IconAction(Icons.Rounded.ArrowBack, "Back to categories") { setShowChannels(false) }
                     ChannelSearch(query, "Search ${categories.firstOrNull { it.id == categoryId }?.name ?: "channels"}",
                         Modifier.weight(1f).padding(end = 8.dp)) { query = it }
                     if (categoryId != CAT_ALL) Text("Guide", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
