@@ -26,7 +26,7 @@ class TvAccessService : Service() {
         private const val CHANNEL = "tv_access"
         private const val ID = 9924
         private const val STOP = "com.ziptv.app.TV_ACCESS_STOP"
-        private const val IDLE_LIMIT = 15uL * 60uL
+        private const val IDLE_LIMIT = 900uL // 15 min
 
         /** Shows the notification if a TV asked for anything in the last [withinSecs]. Call while the app is visible. */
         fun startIfTvActive(ctx: Context, withinSecs: ULong = 60uL) {
