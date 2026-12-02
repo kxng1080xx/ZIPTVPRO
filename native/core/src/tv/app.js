@@ -431,7 +431,22 @@ function loading(title, image) {
   l.style.backgroundImage = image ? `url("${String(image).replace(/"/g, '%22')}")` : '';
   $('.lt', l).textContent = title || '';
 }
-function open(title, image) { $('#player').classList.remove('hidden'); loading(title, image); }
+function open(title, image) { goFull(); $('#player').classList.remove('hidden'); loading(title, image); }
+
+var fsAuto = true;
+function isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+function goFull() {
+  if (!fsAuto || isFull()) return;
+  var d = document.documentElement, f = d.requestFullscreen || d.webkitRequestFullscreen;
+  try { var p = f && f.call(d); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+}
+function toggleFull() {
+  if (!isFull()) { fsAuto = true; return goFull(); }
+  fsAuto = false; // turned off on purpose: stop asking
+  var x = document.exitFullscreen || document.webkitExitFullscreen;
+  try { var p = x && x.call(document); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+}
+function fsButton() { return act(h(`<a class="btn f fsbtn" tabindex="0">${isFull() ? 'Exit full screen' : 'Full screen'}</a>`), toggleFull); }
 video.addEventListener('playing', () => { $('#loading').classList.add('out'); });
 
 function startHls(url) {
@@ -592,12 +607,14 @@ function showOsd() {
       toast(r.error ? r.error : `Recording "${r.title}" on the PC until ${hhmm(r.until)}`);
     })));
     b.appendChild(act(h('<a class="btn f" tabindex="0">Favorite</a>'), () => api('favorite?id=' + encodeURIComponent(c.id)).then(r => toast(r.on ? 'Added to favorites' : 'Removed from favorites'))));
+    b.appendChild(fsButton());
     b.appendChild(act(h('<a class="btn f" tabindex="0">Close</a>'), closePlayer));
   } else if (vodItem) {
     var d = video.duration || 0, t = video.currentTime || 0, cur = srcs && srcs.at >= 0 && srcs.list ? srcs.list[srcs.at].label : '';
     o.innerHTML = `<div class="ot">${esc(vodItem.title)}</div><div class="os">${esc(join([vodItem.subtitle, cur]))}<span class="time">${clock(t)} / ${clock(d)}</span></div>
       <div class="seek"><i style="width:${d ? (t / d * 100).toFixed(2) : 0}%"></i></div><div class="btns"></div>`;
     if (srcs) $('.btns', o).appendChild(act(h('<a class="btn f" tabindex="0">Sources</a>'), showSources));
+    $('.btns', o).appendChild(fsButton());
   }
   o.classList.remove('off');
   osdTimer = setTimeout(hideOsd, live ? 6000 : 3500);
@@ -645,6 +662,15 @@ document.addEventListener('keydown', e => {
 
 /* ------------------------------------------------------------ boot */
 var views = { home: viewHome, live: viewLive, movies: () => viewGrid('movies'), series: () => viewGrid('series'), search: viewSearch, recordings: viewRecordings };
-$$('.nav').forEach(n => act(n, () => { stack = []; current = null; go(views[n.dataset.view], false); }));
+$$('.nav[data-view]').forEach(n => act(n, () => { stack = []; current = null; go(views[n.dataset.view], false); }));
+act($('#fsnav'), toggleFull);
+// TV browsers keep their address bar until the page asks for full screen, which they only allow from a
+// key press or click: ask on the first one (and when playback starts) unless it was turned off here.
+document.addEventListener('keydown', goFull, true);
+document.addEventListener('click', goFull, true);
+['fullscreenchange', 'webkitfullscreenchange'].forEach(e => document.addEventListener(e, () => {
+  $('#fsnav').textContent = isFull() ? 'Exit full screen' : 'Full screen';
+  var b = $('#osd .fsbtn'); if (b) b.textContent = $('#fsnav').textContent;
+}));
 setInterval(function tick() { var d = new Date(); $('#clock').textContent = d.getHours() + ':' + ('0' + d.getMinutes()).slice(-2); return tick; }(), 15000);
 go(views[location.hash.slice(1)] || viewHome, false); // #live, #movies... open a view directly (TV bookmarks)

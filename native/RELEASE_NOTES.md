@@ -1,3 +1,9 @@
+## ZIPTV Pro 11.4.1
+
+**Smart TV page full screen**
+- The TV's browser goes full screen on your first button press and when something starts playing, so its address bar is gone.
+- Full screen in the menu and in the player turns it on or off.
+
 ## ZIPTV Pro 11.4.0
 
 **Auto on your TV's browser**
