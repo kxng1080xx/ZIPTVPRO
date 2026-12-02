@@ -29,9 +29,10 @@ class TvAccessService : Service() {
         private const val IDLE_LIMIT = 900uL // 15 min
 
         /** Shows the notification if a TV asked for anything in the last [withinSecs]. Call while the app is visible. */
-        fun startIfTvActive(ctx: Context, withinSecs: ULong = 60uL) {
+        /** [force]: send it again even if running, which re-posts the notification. */
+        fun startIfTvActive(ctx: Context, withinSecs: ULong = 60uL, force: Boolean = false) {
             val l = lan ?: return
-            if (running || l.port().toInt() == 0 || l.idleSecs() > withinSecs) return
+            if ((running && !force) || l.port().toInt() == 0 || l.idleSecs() > withinSecs) return
             val i = Intent(ctx, TvAccessService::class.java)
             runCatching { if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i) }
         }

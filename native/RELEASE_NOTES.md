@@ -1,3 +1,7 @@
+## ZIPTV Pro 11.4.3
+
+- Fixed: the "ZIPTV is on your TV" notification didn't appear the first time you allowed notifications.
+
 ## ZIPTV Pro 11.4.2
 
 **Smart TV page player controls**

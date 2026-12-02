@@ -26,6 +26,18 @@ import com.ziptv.app.VideoPlayer
 
 class MainActivity : ComponentActivity() {
     private lateinit var model: AppModel
+    private var awaitingNotificationAnswer = false
+    private val NOTIFY_REQUEST = 33
+
+    @Deprecated("Activity API; ComponentActivity's result APIs need a registered launcher")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != NOTIFY_REQUEST) return
+        awaitingNotificationAnswer = false
+        // Allowed (or not): start now. force = re-post if it's already running, so a notification
+        // dropped before Allow appears now.
+        TvAccessService.startIfTvActive(this, 15uL * 60uL, force = true)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,10 +65,12 @@ class MainActivity : ComponentActivity() {
                 if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) && model.lan.idleSecs() <= 60uL) {
                     if (!asked && android.os.Build.VERSION.SDK_INT >= 33 &&
                         checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                        asked = true
-                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 33)
+                        // Ask first and start once answered (onRequestPermissionsResult): a notification posted
+                        // before Allow is dropped, and Android doesn't show it again after.
+                        asked = true; awaitingNotificationAnswer = true
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), NOTIFY_REQUEST)
                     }
-                    TvAccessService.startIfTvActive(this@MainActivity)
+                    if (!awaitingNotificationAnswer) TvAccessService.startIfTvActive(this@MainActivity)
                 }
                 kotlinx.coroutines.delay(5_000)
             }
