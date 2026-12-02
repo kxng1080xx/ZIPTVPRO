@@ -535,25 +535,69 @@ function playProgress(p) {
     q: { title: parts[0], year: movie && /^\d{4}/.test(p.subtitle || '') ? p.subtitle.slice(0, 4) : '', series: movie ? 0 : 1,
       season: se ? +se[1] : 0, episode: se ? +se[2] : 0, id: movie ? p.stream_id : (p.series_id || '') } }, p.position_ms);
 }
-// Sources menu (down, then Sources): pick a copy by hand; it carries on from the current position.
-function showSources() {
-  var o = $('#osd'), s = srcs;
+/* Player menus: Audio, Subtitles, Sources. A list of choices in the controls; Back returns to the button. */
+function showMenu(title, from, fill) {
+  var o = $('#osd');
   clearTimeout(osdTimer);
-  o.dataset.menu = '1';
-  o.innerHTML = `<div class="ot">Sources</div><div class="os">${s.list ? '' : 'Searching…'}</div><div class="btns srcs"></div>`;
+  o.dataset.menu = from;
+  o.innerHTML = `<div class="ot">${esc(title)}</div><div class="os"></div><div class="btns srcs"></div>`;
   o.classList.remove('off');
   var box = $('.srcs', o);
-  var add = (label, i) => box.appendChild(act(h(`<a class="btn f ${i === s.at ? 'primary' : ''}" tabindex="0">${esc(label)}</a>`), () => {
-    var at = Math.round((video.currentTime || 0) * 1000) || s.from;
-    delete o.dataset.menu; hideOsd(); loading(vodItem.title, sized(vodItem.image, 'w780')); playSrc(i, at);
-  }));
-  add('Your provider', -1);
-  focus($('.f', box));
-  s.ready.then(l => {
-    if (!box.isConnected) return;
-    $('.os', o).textContent = l.length ? '' : 'No other sources found';
-    l.forEach((x, i) => add(x.label, i));
-    focus($('.btn.primary', box) || $('.f', box));
+  var add = (label, on, pick) => box.appendChild(act(h(`<a class="btn f ${on ? 'primary' : ''}" tabindex="0">${esc(label)}</a>`), () => { if (pick() !== false) showControls(from); }));
+  fill(add, t => { $('.os', o).textContent = t; }, () => box.isConnected && focus($('.btn.primary', box) || $('.f', box)));
+  focus($('.btn.primary', box) || $('.f', box));
+}
+function trackName(t, i) { return t.label || t.name || (t.lang || t.language || '').toUpperCase() || 'Track ' + (i + 1); }
+// Audio languages inside this copy: hls.js tracks, else the browser's own (Tizen/webOS/Safari).
+function audioTracks() {
+  if (engine && engine.audioTracks && engine.audioTracks.length) {
+    return engine.audioTracks.map((t, i) => ({ label: trackName(t, i), on: i === engine.audioTrack, pick: () => { engine.audioTrack = i; } }));
+  }
+  var at = video.audioTracks, out = [];
+  for (var i = 0; at && i < at.length; i++) out.push((t => ({ label: trackName(t, out.length), on: t.enabled, pick: () => { for (var j = 0; j < at.length; j++) at[j].enabled = at[j] === t; } }))(at[i]));
+  return out;
+}
+function subTracks() {
+  if (engine && engine.subtitleTracks && engine.subtitleTracks.length) {
+    return [{ label: 'Off', on: engine.subtitleTrack < 0, pick: () => { engine.subtitleTrack = -1; } }]
+      .concat(engine.subtitleTracks.map((t, i) => ({ label: trackName(t, i), on: engine.subtitleTrack === i, pick: () => { engine.subtitleTrack = i; engine.subtitleDisplay = true; } })));
+  }
+  var tt = [].filter.call(video.textTracks || [], t => t.kind === 'subtitles' || t.kind === 'captions');
+  if (!tt.length) return [];
+  return [{ label: 'Off', on: !tt.some(t => t.mode === 'showing'), pick: () => tt.forEach(x => { x.mode = 'disabled'; }) }]
+    .concat(tt.map((t, i) => ({ label: trackName(t, i), on: t.mode === 'showing', pick: () => tt.forEach(x => { x.mode = x === t ? 'showing' : 'disabled'; }) })));
+}
+function showAudio() {
+  showMenu('Audio', 'audio', (add, note) => {
+    var l = audioTracks();
+    l.forEach(t => add(t.label, t.on, t.pick));
+    if (l.length < 2) { note('This copy has one audio language. Other languages may be under Sources.'); if (!l.length) add('Default', true, () => {}); }
+  });
+}
+function showSubs() {
+  showMenu('Subtitles', 'subs', (add, note) => {
+    var l = subTracks();
+    l.forEach(t => add(t.label, t.on, t.pick));
+    if (!l.length) { note('This copy has no subtitles. Try another under Sources.'); add('Off', true, () => {}); }
+  });
+}
+// Pick a copy by hand; it carries on from the current position.
+function showSources() {
+  var s = srcs;
+  showMenu('Sources', 'sources', (add, note, refocus) => {
+    var pick = i => () => {
+      var at = Math.round((video.currentTime || 0) * 1000) || s.from;
+      delete $('#osd').dataset.menu; hideOsd(); loading(vodItem.title, sized(vodItem.image, 'w780')); playSrc(i, at);
+      return false;
+    };
+    add('Your provider', s.at === -1, pick(-1));
+    if (!s.list) note('Searching…');
+    s.ready.then(l => {
+      if ($('#osd').dataset.menu !== 'sources') return;
+      note(l.length ? '' : 'No other sources found');
+      l.forEach((x, i) => add(x.label, i === s.at, pick(i)));
+      refocus();
+    });
   });
 }
 function playUrl(url, meta) {
@@ -610,15 +654,46 @@ function showOsd() {
     b.appendChild(fsButton());
     b.appendChild(act(h('<a class="btn f" tabindex="0">Close</a>'), closePlayer));
   } else if (vodItem) {
-    var d = video.duration || 0, t = video.currentTime || 0, cur = srcs && srcs.at >= 0 && srcs.list ? srcs.list[srcs.at].label : '';
-    o.innerHTML = `<div class="ot">${esc(vodItem.title)}</div><div class="os">${esc(join([vodItem.subtitle, cur]))}<span class="time">${clock(t)} / ${clock(d)}</span></div>
-      <div class="seek"><i style="width:${d ? (t / d * 100).toFixed(2) : 0}%"></i></div><div class="btns"></div>`;
-    if (srcs) $('.btns', o).appendChild(act(h('<a class="btn f" tabindex="0">Sources</a>'), showSources));
-    $('.btns', o).appendChild(fsButton());
+    var cur = srcs && srcs.at >= 0 && srcs.list ? srcs.list[srcs.at].label : '';
+    o.innerHTML = `<div class="ot">${esc(vodItem.title)}</div><div class="os">${esc(join([vodItem.subtitle, cur]))}<span class="time"></span></div>
+      <div class="seek f" tabindex="0" data-c="seek"><i></i><b></b></div><div class="btns"></div>`;
+    var bar = $('.seek', o), b = $('.btns', o), btn = (label, c, fn) => b.appendChild(act(h(`<a class="btn f" tabindex="0" data-c="${c}">${label}</a>`), fn));
+    bar._act = togglePause; // OK on the bar pauses; left/right on it seek (keys below)
+    bar.addEventListener('click', e => { var r = bar.getBoundingClientRect(); if (video.duration) video.currentTime = (e.clientX - r.left) / r.width * video.duration; tick(); });
+    btn('', 'play', togglePause);
+    btn('−10 s', 'back', () => skip(-10));
+    btn('+30 s', 'fwd', () => skip(30));
+    btn('Audio', 'audio', showAudio);
+    btn('Subtitles', 'subs', showSubs);
+    if (srcs) btn('Sources', 'sources', showSources);
+    b.appendChild(fsButton());
+    btn('Close', 'close', closePlayer);
+    tick();
   }
   o.classList.remove('off');
-  osdTimer = setTimeout(hideOsd, live ? 6000 : 3500);
+  hideLater();
 }
+// Movie/episode controls hide 5 s after the last key while playing; live after 6 s; never while paused.
+function hideLater() {
+  clearTimeout(osdTimer);
+  if ($('#osd').dataset.menu || (vodItem && video.paused)) return;
+  osdTimer = setTimeout(hideOsd, live ? 6000 : 5000);
+}
+function showControls(focusKey) { showOsd(); focus($(`#osd [data-c="${focusKey}"]`) || $('#osd .seek')); }
+function togglePause() { video.paused ? video.play() : video.pause(); tick(); hideLater(); }
+function skip(s) { video.currentTime = Math.max(0, Math.min((video.duration || 1e9) - 1, video.currentTime + s)); tick(); }
+// Keeps the time, bar and play button current while the controls are up.
+function tick() {
+  var o = $('#osd'); if (!vodItem || o.dataset.menu || !$('.seek.f', o)) return;
+  var d = video.duration || 0, t = video.currentTime || 0, pct = d ? Math.min(100, t / d * 100).toFixed(2) + '%' : '0%';
+  $('.seek i', o).style.width = pct; $('.seek b', o).style.left = pct;
+  $('.time', o).textContent = `${clock(t)} / ${clock(d)}`;
+  var pb = $('[data-c="play"]', o); if (pb) pb.textContent = video.paused ? 'Play' : 'Pause';
+}
+setInterval(() => { if (playerOpen() && !$('#osd').classList.contains('off')) tick(); }, 500);
+['play', 'pause'].forEach(e => video.addEventListener(e, () => { tick(); if (playerOpen() && vodItem && !$('#osd').classList.contains('off')) hideLater(); }));
+// Pointer (Samsung/LG remote, mouse): moving it brings the controls up.
+$('#player').addEventListener('mousemove', () => { if (!vodItem && !live) return; if ($('#osd').classList.contains('off')) showOsd(); else hideLater(); });
 
 /* ------------------------------------------------------------ keys */
 var KEY = { 37: 'left', 38: 'up', 39: 'right', 40: 'down', 13: 'ok', 8: 'back', 27: 'back', 10009: 'back', 461: 'back',
@@ -631,17 +706,27 @@ document.addEventListener('keydown', e => {
   e.preventDefault();
   if (playerOpen()) {
     var osdOpen = !$('#osd').classList.contains('off'), menu = $('#osd').dataset.menu;
-    // Movie/episode: down reaches the Sources button; in the Sources menu the arrows move and Back closes it.
-    if (vodItem && osdOpen && a && $('#osd').contains(a)) {
-      clearTimeout(osdTimer); if (!menu) osdTimer = setTimeout(hideOsd, 8000);
-      if (k === 'back') { if (menu) { showOsd(); return focus($('#osd .f')); } a.blur(); return hideOsd(); }
+    var arrow = k === 'up' || k === 'down' || k === 'left' || k === 'right';
+    // Movie/episode. Hidden controls: any key brings them up on the seek bar (left/right also seek).
+    // Up: left/right on the bar seek, OK pauses, down reaches the buttons; Back closes a menu, then the controls.
+    if (vodItem) {
+      var inOsd = osdOpen && a && $('#osd').contains(a);
+      if (k === 'back') { if (menu) return showControls(menu); if (osdOpen) { if (a && a.blur) a.blur(); return hideOsd(); } return closePlayer(); }
+      if (k === 'stop') return closePlayer();
+      if (k === 'playpause' || k === 'play' || k === 'pause') { togglePause(); return osdOpen ? undefined : showControls('seek'); }
+      if (k === 'rew' || k === 'ff') { skip(k === 'rew' ? -10 : 30); return osdOpen ? hideLater() : showControls('seek'); }
+      if (!inOsd) { if (k === 'left' || k === 'right') skip(k === 'left' ? -10 : 30); return showControls('seek'); }
+      hideLater();
       if (k === 'ok') return a._act && a._act(a);
-      if (k === 'up' || k === 'down' || k === 'left' || k === 'right') return move(k);
+      if (a.dataset.c === 'seek' && (k === 'left' || k === 'right')) return skip(k === 'left' ? -10 : 30);
+      // The bar spans the screen: down always lands on Play, up from the buttons returns to the bar.
+      if (!menu && a.dataset.c === 'seek' && k === 'down') return focus($('#osd [data-c="play"]'));
+      if (!menu && k === 'up' && $('#osd .btns').contains(a)) return focus($('#osd .seek'));
+      return arrow ? move(k) : undefined;
     }
-    if (vodItem && k === 'down') { showOsd(); clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 8000); return focus($('#osd .f')); }
     if (k === 'back') { if (osdOpen && live) return hideOsd(); return closePlayer(); }
     if (k === 'stop') return closePlayer();
-    if (k === 'playpause' || k === 'play' || k === 'pause' || (k === 'ok' && vodItem)) { video.paused ? video.play() : video.pause(); return showOsd(); }
+    if (k === 'playpause' || k === 'play' || k === 'pause') { video.paused ? video.play() : video.pause(); return showOsd(); }
     if (live) {
       if (k === 'chup' || (k === 'up' && !osdOpen)) return zap(-1);
       if (k === 'chdown' || (k === 'down' && !osdOpen)) return zap(1);
@@ -649,9 +734,6 @@ document.addEventListener('keydown', e => {
       if (osdOpen && (k === 'left' || k === 'right')) { clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 6000); return move(k); }
       if (k === 'ok' && a && a._act) return a._act(a);
       return;
-    }
-    if (vodItem && (k === 'left' || k === 'right' || k === 'rew' || k === 'ff')) {
-      video.currentTime = Math.max(0, video.currentTime + (k === 'left' || k === 'rew' ? -10 : 30)); return showOsd();
     }
     return showOsd();
   }

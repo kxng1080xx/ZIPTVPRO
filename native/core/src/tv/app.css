@@ -153,6 +153,12 @@ h2 { font-size: 1.2rem; font-weight: 600; margin: 0 0 0.9rem; color: #E5E7EB; }
 .osd .seek i { display: block; height: 100%; background: linear-gradient(90deg, #3B82F6, #06B6D4); }
 .osd .time { float: right; color: #C2C8D0; font-variant-numeric: tabular-nums; }
 .osd .srcs .btn { font-size: 0.95rem; padding: 0.7rem 1.3rem; }
+.osd .seek.f { position: relative; overflow: visible; cursor: pointer; outline: none; transition: height 0.15s ease-out; }
+.osd .seek.f i { border-radius: 0.2rem; }
+.osd .seek.f:focus { height: 0.55rem; }
+.osd .seek b { position: absolute; top: 50%; width: 1.1rem; height: 1.1rem; margin: -0.55rem 0 0 -0.55rem; border-radius: 50%; background: #fff;
+  box-shadow: 0 0 0 0.3rem rgba(59,130,246,0.45); opacity: 0; transition: opacity 0.15s ease-out; }
+.osd .seek.f:focus b { opacity: 1; }
 .badge { display: inline-block; background: #EF4444; color: #fff; font-size: 0.72rem; font-weight: 800; padding: 0.18rem 0.5rem; border-radius: 0.3rem; margin-right: 0.7rem; vertical-align: 0.3rem; letter-spacing: 0.05em; }
 .toast { position: fixed; left: 50%; bottom: 3rem; transform: translateX(-50%); background: #181C25; padding: 0.95rem 1.7rem; border-radius: 1rem; font-weight: 600; z-index: 20;
   box-shadow: 0 1rem 3rem rgba(0,0,0,0.5); animation: enter 0.25s ease-out both; }

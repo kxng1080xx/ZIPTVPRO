@@ -1,3 +1,11 @@
+## ZIPTV Pro 11.4.2
+
+**Smart TV page player controls**
+- Any button brings up the controls: a seek bar, Play/Pause, −10 s, +30 s, Audio, Subtitles, Sources, Full screen and Close.
+- On the seek bar, left and right skip back 10 s or ahead 30 s, and OK pauses. Down reaches the buttons.
+- Audio and Subtitles list the languages the copy carries.
+- The controls stay up while paused and hide 5 s after the last button press while playing. Moving the pointer brings them back.
+
 ## ZIPTV Pro 11.4.1
 
 **Smart TV page full screen**
