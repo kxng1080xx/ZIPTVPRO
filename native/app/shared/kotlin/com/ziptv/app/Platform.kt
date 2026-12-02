@@ -120,6 +120,8 @@ interface Platform {
      *  Blocking; null = installer opened, else an error to show. Unsupported -> open the link instead. */
     val inAppUpdate: Boolean get() = false
     fun downloadAndInstall(url: String, progress: (Float) -> Unit): String? = "unsupported"
+    /** Android: Update was pressed, sent to "install unknown apps", and allowing it restarted the app. True once. */
+    fun takeUpdateResume(): Boolean = false
     /** Launch with the OS (desktop). null = not supported here; else (on, minimized). */
     fun autostart(): Pair<Boolean, Boolean>? = null
     fun setAutostart(on: Boolean, minimized: Boolean) {}
@@ -127,6 +129,9 @@ interface Platform {
     val tunnel: ShareTunnel? get() = null
     /** The screen can show 4K (3840 px or more): built-in sources then pick 4K links first. */
     val screen4k: Boolean get() = false
+    /** Screen HDR + hardware decoders, for Auto's pick. Default (PC): decodes everything, SDR picture (the frame
+     *  callback is 8-bit, so HDR is tone-mapped). */
+    val caps: com.ziptv.sources.DeviceCaps get() = com.ziptv.sources.DeviceCaps(screen4k = screen4k)
     /** Picture-in-picture where the OS supports it; false = not available. */
     fun enterPip(): Boolean = false
     /** PC: model.pip opens a floating always-on-top window instead of the in-app mini player. */

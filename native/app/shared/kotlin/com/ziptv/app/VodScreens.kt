@@ -398,9 +398,9 @@ private fun PosterImage(image: String?, title: String, rating: Float, modifier: 
 }
 
 @Composable
-private fun PillButton(icon: ImageVector, label: String, primary: Boolean, onClick: () -> Unit) {
+private fun PillButton(icon: ImageVector, label: String, primary: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        Modifier.focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
+        modifier.focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
             .background(if (primary) Z.accentGradient else SolidColor(Z.surfaceHigh))
             .clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -474,12 +474,15 @@ private fun MovieDetail(model: AppModel, m: Movie, onBack: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             DetailMetaRow(m.year, m.rating, badges)
             Spacer(Modifier.height(20.dp))
+            // Remote / keyboard: the page opens on Play (the poster that opened it is gone, so focus would fall back to the nav).
+            val playFocus = remember { FocusRequester() }
+            if (LocalDevice.current != DeviceClass.Touch) LaunchedEffect(Unit) { runCatching { playFocus.requestFocus() } }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (resume != null) {
-                    PillButton(Icons.Rounded.PlayArrow, "Resume ${hms(resume.positionMs)}", true) { play(false) }
+                    PillButton(Icons.Rounded.PlayArrow, "Resume ${hms(resume.positionMs)}", true, Modifier.focusRequester(playFocus)) { play(false) }
                     PillButton(Icons.Rounded.Replay, "Start over", false) { play(true) }
                 } else {
-                    PillButton(Icons.Rounded.PlayArrow, "Play", true) { play(false) }
+                    PillButton(Icons.Rounded.PlayArrow, "Play", true, Modifier.focusRequester(playFocus)) { play(false) }
                 }
                 if (!ext) { // favorites and movie playlists hold the playlist's own movies
                     IconAction(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (fav) "Remove favorite" else "Add favorite",
@@ -633,7 +636,10 @@ private fun EpisodesScreen(model: AppModel, series: Series, onBack: () -> Unit) 
                     val p = m.measure(c.copy(minWidth = c.maxWidth + 2 * e, maxWidth = c.maxWidth + 2 * e))
                     layout(c.maxWidth, p.height - e) { p.place(-e, -e) }
                 })
-          Column {
+          // Poster on the left like the movie page (wide screens).
+          Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+          if (LocalWide.current) PosterImage(series.cover, series.name, series.rating, Modifier.padding(top = 4.dp).width(260.dp))
+          Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconAction(Icons.Rounded.ArrowBack, "Back", onClick = onBack)
                 Text(series.name, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -641,7 +647,9 @@ private fun EpisodesScreen(model: AppModel, series: Series, onBack: () -> Unit) 
                     if (fav) "Remove favorite" else "Add favorite", if (fav) Z.gold else Z.textMuted) { model.toggleFavorite(ContentKind.SERIES, series.seriesId) }
             }
             DetailMetaRow(series.year, series.rating, badges, Modifier.padding(start = 12.dp, top = 4.dp))
+            episodes?.takeIf { it.isNotEmpty() }?.let { eps -> SeriesPlayButton(model, series, eps) }
             MetaSection(model, ContentKind.SERIES, series.name, series.year)
+          }
           }
           }
         }
@@ -650,9 +658,11 @@ private fun EpisodesScreen(model: AppModel, series: Series, onBack: () -> Unit) 
             eps == null -> items(6) { EpisodeSkeleton() }
             eps.isEmpty() -> item { Text("No episodes found", color = Z.textMuted) }
             else -> {
-                val seasonMap = seasons!!
-                val cur = current!!
-                val list = shown!!
+                // Grouped from `eps`, never the hoisted `seasons`: the list re-reads `episodes` before the
+                // composition's copy catches up, and `seasons!!` crashed every series page.
+                val seasonMap = eps.groupBy { it.season.toInt() }.toSortedMap()
+                val cur = season?.takeIf { it in seasonMap } ?: seasonMap.firstKey()
+                val list = seasonMap.getValue(cur)
                 item(key = "seasons") {
                     SeasonPicker(seasonMap.keys.toList(), cur, list.size) { season = it }
                 }
@@ -709,6 +719,31 @@ private fun EpisodeSkeleton() {
         Column(Modifier.weight(1f)) {
             Box(Modifier.fillMaxWidth(0.55f).height(14.dp).clip(RoundedCornerShape(6.dp)).background(shine))
             Box(Modifier.padding(top = 8.dp).fillMaxWidth(0.85f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(shine))
+        }
+    }
+}
+
+/** Resume the last episode watched (the next one once it's finished), else play the first. Opens focused on TV/PC. */
+@Composable
+private fun SeriesPlayButton(model: AppModel, series: Series, eps: List<Episode>) {
+    val lib = model.library ?: return
+    val (e, resume) = model.userVersion.let {
+        val last = eps.filter { model.user?.progress("episode:${it.id}") != null }
+            .maxByOrNull { model.user?.progress("episode:${it.id}")?.updatedAt ?: 0 }
+        val p = last?.let { model.user?.progress("episode:${it.id}") }
+        val finished = p != null && p.durationMs > 0 && p.positionMs > p.durationMs * 0.92
+        when {
+            last == null -> eps.first() to false
+            finished -> (eps.getOrNull(eps.indexOf(last) + 1) ?: last) to false
+            else -> last to true
+        }
+    }
+    val focus = remember { FocusRequester() }
+    if (LocalDevice.current != DeviceClass.Touch) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    Box(Modifier.padding(start = 12.dp, top = 16.dp)) {
+        PillButton(Icons.Rounded.PlayArrow, "${if (resume) "Resume" else "Play"} S${e.season}E${e.number}", true, Modifier.focusRequester(focus)) {
+            model.play(model.episodePlayable(lib, series.name, series.seriesId, series.year, series.cover, e,
+                episodeTitle(e.title, series.name, e.number.toInt())), full = true)
         }
     }
 }

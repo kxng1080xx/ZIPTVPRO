@@ -80,6 +80,7 @@ private data class HomeData(
 )
 
 /** v9 home: pick up where you left off, recent + favorite channels, recently added. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class) // BringIntoViewSpec
 @Composable
 fun HomeScreen(model: AppModel) {
     val lib = model.library ?: return
@@ -124,8 +125,21 @@ fun HomeScreen(model: AppModel) {
         }
         return
     }
-    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        item { Hero(model, d) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // TV scrolls a focused item to ~30% down the screen, which would tuck the hero under the floating pill:
+    // with focus in the hero the page scrolls to the top instead; everything else keeps the platform's scrolling.
+    var heroFocused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val platformSpec = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+    val spec = androidx.compose.runtime.remember(platformSpec, listState) {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+                if (heroFocused && listState.firstVisibleItemIndex == 0) -listState.firstVisibleItemScrollOffset.toFloat()
+                else platformSpec.calculateScrollDistance(offset, size, containerSize)
+        }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec) {
+    LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        item { Box(Modifier.onFocusChanged { heroFocused = it.hasFocus }) { Hero(model, d) } }
         if (d.cont.isNotEmpty()) item { ProgressRow("Continue watching", d.cont, model) }
         // Your playlists: tap a movie = play the list from there; Play all = from the top.
         d.lists.forEach { (name, movies) ->
@@ -175,6 +189,7 @@ fun HomeScreen(model: AppModel) {
                 model.tab = Tab.Series; model.openSeries = s as Series
             }
         }
+    }
     }
 }
 

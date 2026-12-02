@@ -114,6 +114,35 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
     override val screen4k: Boolean by lazy {
         runCatching { activity.windowManager.defaultDisplay.supportedModes.any { maxOf(it.physicalWidth, it.physicalHeight) >= 3840 } }.getOrDefault(false)
     }
+    override val caps: com.ziptv.sources.DeviceCaps by lazy {
+        runCatching { detectCaps() }.getOrDefault(com.ziptv.sources.DeviceCaps(screen4k = screen4k, hevc10 = false, av1 = false, hi10p = false))
+    }
+
+    /** HDR types the screen takes + hardware decoders (libVLC uses MediaCodec; software 4K/10-bit stutters on TV boxes). */
+    @Suppress("DEPRECATION")
+    private fun detectCaps(): com.ziptv.sources.DeviceCaps {
+        val hdr = activity.windowManager.defaultDisplay.hdrCapabilities?.supportedHdrTypes?.toSet().orEmpty()
+        val hw = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.filter { c ->
+            !c.isEncoder && if (android.os.Build.VERSION.SDK_INT >= 29) c.isHardwareAccelerated
+            else !c.name.startsWith("OMX.google.", true) && !c.name.startsWith("c2.android.", true)
+        }
+        fun has(mime: String, profile: Int? = null) = hw.any { c ->
+            c.supportedTypes.any { it.equals(mime, true) } && (profile == null ||
+                runCatching { c.getCapabilitiesForType(mime).profileLevels.any { it.profile == profile } }.getOrDefault(false))
+        }
+        val dvDecoder = has("video/dolby-vision")
+        return com.ziptv.sources.DeviceCaps(
+            screen4k = screen4k,
+            hdr10 = android.view.Display.HdrCapabilities.HDR_TYPE_HDR10 in hdr,
+            hdr10Plus = android.view.Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS in hdr,
+            hlg = android.view.Display.HdrCapabilities.HDR_TYPE_HLG in hdr,
+            dolbyVision = dvDecoder && android.view.Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION in hdr,
+            hevc10 = has("video/hevc", android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10),
+            av1 = has("video/av01"),
+            hi10p = has("video/avc", android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh10),
+        ).also { android.util.Log.i("ZIPTV", "device caps: $it") }
+    }
+
     override val appVersion: String =
         activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "10"
 
@@ -139,9 +168,14 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
         runCatching { activity.assets.open("tmdb.token").bufferedReader().use { it.readText().trim() } }.getOrDefault("")
 
     override val inAppUpdate = true
+    private val updateResumeFlag get() = java.io.File(activity.filesDir, "update-resume")
+    override fun takeUpdateResume(): Boolean = updateResumeFlag.delete() &&
+        (android.os.Build.VERSION.SDK_INT < 26 || activity.packageManager.canRequestPackageInstalls())
     override fun downloadAndInstall(url: String, progress: (Float) -> Unit): String? = runCatching {
         // Android 8+: the user must allow "install unknown apps" for us once.
         if (android.os.Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
+            // Allowing it kills this process; the flag lets the reopened app carry on by itself.
+            updateResumeFlag.createNewFile()
             activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 android.net.Uri.parse("package:${activity.packageName}")))
             return "Allow ZIPTV Pro to install apps, then press Update again"

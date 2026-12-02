@@ -903,6 +903,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             audioLanguage,
             session.durationSecs,
             lan.throughputBps().toLong(),
+            platform.caps,
         )
     }
 
@@ -1044,7 +1045,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     private fun bestPlayable(pool: List<com.ziptv.sources.SourceLink>, nowMs: Long = System.currentTimeMillis()): com.ziptv.sources.SourceLink? {
         val alive = pool.filter { it.url !in deadUrls && it.probeState >= 0 }
-        return Sources.preferredAutoSource(alive.filter { (throttledUntil[it.url] ?: 0L) <= nowMs }, audioLanguage)
+        return Sources.preferredAutoSource(alive.filter { (throttledUntil[it.url] ?: 0L) <= nowMs }, audioLanguage, platform.caps)
             ?: alive.firstOrNull()
             ?: pool.firstOrNull { it.url !in deadUrls }
     }
@@ -1067,7 +1068,8 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 ((c.height in 1 until cur.height) || (c.height == cur.height && cur.requiredBps > 0L && c.requiredBps in 1L until cur.requiredBps))
         }
         return candidates.sortedWith(
-            compareByDescending<com.ziptv.sources.SourceLink> { measuredBps <= 0L || it.requiredBps <= measuredBps }
+            compareByDescending<com.ziptv.sources.SourceLink> { platform.caps.decodes(it.formats) }
+                .thenByDescending { measuredBps <= 0L || it.requiredBps <= measuredBps }
                 .thenByDescending { it.height }
                 .thenByDescending { it.hasKnownSize }
                 .thenBy { it.requiredBps }
@@ -1092,8 +1094,9 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 c.audio == cur.audio &&
                 c.langTier(audioLanguage) >= curLang &&
                 c.height > cur.height &&
+                platform.caps.decodes(c.formats) &&
                 (platform.screen4k || c.height <= ceiling)
-        }, audioLanguage)
+        }, audioLanguage, platform.caps)
     }
 
     private fun watchPlayback(item: Playable, session: LineupSession? = null) {

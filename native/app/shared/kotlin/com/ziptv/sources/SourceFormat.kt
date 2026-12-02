@@ -72,12 +72,16 @@ internal object SourceFormat {
         else -> CinemaKit.qualityNum(name)
     }
 
-    /** Richness score for tie-breaking two candidates of the same resolution rung in Rust's `lineup_sources`. */
-    fun score(formats: Collection<String>): Int = formats.sumOf {
+    /**
+     * Richness score for tie-breaking two candidates of the same resolution rung in Rust's `lineup_sources`.
+     * HDR counts only on a screen that shows it; on an SDR screen it scores below SDR (tone-mapped, washed out).
+     */
+    fun score(formats: Collection<String>, caps: DeviceCaps = DeviceCaps()): Int = formats.sumOf {
         when (it) {
-            "Dolby Vision" -> 12
-            "HDR10+" -> 10
-            "HDR10", "HDR", "HLG" -> 8
+            "Dolby Vision" -> if (caps.dolbyVision) 12 else 0
+            "HDR10+" -> if (caps.hdr10Plus) 10 else 0
+            "HDR10", "HDR" -> if (caps.hdr10 || caps.dolbyVision || caps.hdr10Plus) 8 else if (caps.hdr) 0 else -10
+            "HLG" -> if (caps.hlg) 8 else if (caps.hdr) 0 else -10
             "HEVC", "AV1", "VVC" -> 5
             "Atmos", "DTS:X" -> 4
             "TrueHD", "DTS-HD MA" -> 3
@@ -87,7 +91,10 @@ internal object SourceFormat {
         }
     }
 
-    /** Resolution + video/HDR/audio format badges advertised across provider copies and built-in sources. */
+    /**
+     * Resolution + video/HDR/audio badges of everything available across provider copies and built-in sources: a 4K or
+     * HDR copy is worth picking by hand in Sources even where Auto (which fits the device) won't start on it.
+     */
     fun detailBadges(names: Collection<String>, sources: Collection<SourceLink>): List<String> {
         val maxHeight = maxOf(
             sources.filter { it.heightAdvertised }.maxOfOrNull { it.height } ?: 0,

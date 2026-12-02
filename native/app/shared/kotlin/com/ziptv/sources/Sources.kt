@@ -78,6 +78,43 @@ data class SourceLink(
     val family get() = source.substringBefore(" ·").trim()
 }
 
+/**
+ * What this device shows and decodes smoothly. Auto plays the richest stream that fits: HDR/Dolby Vision only on
+ * screens that show it, never a codec the device would decode in software (stutter) or Dolby Vision without the
+ * HDR10 base layer on a non-DV screen (green/purple picture). Defaults = a PC: everything decodes, SDR picture.
+ */
+data class DeviceCaps(
+    val screen4k: Boolean = false,
+    val hdr10: Boolean = false,
+    val hdr10Plus: Boolean = false,
+    val hlg: Boolean = false,
+    val dolbyVision: Boolean = false,
+    val hevc10: Boolean = true,
+    val av1: Boolean = true,
+    /** 10-bit H.264 ("Hi10P", common in anime): no hardware decodes it. */
+    val hi10p: Boolean = true,
+) {
+    val hdr get() = hdr10 || hdr10Plus || hlg || dolbyVision
+
+    fun decodes(f: Collection<String>): Boolean {
+        val hdrBase = "HDR10" in f || "HDR10+" in f || "HDR" in f || "HLG" in f
+        return when {
+            "VVC" in f -> false
+            "AV1" in f && !av1 -> false
+            "H.264" in f && "10-bit" in f -> hi10p
+            ("HEVC" in f && "10-bit" in f || hdrBase || "Dolby Vision" in f) && "AV1" !in f && !hevc10 -> false
+            "Dolby Vision" in f && !hdrBase && !dolbyVision -> false
+            else -> true
+        }
+    }
+
+    /** Short summary for the player's Info panel. */
+    fun label(): String = listOfNotNull(
+        if (screen4k) "4K" else "HD",
+        when { dolbyVision -> "Dolby Vision"; hdr10Plus -> "HDR10+"; hdr10 -> "HDR10"; hlg -> "HLG"; else -> null },
+    ).joinToString(" · ")
+}
+
 object Sources {
     private val http by lazy { CinemaHttp() }
 
@@ -232,7 +269,7 @@ object Sources {
         done
     }
 
-    internal fun preferredAutoSource(ranked: List<SourceLink>, audioLanguage: String): SourceLink? {
+    internal fun preferredAutoSource(ranked: List<SourceLink>, audioLanguage: String, caps: DeviceCaps = DeviceCaps()): SourceLink? {
         val first = ranked.firstOrNull() ?: return null
         val languageMatches = ranked.filter { it.langTier(audioLanguage) == first.langTier(audioLanguage) }
         val best = languageMatches.firstOrNull { it.sustainable } ?: first
@@ -240,7 +277,7 @@ object Sources {
         // Keep 4K when a lighter known encode fits. Unknown bitrates are resolution-based guesses.
         return languageMatches.filter {
             it.height == best.height && it.sustainable == best.sustainable && it.hasKnownSize == best.hasKnownSize &&
-                it.probeState == best.probeState &&
+                it.probeState == best.probeState && caps.decodes(it.formats) == caps.decodes(best.formats) &&
                 (it.sizeBytes > 0 || it.declaredBps > 0)
         }.minByOrNull { it.requiredBps } ?: best
     }
@@ -256,7 +293,10 @@ object Sources {
         lang: String = "en",
         durationSecs: Int = 0,
         bandwidthBps: Long = 0L,
+        caps: DeviceCaps = DeviceCaps(screen4k = screen4k),
     ): List<SourceLink> {
+        // +20: the core takes an unsigned score, and HDR on an SDR screen scores below zero.
+        fun formatScore(l: SourceLink) = (SourceFormat.score(l.formats, caps) + 20).coerceAtLeast(0)
         if (links.isEmpty()) return emptyList()
         val unique = links.distinctBy { it.url }
         val byUrl = unique.associateBy { it.url }
@@ -265,7 +305,7 @@ object Sources {
                 url = l.url,
                 height = l.height.coerceAtLeast(0).toUInt(),
                 langTier = l.langTier(lang).toUByte(),
-                formatScore = SourceFormat.score(l.formats).toUInt(),
+                formatScore = formatScore(l).toUInt(),
                 sizeBytes = l.sizeBytes.coerceAtLeast(0L).toULong(),
                 declaredBps = l.declaredBps.coerceAtLeast(0L).toULong(),
                 probedBps = l.probedBps.coerceAtLeast(0L).toULong(),
@@ -291,10 +331,11 @@ object Sources {
                 val req = defaultRequiredBps(l, durationSecs)
                 val eff = if (l.probedBps > 0L) l.probedBps else bandwidthBps
                 val fit = if (eff <= 0L) 1 else if (eff >= req) 2 else 0
-                Triple(l.copy(requiredBps = req, sustainable = fit != 0 && l.probeState >= 0), fit, SourceFormat.score(l.formats))
+                Triple(l.copy(requiredBps = req, sustainable = fit != 0 && l.probeState >= 0), fit, formatScore(l))
             }.sortedWith(
                 compareByDescending<Triple<SourceLink, Int, Int>> { it.first.probeState >= 0 }
                     .thenByDescending { it.first.langTier(lang) }
+                    .thenByDescending { caps.decodes(it.first.formats) }
                     .thenBy { quality(it.first, screen4k) }
                     .thenByDescending { it.second }
                     .thenByDescending { it.first.probeState }
@@ -306,6 +347,8 @@ object Sources {
         return ranked.sortedWith(
             compareByDescending<SourceLink> { it.probeState >= 0 }
                 .thenByDescending { it.langTier(lang) }
+                // A stream this device can't decode smoothly (or shows in wrong colours) only plays when nothing else does.
+                .thenByDescending { caps.decodes(it.formats) }
                 .thenBy { quality(it, screen4k) }
                 .thenByDescending { it.sustainable }
                 .thenByDescending { it.hasKnownSize }

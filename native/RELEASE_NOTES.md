@@ -1,3 +1,24 @@
+## ZIPTV Pro 11.3.0
+
+**Auto plays what your screen and device do best**
+- Auto now checks what your TV, phone or PC can show and play smoothly: 4K, HDR10, HDR10+, HLG and Dolby Vision screens get those versions first.
+- Versions your device can't play well (stuttering formats, Dolby Vision on screens without it) are only used when nothing else works. In Sources they're marked "May not play well here", and you can still pick any version by hand.
+- On screens without HDR, the regular version is chosen over HDR, so the picture isn't washed out.
+- Info shows what your screen supports.
+
+**Movies and series**
+- Series pages have a Play or Resume button: the episode you left off on, the next one once it's finished, or episode 1.
+- Series pages show the poster on the left, like movies.
+- Fixed: opening a series could close the app.
+- Movie and series pages open with Play selected on TV and PC.
+
+**Remote**
+- Down from the top bar on Home goes to the featured title, and the whole banner stays in view. Up takes you back to the tab you came from.
+
+**Updates**
+- PC: the update installs reliably (it waits for ZIPTV Pro to close first).
+- Phone: after you allow "Install unknown apps", the update carries on by itself when the app reopens.
+
 ## ZIPTV Pro 11.1.1
 
 - Auto prefers sources with a known file size and can choose a lighter 4K copy when bandwidth is limited. The 4KHDHub movie limit is now 50 GB.

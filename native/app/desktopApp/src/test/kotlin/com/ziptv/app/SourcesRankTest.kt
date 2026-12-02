@@ -85,4 +85,25 @@ class SourcesRankTest {
         assertFalse(ranked[1].sustainable)
         assertFalse(ranked[2].sustainable)
     }
+
+    /** Auto plays the richest stream the device can show and decode in hardware; the rest only as a last resort. */
+    @Test fun deviceCapsPickWhatTheScreenAndDecodersHandle() {
+        fun f(name: String, h: Int, vararg formats: String) = l(name, h, "en").copy(formats = formats.toList())
+        val links = listOf(
+            f("av1Hdr4k", 2160, "AV1", "HDR10"), f("dvOnly4k", 2160, "Dolby Vision", "HEVC"), f("sdr1080", 1080, "H.264"),
+            f("sdr4k", 2160, "H.264"), f("hdr4k", 2160, "HEVC", "10-bit", "HDR10"), f("dvHdr4k", 2160, "Dolby Vision", "HDR10", "HEVC"),
+        )
+        fun order(caps: com.ziptv.sources.DeviceCaps) = Sources.ranked(links, caps.screen4k, "en", caps = caps).map { it.source }
+        // 4K HDR10 box without AV1 or Dolby Vision: HDR first; AV1 and DV-only (green/purple) drop below plain 1080p.
+        val box = com.ziptv.sources.DeviceCaps(screen4k = true, hdr10 = true, hevc10 = true, av1 = false)
+        assertEquals(setOf("dvOnly4k", "av1Hdr4k"), order(box).takeLast(2).toSet())
+        assertTrue(order(box).indexOf("sdr1080") < order(box).indexOf("av1Hdr4k"))
+        assertTrue(order(box).first() in setOf("hdr4k", "dvHdr4k"))
+        // Dolby Vision TV: DV first.
+        assertTrue(order(box.copy(dolbyVision = true)).first() in setOf("dvOnly4k", "dvHdr4k"))
+        // 4K SDR screen: the SDR copy beats the tone-mapped HDR one.
+        assertEquals("sdr4k", order(com.ziptv.sources.DeviceCaps(screen4k = true)).first())
+        // No 10-bit HEVC decoder: every HDR/DV copy is out, the 8-bit ones lead.
+        assertEquals("sdr4k", order(box.copy(hevc10 = false)).first())
+    }
 }

@@ -73,6 +73,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -277,15 +283,21 @@ private fun MainScaffold(model: AppModel, wide: Boolean) {
         val density = androidx.compose.ui.platform.LocalDensity.current
         var navHeight by remember { mutableStateOf(0.dp) }
         val overHero = model.tab == Tab.Home
+        val pageFocus = remember { androidx.compose.ui.focus.FocusRequester() }
         Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().padding(top = if (webFull || overHero) 0.dp else navHeight)) {
+            Box(Modifier.fillMaxSize().padding(top = if (webFull || overHero) 0.dp else navHeight).focusRequester(pageFocus).focusGroup()) {
                 CompositionLocalProvider(LocalTopInset provides if (webFull) 0.dp else navHeight) { TabContent(model) }
             }
             if (!webFull) {
                 // Soft shade so the wordmark and icons stay readable on bright art / rows scrolling underneath.
                 if (overHero) Box(Modifier.fillMaxWidth().height(navHeight + 24.dp).background(
                     androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Z.bg.copy(alpha = 0.75f), Color.Transparent))))
-                Box(Modifier.fillMaxWidth().onSizeChanged { navHeight = with(density) { it.height.toDp() } }) {
+                // Home's page starts under the pill, so the D-pad's geometric search never finds it "below": Down
+                // from anything in the bar enters the page by hand.
+                Box(Modifier.fillMaxWidth().onSizeChanged { navHeight = with(density) { it.height.toDp() } }
+                    .onPreviewKeyEvent { e ->
+                        e.key == Key.DirectionDown && e.type == KeyEventType.KeyDown && pageFocus.requestFocus()
+                    }) {
                     FloatingNavigation(model)
                 }
             }
@@ -340,7 +352,8 @@ internal fun NavigationToolbar(desktop: Boolean, current: Tab, webTabId: String?
         Row(Modifier.align(Alignment.Center).padding(horizontal = gutter)
             .shadow(6.dp, capsule).clip(capsule).background(Color(0xFF20232B))
             .border(1.dp, Color.White.copy(alpha = 0.10f), capsule)
-            .horizontalScroll(rememberScrollState()).focusGroup().padding(4.dp),
+            // Up from the page lands back on the tab you came from, not whichever pill is nearest.
+            .horizontalScroll(rememberScrollState()).focusRestorer().focusGroup().padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             allTabs.filter { it.tab != Tab.Settings && !(desktop && it.tab == Tab.Search) && it.tab in visible }.forEach { tab ->
                 NavigationPillItem(tab.label, current == tab.tab) { onTab(tab.tab) }
@@ -596,6 +609,20 @@ private fun UpdateBanner(model: AppModel, modifier: Modifier) {
         contentAlignment = Alignment.Center,
     ) {
     var progress by remember { mutableStateOf<Float?>(null) }
+    fun update() {
+        if (progress != null) return
+        if (!model.platform.inAppUpdate) { if (!model.platform.openUrl(u.url)) model.error = "Couldn't open the download"; return }
+        // v9's built-in downloader: no browser needed (Fire TV has none that installs APKs).
+        progress = 0f
+        model.scope.launch {
+            val err = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                model.platform.downloadAndInstall(u.url) { f -> progress = f }
+            }
+            progress = null
+            err?.let { model.error = it }
+        }
+    }
+    LaunchedEffect(u.version) { if (model.platform.takeUpdateResume()) update() }
     Column(
         Modifier.padding(24.dp).widthIn(max = 480.dp).fillMaxWidth().shadow(24.dp, RoundedCornerShape(20.dp))
             .clip(RoundedCornerShape(20.dp)).background(Z.surfaceHigh)
@@ -616,19 +643,7 @@ private fun UpdateBanner(model: AppModel, modifier: Modifier) {
         }
         Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = { model.dismissUpdate() }, modifier = Modifier.focusRing()) { Text("Later", color = Z.textMuted) }
-            TextButton(onClick = {
-                if (progress != null) return@TextButton
-                if (!model.platform.inAppUpdate) { if (!model.platform.openUrl(u.url)) model.error = "Couldn't open the download"; return@TextButton }
-                // v9's built-in downloader: no browser needed (Fire TV has none that installs APKs).
-                progress = 0f
-                model.scope.launch {
-                    val err = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        model.platform.downloadAndInstall(u.url) { f -> progress = f }
-                    }
-                    progress = null
-                    err?.let { model.error = it }
-                }
-            }, modifier = Modifier.focusRequester(updateFocus).focusRing().clip(RoundedCornerShape(50)).background(Z.accentGradient)) {
+            TextButton(onClick = ::update, modifier = Modifier.focusRequester(updateFocus).focusRing().clip(RoundedCornerShape(50)).background(Z.accentGradient)) {
                 Text(if (progress == null) "Update now" else "Downloading…", color = Color.White, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 8.dp))
             }

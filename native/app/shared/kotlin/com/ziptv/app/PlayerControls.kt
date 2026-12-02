@@ -213,6 +213,7 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
                     val detailParts = buildList {
                         if (activeInAuto) add("Playing now")
                         if (l.formats.isNotEmpty()) add(l.formats.joinToString(" · "))
+                        if (!model.platform.caps.decodes(l.formats)) add("May not play well here")
                     }.joinToString(" · ")
                     MenuItem(
                         if (pinned) Icons.Rounded.Check else null,
@@ -245,7 +246,7 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
                 InfoRow("Buffering this source", String.format(java.util.Locale.US, "%.1f s", diagnostics.bufferingMs / 1000.0))
                 diagnostics.droppedFrames?.let { InfoRow("Dropped frames", it.toString()) }
             }
-            InfoRow("Your screen", if (model.platform.screen4k) "4K" else "HD")
+            InfoRow("Your screen", model.platform.caps.label())
         }
         Pop.Sleep -> Menu {
             MenuItem(Icons.Rounded.ArrowBack, "Back") { pop = Pop.More }
