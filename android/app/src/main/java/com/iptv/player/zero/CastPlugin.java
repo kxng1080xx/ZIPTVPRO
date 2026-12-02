@@ -77,7 +77,7 @@ public class CastPlugin extends Plugin {
     private final Map<String, MediaRouter.RouteInfo> routes = new LinkedHashMap<>();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Map<String, DlnaDevice> dlnaDevices = new LinkedHashMap<>();
-    private String activeDlnaDeviceId = null;
+    private volatile String activeDlnaDeviceId = null;
     private LocalProxyServer proxyServer;
     
     private static final String mSearch = "M-SEARCH * HTTP/1.1\r\n" +
@@ -240,8 +240,15 @@ public class CastPlugin extends Plugin {
                 
                 String proxyUrl = "http://" + phoneIp + ":" + port + "/proxy?url=" + encodedUrl + "&live=" + (isLive ? "1" : "0") + "&type=" + encodedContentType;
                 activeDlnaDeviceId = deviceId;
-                
-                new Thread(() -> playDlna(deviceId, proxyUrl, contentType, title, call)).start();
+
+                // VOD goes direct: the phone answers the TV's HEAD with DLNA headers but
+                // 302-redirects the GET to the provider, so the movie bytes never touch the
+                // phone. Live/HLS stays relayed (the proven Samsung TS path).
+                final boolean direct = !isLive && !contentType.contains("mpegurl");
+                new Thread(() -> {
+                    playDlna(deviceId, proxyUrl, contentType, title, call);
+                    if (direct) fallbackToRelayIfStalled(deviceId, proxyUrl + "&relay=1", contentType, title);
+                }).start();
                 return;
             }
         }
@@ -593,14 +600,14 @@ public class CastPlugin extends Plugin {
         return null;
     }
 
-    private void playDlna(String deviceId, String url, String contentType, String title, PluginCall call) {
+    private boolean playDlna(String deviceId, String url, String contentType, String title, PluginCall call) {
         DlnaDevice dev;
         synchronized (dlnaDevices) {
             dev = dlnaDevices.get(deviceId);
         }
         if (dev == null) {
-            call.reject("DLNA device not found");
-            return;
+            if (call != null) call.reject("DLNA device not found");
+            return false;
         }
         
         try {
@@ -611,9 +618,35 @@ public class CastPlugin extends Plugin {
             sendSoapRequest(dev.controlUrl, "urn:schemas-upnp-org:service:AVTransport:1#Play", playSoap);
             
             startForegroundService(title);
-            call.resolve();
+            if (call != null) call.resolve();
+            return true;
         } catch (Exception e) {
-            call.reject("DLNA playback failed: " + e.getMessage());
+            if (call != null) call.reject("DLNA playback failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    // Some TVs don't follow the 302. If the TV isn't playing shortly after a direct
+    // start, re-send the same movie through the phone relay.
+    // ponytail: one check at 12s; a user pressing Stop on the TV within 12s gets restarted.
+    private void fallbackToRelayIfStalled(String deviceId, String relayUrl, String contentType, String title) {
+        try { Thread.sleep(12000); } catch (InterruptedException e) { return; }
+        if (!deviceId.equals(activeDlnaDeviceId)) return; // stopped or switched meanwhile
+        DlnaDevice dev;
+        synchronized (dlnaDevices) { dev = dlnaDevices.get(deviceId); }
+        if (dev == null) return;
+        try {
+            String resp = sendSoapRequest(dev.controlUrl, "urn:schemas-upnp-org:service:AVTransport:1#GetTransportInfo",
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+                "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">" +
+                "<s:Body><u:GetTransportInfo xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\"><InstanceID>0</InstanceID></u:GetTransportInfo></s:Body></s:Envelope>");
+            String state = extractTag(resp, "CurrentTransportState");
+            if (state != null && (state.contains("STOPPED") || state.contains("NO_MEDIA"))) {
+                System.out.println("[Cast] direct play stalled (" + state + "), falling back to relay");
+                playDlna(deviceId, relayUrl, contentType, title, null);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
         }
     }
 
@@ -686,7 +719,7 @@ public class CastPlugin extends Plugin {
                   .replace("'", "&apos;");
     }
 
-    private void sendSoapRequest(String controlUrl, String soapAction, String xml) throws Exception {
+    private String sendSoapRequest(String controlUrl, String soapAction, String xml) throws Exception {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(controlUrl);
@@ -720,6 +753,12 @@ public class CastPlugin extends Plugin {
                 }
                 throw new Exception("HTTP " + code + errorMsg);
             }
+            ByteArrayOutputStream body = new ByteArrayOutputStream();
+            InputStream in = conn.getInputStream();
+            byte[] buf = new byte[1024];
+            int n;
+            while ((n = in.read(buf)) != -1) body.write(buf, 0, n);
+            return body.toString("UTF-8");
         } finally {
             if (conn != null) conn.disconnect();
         }
@@ -800,6 +839,7 @@ public class CastPlugin extends Plugin {
                 String query = (queryIdx != -1) ? path.substring(queryIdx + 1) : null;
                 String targetUrl = null;
                 boolean isLive = false;
+                boolean relay = false;
                 String contentTypeParam = null;
                 if (query != null) {
                     for (String param : query.split("&")) {
@@ -809,6 +849,8 @@ public class CastPlugin extends Plugin {
                                 targetUrl = URLDecoder.decode(kv[1], "UTF-8");
                             } else if (kv[0].equals("live")) {
                                 isLive = kv[1].equals("1");
+                            } else if (kv[0].equals("relay")) {
+                                relay = kv[1].equals("1");
                             } else if (kv[0].equals("type")) {
                                 contentTypeParam = URLDecoder.decode(kv[1], "UTF-8");
                             }
@@ -866,6 +908,14 @@ public class CastPlugin extends Plugin {
                 }
                 
                 if (method.equalsIgnoreCase("GET")) {
+                    if (!isLive && !isM3u8 && !relay) {
+                        // Direct: TV fetches the movie from the provider itself.
+                        PrintWriter writer = new PrintWriter(new OutputStreamWriter(client.getOutputStream(), "UTF-8"));
+                        writer.print("HTTP/1.1 302 Found\r\nLocation: " + targetUrl + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        writer.flush();
+                        client.close();
+                        return;
+                    }
                     if (isLive && !isM3u8) {
                         proxyLiveGet(client, targetUrl, mime, dlnaFeatures);
                     } else {

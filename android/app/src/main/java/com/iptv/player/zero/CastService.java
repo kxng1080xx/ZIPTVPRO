@@ -22,10 +22,20 @@ public class CastService extends Service {
     public static final String ACTION_PREV = "com.iptv.player.zero.ACTION_PREV";
     public static final String ACTION_STOP = "com.iptv.player.zero.ACTION_STOP";
 
+    private android.net.wifi.WifiManager.WifiLock wifiLock;
+
     @Override
     public void onCreate() {
         super.onCreate();
         createNotificationChannel();
+        // Keep Wi-Fi awake while casting so the phone can still answer the TV with the screen off.
+        try {
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ziptv:cast");
+            wifiLock.acquire();
+        } catch (Exception e) {
+            wifiLock = null;
+        }
     }
 
     @Override
@@ -110,6 +120,7 @@ public class CastService extends Service {
 
     @Override
     public void onDestroy() {
+        if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         super.onDestroy();
     }
 
