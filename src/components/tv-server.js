@@ -13,6 +13,8 @@ if (isAndroid && !(window.appHost && window.appHost.share)) {
   const TvServer = registerPlugin('TvServer');
   const listeners = new Set();
   const emit = (s) => { listeners.forEach((cb) => { try { cb(s); } catch (e) {} }); return s; };
+  // Stop pressed on the ongoing notification.
+  TvServer.addListener('state', emit);
 
   // Persistent so a bookmark on the TV keeps working. No look-alike chars (TV remote typing).
   const token = () => {
@@ -30,6 +32,8 @@ if (isAndroid && !(window.appHost && window.appHost.share)) {
     kind: 'tv',
     get: () => TvServer.get(),
     start: async () => {
+      // Android 13+ hides the ongoing notification without this permission.
+      try { await registerPlugin('Cast').requestNotificationPermission(); } catch (e) {}
       try {
         return emit(await TvServer.start({
           token: token(),

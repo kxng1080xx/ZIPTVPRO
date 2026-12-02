@@ -49,6 +49,13 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Ongoing notification while the TV web server runs (TvServerPlugin) -->
+        <service
+            android:name=".TvServerService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
     </application>
 
     <!-- Run on Fire TV / Android TV (no touchscreen) while staying installable on phones -->
@@ -63,6 +70,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- In-app update: download + install the APK (Fire TV browser can't) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

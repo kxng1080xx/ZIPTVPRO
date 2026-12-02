@@ -43,7 +43,28 @@ import java.util.Map;
 public class TvServerPlugin extends Plugin {
     static final int PORT = 8765;
 
+    private static TvServerPlugin instance;
     private ServerSocket server;
+
+    @Override
+    public void load() {
+        instance = this;
+    }
+
+    // Notification's Stop button.
+    static void stopFromNotification() {
+        if (instance == null) return;
+        instance.shutdown();
+        instance.notifyListeners("state", instance.state());
+    }
+
+    private void shutdown() {
+        if (server != null) {
+            try { server.close(); } catch (IOException e) {}
+            server = null;
+        }
+        getContext().stopService(new Intent(getContext(), TvServerService.class));
+    }
     private volatile String token = "";
     private volatile String playlists = "[]";
     private volatile String activeId = "";
@@ -73,22 +94,19 @@ public class TvServerPlugin extends Plugin {
                     }
                 }
             }).start();
-            // Foreground service keeps the process (and Wi-Fi) alive while the phone is in your pocket.
-            Context ctx = getContext();
-            Intent i = new Intent(ctx, CastService.class).putExtra("title", "ZIPTV is on your TV");
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i);
-            else ctx.startService(i);
         }
+        // Ongoing notification + foreground service: keeps the process and Wi-Fi alive
+        // while the phone is locked. Re-sent on every start so the address stays current.
+        Context ctx = getContext();
+        Intent i = new Intent(ctx, TvServerService.class).putExtra("url", state().getString("url"));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i);
+        else ctx.startService(i);
         call.resolve(state());
     }
 
     @PluginMethod
     public void stop(PluginCall call) {
-        if (server != null) {
-            try { server.close(); } catch (IOException e) {}
-            server = null;
-            getContext().stopService(new Intent(getContext(), CastService.class));
-        }
+        shutdown();
         call.resolve(state());
     }
 
