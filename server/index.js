@@ -2433,9 +2433,10 @@ app.get('/api/timeshift/:ch/:file', serveTsMem);
 // Serve Vite frontend in production
 const distPath = path.join(__dirname, '../dist');
 if (fs.existsSync(distPath)) {
-  app.use(express.static(distPath));
+  // index.html is the website's download page; the app is app.html.
+  app.use(express.static(distPath, { index: 'app.html' }));
   app.get('*', (req, res) => {
-    res.sendFile(path.join(distPath, 'index.html'));
+    res.sendFile(path.join(distPath, 'app.html'));
   });
 } else {
   app.get('/', (req, res) => {

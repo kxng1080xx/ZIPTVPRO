@@ -67,7 +67,8 @@ export default defineConfig({
     outDir: IS_LEGACY ? 'dist-legacy' : 'dist',
     rollupOptions: {
       input: {
-        main: resolve(__dirname, 'index.html'),
+        main: resolve(__dirname, 'index.html'), // download page (website)
+        app: resolve(__dirname, 'app.html'),    // the app itself (APK, desktop, TV browser)
         connect: resolve(__dirname, 'connect.html')
       }
     }

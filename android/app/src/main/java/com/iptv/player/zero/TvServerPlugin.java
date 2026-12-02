@@ -34,7 +34,7 @@ import java.util.Map;
  *
  *   GET /?k=<token>     sets the access cookie (link shown in the phone's share panel)
  *   GET /api/proxy?url= provider API/catalog calls (the TV browser can't, no CORS)
- *   GET /<file>         web build; index.html gets the phone's playlists injected
+ *   GET /<file>         web build; "/" is app.html, which gets the phone's playlists injected
  *
  * Videos are NOT proxied: the TV page plays provider URLs directly, so the phone only
  * handles the UI files and small API calls.
@@ -181,7 +181,7 @@ public class TvServerPlugin extends Plugin {
     }
 
     private void asset(OutputStream out, String path, boolean head) throws IOException {
-        if (path.equals("/")) path = "/index.html";
+        if (path.equals("/")) path = "/app.html"; // index.html is the website's download page
         path = URLDecoder.decode(path, "UTF-8");
         if (path.contains("..")) { send(out, 404, "text/plain", new byte[0], "", head); return; }
         byte[] data;
@@ -191,8 +191,9 @@ public class TvServerPlugin extends Plugin {
             send(out, 404, "text/plain", new byte[0], "", head);
             return;
         }
-        if (path.equals("/index.html")) data = injectPlaylists(data);
-        send(out, 200, mime(path), data, path.equals("/index.html") ? "Cache-Control: no-cache\r\n" : "", head);
+        boolean app = path.equals("/app.html");
+        if (app) data = injectPlaylists(data);
+        send(out, 200, mime(path), data, app ? "Cache-Control: no-cache\r\n" : "", head);
     }
 
     // Hand the phone's logins to the TV page before any app script runs, so the TV

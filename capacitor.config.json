@@ -16,7 +16,8 @@
   "server": {
     "androidScheme": "https",
     "iosScheme": "https",
-    "cleartext": true
+    "cleartext": true,
+    "appStartPath": "/app.html"
   },
   "plugins": {
     "CapacitorHttp": {
