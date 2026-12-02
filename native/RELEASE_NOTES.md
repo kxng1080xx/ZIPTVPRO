@@ -1,3 +1,10 @@
+## ZIPTV Pro 11.3.1
+
+**Watch on your Samsung or LG TV from your phone**
+- Settings, Smart TV access now shows on phones and tablets too: type the address into your TV's web browser and the TV gets ZIPTV, with nothing to install on it.
+- Movies and episodes on the TV page stream straight from your provider to the TV, so the phone isn't carrying the video.
+- While the TV is using it, the phone shows an ongoing "ZIPTV is on your TV" notification and keeps working with the screen locked or in other apps. It turns off by itself 15 minutes after the TV stops, or tap Stop.
+
 ## ZIPTV Pro 11.3.0
 
 **Auto plays what your screen and device do best**

@@ -339,8 +339,9 @@ private fun NetworkSection(model: AppModel) {
     }
     Text("Enter this code on the ZIPTV Pro website to send playlists to this device.", color = Z.textMuted,
         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
-    // v9's Smart TV Access: any TV browser on this Wi-Fi (Samsung, LG...) opens the app served from here. PC only (user).
-    if (model.platform.device == DeviceClass.Desktop) {
+    // v9's Smart TV Access: any TV browser on this Wi-Fi (Samsung, LG...) opens the app served from here.
+    // PC and phones/tablets; not on a TV box (it is the TV).
+    if (model.platform.device != DeviceClass.Tv) {
         Group("Smart TV access") {
             val url = remember { model.lan.tvUrl() }
             val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -350,7 +351,8 @@ private fun NetworkSection(model: AppModel) {
                 if (url == null) "Couldn't start the TV server" else if (copied) "Copied" else "Copy the address to open in your TV's browser",
                 onClick = url?.let { address -> { clipboard.setText(androidx.compose.ui.text.AnnotatedString(address)); copied = true } })
         }
-        Text("Works while ZIPTV Pro is open on this device. Recordings started on the TV are saved here.", color = Z.textMuted,
+        Text(if (model.platform.device == DeviceClass.Desktop) "Works while ZIPTV Pro is open on this device. Recordings started on the TV are saved here."
+            else "Open the address in your TV's web browser. Movies stream straight to the TV; once the TV is in use you can lock this phone or use other apps.", color = Z.textMuted,
             style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
     }
     model.platform.tunnel?.let { AwayFromHome(model, it) }

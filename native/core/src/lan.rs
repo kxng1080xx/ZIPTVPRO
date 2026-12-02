@@ -25,6 +25,8 @@ pub struct LanServer {
     name: RwLock<String>,
     /// Per-launch secret for visitors arriving through the internet tunnel (see `guard`).
     share: String,
+    /// Unix seconds of the last request (TV page, its API, a cast receiver); 0 = none yet.
+    last_hit: std::sync::atomic::AtomicU64,
 }
 
 #[uniffi::export]
@@ -42,6 +44,7 @@ impl LanServer {
         let me = Arc::new(Self {
             port, provider: RwLock::new(None), user: RwLock::new(None), recorder: RwLock::new(None), tmdb: RwLock::new(None), name: RwLock::new(String::new()),
             share: share_token(),
+            last_hit: std::sync::atomic::AtomicU64::new(0),
         });
         if let (Some(server), Some((front, _)), Some(inner)) = (server, front, inner) {
             std::thread::Builder::new().name("lan-front".into()).spawn(move || {
@@ -95,6 +98,15 @@ impl LanServer {
     /// The address to type into the TV's browser.
     pub fn tv_url(&self) -> Option<String> {
         (self.port != 0).then(|| format!("{}/tv", self.base_url(None)))
+    }
+
+    /// Seconds since a TV browser or cast receiver last asked for anything (u64::MAX = never).
+    /// Android keeps its "ZIPTV is on your TV" foreground service up while this is recent.
+    pub fn idle_secs(&self) -> u64 {
+        match self.last_hit.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => u64::MAX,
+            t => now_secs().saturating_sub(t),
+        }
     }
 
     /// Rolling download throughput measured across proxied VOD and HLS segments (bits/sec, 0 = idle).
@@ -151,6 +163,10 @@ fn share_token() -> String {
 /// Constant-time string compare (the token is a secret).
 fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 fn header(k: &str, v: &str) -> Header {
@@ -226,6 +242,7 @@ const MPEGTS_JS: &str = include_str!("tv/vendor/mpegts.js");
 impl LanServer {
     fn handle(&self, req: Request) {
         let Some(req) = self.guard(req) else { return };
+        self.last_hit.store(now_secs(), std::sync::atomic::Ordering::Relaxed);
         let url = req.url().to_string();
         let path = url.split('?').next().unwrap_or("").to_string();
         let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
@@ -300,6 +317,13 @@ impl LanServer {
             h.push(header("Accept-Ranges", if live { "none" } else { "bytes" }));
             let len = if live { None } else { upstream_length(&url) };
             let _ = req.respond(Response::new(200.into(), h, std::io::empty(), len.map(|l| l as usize), None));
+            return;
+        }
+        // The TV page's movies/episodes (`?direct=1`): a <video> element needs no CORS, so send
+        // the TV straight to the provider and keep the phone/PC out of the video path. DLNA
+        // renderers don't ask for this (some won't follow redirects) and stay proxied below.
+        if !live && query(req.url()).iter().any(|(k, v)| k == "direct" && v == "1") {
+            let _ = req.respond(Response::empty(302).with_header(header("Location", &url)));
             return;
         }
         if live && ext == "m3u8" {
@@ -620,6 +644,22 @@ Referer: https://site.example/")), (200, "VIDEO".into()));
         let cookie = r.header("Set-Cookie").unwrap().split(';').next().unwrap().to_string();
         assert_eq!(code(agent.get(&format!("{base}/tv")).set("cf-ray", "1").set("Cookie", &cookie).call()), 200);
         assert_eq!(code(agent.get(&format!("{base}/tv")).set("cf-ray", "1").set("Cookie", "ziptv_share=nope").call()), 403);
+    }
+
+    #[test]
+    fn tv_page_movies_redirect_to_the_provider_and_dlna_stays_proxied() {
+        let lan = LanServer::new(18880);
+        assert_eq!(lan.idle_secs(), u64::MAX);
+        lan.set_provider(Some(Provider::new("http://prov.example:8080".into(), "u".into(), "p".into())), None, String::new());
+        let base = format!("http://127.0.0.1:{}", lan.port());
+        let agent = ureq::AgentBuilder::new().redirects(0).timeout(std::time::Duration::from_secs(5)).build();
+        let r = agent.get(&format!("{base}/cast/movie/42.mkv?direct=1")).call().unwrap();
+        assert_eq!(r.status(), 302);
+        assert_eq!(r.header("Location"), Some("http://prov.example:8080/movie/u/p/42.mkv"));
+        assert!(lan.idle_secs() < 5);
+        // Without the flag (a DLNA renderer) it is proxied: the made-up host fails upstream -> 502, not 302.
+        let code = match agent.get(&format!("{base}/cast/movie/42.mkv")).call() { Ok(r) => r.status(), Err(ureq::Error::Status(c, _)) => c, Err(e) => panic!("{e}") };
+        assert_ne!(code, 302);
     }
 
     #[test]

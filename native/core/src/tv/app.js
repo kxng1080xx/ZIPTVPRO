@@ -471,7 +471,8 @@ function zap(d) {
 function playVod(item, fromMs, next) {
   live = null; vodItem = item; nextOf = next || null;
   open(item.title, sized(item.image, 'w780')); teardown();
-  video.src = `/cast/${item.kind}/${encodeURIComponent(item.id)}.${item.ext}`;
+  // direct=1: the server 302s to the provider, so the movie streams straight to the TV.
+  video.src = `/cast/${item.kind}/${encodeURIComponent(item.id)}.${item.ext}?direct=1`;
   var seek = () => { video.removeEventListener('loadedmetadata', seek); if (fromMs > 5000) video.currentTime = fromMs / 1000; var p = video.play(); if (p && p.catch) p.catch(() => {}); };
   video.addEventListener('loadedmetadata', seek);
   clearInterval(saveTimer); saveTimer = setInterval(saveProgress, 15000);

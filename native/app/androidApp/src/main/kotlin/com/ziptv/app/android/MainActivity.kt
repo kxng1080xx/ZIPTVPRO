@@ -44,6 +44,23 @@ class MainActivity : ComponentActivity() {
         hideSystemBars()
         model = AppModel(AndroidPlatform(this), lifecycleScope)
         model.start()
+        // A TV browser on the /tv page (or a cast receiver) is using us: put up the ongoing
+        // "ZIPTV is on your TV" notification so it keeps working with the phone locked.
+        TvAccessService.lan = model.lan
+        lifecycleScope.launch {
+            var asked = false
+            while (true) {
+                if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) && model.lan.idleSecs() <= 60uL) {
+                    if (!asked && android.os.Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        asked = true
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 33)
+                    }
+                    TvAccessService.startIfTvActive(this@MainActivity)
+                }
+                kotlinx.coroutines.delay(5_000)
+            }
+        }
         setContent { App(model) }
         // Android 12+: leaving the app while anything plays (Home, swipe up, app switch) goes straight
         // into the PiP window, from fullscreen, the Live preview or the mini player alike.
@@ -82,6 +99,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        // Leaving the app with a TV used in the last 15 min: keep serving it in the background.
+        if (!isChangingConfigurations) TvAccessService.startIfTvActive(this, 15uL * 60uL)
         super.onStop()
         // PiP keeps playing; a real background (home without PiP, app switch) stops.
         if (!isChangingConfigurations && !(android.os.Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode)) model.stop()

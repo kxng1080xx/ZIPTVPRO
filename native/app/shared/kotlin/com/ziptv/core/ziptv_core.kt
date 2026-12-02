@@ -949,6 +949,8 @@ internal open class UniffiVTableCallbackInterfaceSyncListener(
 
 
 
+
+
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -1035,6 +1037,8 @@ fun uniffi_ziptv_core_checksum_method_cloud_watch_poll(
 fun uniffi_ziptv_core_checksum_method_cloud_watch_update(
 ): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_base_url(
+): Short
+fun uniffi_ziptv_core_checksum_method_lanserver_idle_secs(
 ): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_port(
 ): Short
@@ -1304,6 +1308,8 @@ fun uniffi_ziptv_core_fn_constructor_lanserver_new(`port`: Short,uniffi_out_err:
 ): Pointer
 fun uniffi_ziptv_core_fn_method_lanserver_base_url(`ptr`: Pointer,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_ziptv_core_fn_method_lanserver_idle_secs(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): Long
 fun uniffi_ziptv_core_fn_method_lanserver_port(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Short
 fun uniffi_ziptv_core_fn_method_lanserver_probe_source(`ptr`: Pointer,`url`: RustBuffer.ByValue,`headers`: RustBuffer.ByValue,`probeBytes`: Int,`timeoutMs`: Int,uniffi_out_err: UniffiRustCallStatus, 
@@ -1682,6 +1688,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_base_url() != 5752.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_method_lanserver_idle_secs() != 61637.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_port() != 8267.toShort()) {
@@ -3656,6 +3665,12 @@ public interface LanServerInterface {
     fun `baseUrl`(`peer`: kotlin.String?): kotlin.String
     
     /**
+     * Seconds since a TV browser or cast receiver last asked for anything (u64::MAX = never).
+     * Android keeps its "ZIPTV is on your TV" foreground service up while this is recent.
+     */
+    fun `idleSecs`(): kotlin.ULong
+    
+    /**
      * 0 = could not listen.
      */
     fun `port`(): kotlin.UShort
@@ -3800,6 +3815,22 @@ open class LanServer: Disposable, AutoCloseable, LanServerInterface
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_lanserver_base_url(
         it, FfiConverterOptionalString.lower(`peer`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Seconds since a TV browser or cast receiver last asked for anything (u64::MAX = never).
+     * Android keeps its "ZIPTV is on your TV" foreground service up while this is recent.
+     */override fun `idleSecs`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_lanserver_idle_secs(
+        it, _status)
 }
     }
     )
