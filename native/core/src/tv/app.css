@@ -152,6 +152,7 @@ h2 { font-size: 1.2rem; font-weight: 600; margin: 0 0 0.9rem; color: #E5E7EB; }
 .osd .seek { height: 0.32rem; background: rgba(255,255,255,0.22); border-radius: 0.2rem; margin: 0.4rem 0 1.4rem; overflow: hidden; }
 .osd .seek i { display: block; height: 100%; background: linear-gradient(90deg, #3B82F6, #06B6D4); }
 .osd .time { float: right; color: #C2C8D0; font-variant-numeric: tabular-nums; }
+.osd .srcs .btn { font-size: 0.95rem; padding: 0.7rem 1.3rem; }
 .badge { display: inline-block; background: #EF4444; color: #fff; font-size: 0.72rem; font-weight: 800; padding: 0.18rem 0.5rem; border-radius: 0.3rem; margin-right: 0.7rem; vertical-align: 0.3rem; letter-spacing: 0.05em; }
 .toast { position: fixed; left: 50%; bottom: 3rem; transform: translateX(-50%); background: #181C25; padding: 0.95rem 1.7rem; border-radius: 1rem; font-weight: 600; z-index: 20;
   box-shadow: 0 1rem 3rem rgba(0,0,0,0.5); animation: enter 0.25s ease-out both; }

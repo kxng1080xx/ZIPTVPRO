@@ -15,9 +15,28 @@ use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::{Arc, RwLock};
 use tiny_http::{Header, Method, Request, Response, Server};
 
+/// One of Auto's links for the TV page. `headers` = the "Name: value" lines the host checks.
+#[derive(uniffi::Record)]
+pub struct TvSource {
+    pub url: String,
+    pub headers: String,
+    pub label: String,
+    pub height: u32,
+    pub hls: bool,
+}
+
+/// The app's Auto source search, lent to the LAN server so the TV page can fall back to it
+/// when the provider's copy won't play in the TV browser.
+#[uniffi::export(callback_interface)]
+pub trait TvSourceFinder: Send + Sync {
+    /// Best first, for what a TV browser plays. Blocking (the scrapers take ~10-30 s); runs on a request thread.
+    fn find(&self, title: String, year: String, series: bool, season: u32, episode: u32, id: String) -> Vec<TvSource>;
+}
+
 #[derive(uniffi::Object)]
 pub struct LanServer {
     port: u16,
+    finder: RwLock<Option<Arc<dyn TvSourceFinder>>>,
     provider: RwLock<Option<Arc<Provider>>>,
     user: RwLock<Option<Arc<UserStore>>>,
     recorder: RwLock<Option<Arc<Recorder>>>,
@@ -42,7 +61,7 @@ impl LanServer {
         let front = inner.and_then(|_| (port..port.saturating_add(20)).find_map(|p| TcpListener::bind(("0.0.0.0", p)).ok().map(|l| (l, p))));
         let port = front.as_ref().map_or(0, |f| f.1);
         let me = Arc::new(Self {
-            port, provider: RwLock::new(None), user: RwLock::new(None), recorder: RwLock::new(None), tmdb: RwLock::new(None), name: RwLock::new(String::new()),
+            port, finder: RwLock::new(None), provider: RwLock::new(None), user: RwLock::new(None), recorder: RwLock::new(None), tmdb: RwLock::new(None), name: RwLock::new(String::new()),
             share: share_token(),
             last_hit: std::sync::atomic::AtomicU64::new(0),
         });
@@ -73,6 +92,11 @@ impl LanServer {
     /// Recordings started from the TV page run on this recorder (the PC's).
     pub fn set_recorder(&self, recorder: Option<Arc<Recorder>>) {
         *self.recorder.write().unwrap() = recorder;
+    }
+
+    /// The app's Auto search, for the TV page's fallback sources (`/api/tv/sources`).
+    pub fn set_source_finder(&self, finder: Box<dyn TvSourceFinder>) {
+        *self.finder.write().unwrap() = Some(Arc::from(finder));
     }
 
     /// TMDB for the TV page's details (backdrop, plot, cast). Same cache as the app.
@@ -536,6 +560,17 @@ impl LanServer {
                 })).collect::<Vec<_>>()),
                 Err(e) => json!({ "error": e.to_string() }),
             },
+            // Auto's other copies of a title, best first. They stream through /src/play: the hosts check
+            // headers (Origin, Referer, tokens) a TV browser can't send.
+            "sources" => {
+                let finder = self.finder.read().unwrap().clone();
+                let list = finder.map(|f| f.find(arg("title"), arg("year"), arg("series") == "1",
+                    num("season", 0) as u32, num("episode", 0) as u32, arg("id"))).unwrap_or_default();
+                json!(list.iter().map(|s| json!({
+                    "url": format!("/src/play?u={}&h={}", pct_encode(&s.url), pct_encode(&s.headers)),
+                    "label": s.label, "height": s.height, "hls": s.hls,
+                })).collect::<Vec<_>>())
+            }
             "progress" => {
                 let key = arg("key");
                 json!(user.as_ref().and_then(|u| u.progress(key)))
@@ -660,6 +695,31 @@ Referer: https://site.example/")), (200, "VIDEO".into()));
         // Without the flag (a DLNA renderer) it is proxied: the made-up host fails upstream -> 502, not 302.
         let code = match agent.get(&format!("{base}/cast/movie/42.mkv")).call() { Ok(r) => r.status(), Err(ureq::Error::Status(c, _)) => c, Err(e) => panic!("{e}") };
         assert_ne!(code, 302);
+    }
+
+    #[test]
+    fn tv_page_sources_come_from_the_apps_finder_through_src_play() {
+        struct Fake;
+        impl TvSourceFinder for Fake {
+            fn find(&self, title: String, year: String, series: bool, season: u32, episode: u32, id: String) -> Vec<TvSource> {
+                assert_eq!((title.as_str(), year.as_str(), series, season, episode, id.as_str()), ("Dune", "2021", true, 2, 3, "77"));
+                vec![TvSource { url: "https://cdn.example/v.m3u8?t=1".into(), headers: "Referer: https://site.example/".into(), label: "1080p · Movy".into(), height: 1080, hls: true }]
+            }
+        }
+        let lan = LanServer::new(18900);
+        lan.set_provider(Some(Provider::new("http://prov.example:8080".into(), "u".into(), "p".into())), None, String::new());
+        let base = format!("http://127.0.0.1:{}", lan.port());
+        let ask = || ureq::get(&format!("{base}/api/tv/sources?title=Dune&year=2021&series=1&season=2&episode=3&id=77")).call().unwrap().into_json::<Value>().unwrap();
+        assert_eq!(ask(), json!([])); // no finder yet (a PC without the app's sources): no fallbacks, no error
+        lan.set_source_finder(Box::new(Fake));
+        let v = ask();
+        assert_eq!(v[0]["label"], "1080p · Movy");
+        assert_eq!(v[0]["hls"], true);
+        let url = v[0]["url"].as_str().unwrap();
+        let q = query(url);
+        assert!(url.starts_with("/src/play?"));
+        assert_eq!(q[0], ("u".into(), "https://cdn.example/v.m3u8?t=1".into()));
+        assert_eq!(q[1], ("h".into(), "Referer: https://site.example/".into()));
     }
 
     #[test]

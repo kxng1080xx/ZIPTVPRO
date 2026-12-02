@@ -1,3 +1,10 @@
+## ZIPTV Pro 11.4.0
+
+**Auto on your TV's browser**
+- Movies and episodes on the Smart TV page no longer stop when your provider's copy won't play there. It moves on to the next copy Auto finds, the same sources the app uses.
+- Down, then Sources, picks a copy by hand and carries on from where you are.
+- Your provider's copy still streams straight to the TV. Other copies stream through your phone or PC.
+
 ## ZIPTV Pro 11.3.1
 
 **Watch on your Samsung or LG TV from your phone**

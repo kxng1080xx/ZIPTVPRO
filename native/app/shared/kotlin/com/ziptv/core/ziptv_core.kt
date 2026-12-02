@@ -657,6 +657,9 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 internal interface UniffiCallbackInterfaceSyncListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceTvSourceFinderMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`title`: RustBuffer.ByValue,`year`: RustBuffer.ByValue,`series`: Byte,`season`: Int,`episode`: Int,`id`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 @Structure.FieldOrder("onProgress", "uniffiFree")
 internal open class UniffiVTableCallbackInterfaceSyncListener(
     @JvmField internal var `onProgress`: UniffiCallbackInterfaceSyncListenerMethod0? = null,
@@ -673,6 +676,26 @@ internal open class UniffiVTableCallbackInterfaceSyncListener(
     }
 
 }
+@Structure.FieldOrder("find", "uniffiFree")
+internal open class UniffiVTableCallbackInterfaceTvSourceFinder(
+    @JvmField internal var `find`: UniffiCallbackInterfaceTvSourceFinderMethod0? = null,
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+) : Structure() {
+    class UniffiByValue(
+        `find`: UniffiCallbackInterfaceTvSourceFinderMethod0? = null,
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    ): UniffiVTableCallbackInterfaceTvSourceFinder(`find`,`uniffiFree`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceTvSourceFinder) {
+        `find` = other.`find`
+        `uniffiFree` = other.`uniffiFree`
+    }
+
+}
+
+
+
+
 
 
 
@@ -1048,6 +1071,8 @@ fun uniffi_ziptv_core_checksum_method_lanserver_set_provider(
 ): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_set_recorder(
 ): Short
+fun uniffi_ziptv_core_checksum_method_lanserver_set_source_finder(
+): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_set_tmdb(
 ): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_share_link(
@@ -1170,6 +1195,8 @@ fun uniffi_ziptv_core_checksum_constructor_userstore_new(
 ): Short
 fun uniffi_ziptv_core_checksum_method_synclistener_on_progress(
 ): Short
+fun uniffi_ziptv_core_checksum_method_tvsourcefinder_find(
+): Short
 fun ffi_ziptv_core_uniffi_contract_version(
 ): Int
 
@@ -1209,6 +1236,7 @@ internal interface UniffiLib : Library {
             // No need to check the contract version and checksums, since 
             // we already did that with `IntegrityCheckingUniffiLib` above.
             uniffiCallbackInterfaceSyncListener.register(lib)
+            uniffiCallbackInterfaceTvSourceFinder.register(lib)
             // Loading of library with integrity check done.
             lib
         }
@@ -1317,6 +1345,8 @@ fun uniffi_ziptv_core_fn_method_lanserver_probe_source(`ptr`: Pointer,`url`: Rus
 fun uniffi_ziptv_core_fn_method_lanserver_set_provider(`ptr`: Pointer,`provider`: RustBuffer.ByValue,`user`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 fun uniffi_ziptv_core_fn_method_lanserver_set_recorder(`ptr`: Pointer,`recorder`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_ziptv_core_fn_method_lanserver_set_source_finder(`ptr`: Pointer,`finder`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 fun uniffi_ziptv_core_fn_method_lanserver_set_tmdb(`ptr`: Pointer,`tmdb`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -1447,6 +1477,8 @@ fun uniffi_ziptv_core_fn_method_userstore_toggle_favorite(`ptr`: Pointer,`kind`:
 fun uniffi_ziptv_core_fn_method_userstore_toggle_pin(`ptr`: Pointer,`kind`: RustBuffer.ByValue,`categoryId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
 fun uniffi_ziptv_core_fn_init_callback_vtable_synclistener(`vtable`: UniffiVTableCallbackInterfaceSyncListener,
+): Unit
+fun uniffi_ziptv_core_fn_init_callback_vtable_tvsourcefinder(`vtable`: UniffiVTableCallbackInterfaceTvSourceFinder,
 ): Unit
 fun uniffi_ziptv_core_fn_func_check_update(`current`: RustBuffer.ByValue,`platform`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1705,6 +1737,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_set_recorder() != 58261.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_ziptv_core_checksum_method_lanserver_set_source_finder() != 26038.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_set_tmdb() != 34337.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1886,6 +1921,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_synclistener_on_progress() != 3434.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_method_tvsourcefinder_find() != 55995.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -3692,6 +3730,11 @@ public interface LanServerInterface {
     fun `setRecorder`(`recorder`: Recorder?)
     
     /**
+     * The app's Auto search, for the TV page's fallback sources (`/api/tv/sources`).
+     */
+    fun `setSourceFinder`(`finder`: TvSourceFinder)
+    
+    /**
      * TMDB for the TV page's details (backdrop, plot, cast). Same cache as the app.
      */
     fun `setTmdb`(`tmdb`: Tmdb?)
@@ -3891,6 +3934,20 @@ open class LanServer: Disposable, AutoCloseable, LanServerInterface
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_lanserver_set_recorder(
         it, FfiConverterOptionalTypeRecorder.lower(`recorder`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The app's Auto search, for the TV page's fallback sources (`/api/tv/sources`).
+     */override fun `setSourceFinder`(`finder`: TvSourceFinder)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_lanserver_set_source_finder(
+        it, FfiConverterTypeTvSourceFinder.lower(`finder`),_status)
 }
     }
     
@@ -6914,6 +6971,53 @@ public object FfiConverterTypeSyncSummary: FfiConverterRustBuffer<SyncSummary> {
 
 
 
+/**
+ * One of Auto's links for the TV page. `headers` = the "Name: value" lines the host checks.
+ */
+data class TvSource (
+    var `url`: kotlin.String, 
+    var `headers`: kotlin.String, 
+    var `label`: kotlin.String, 
+    var `height`: kotlin.UInt, 
+    var `hls`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTvSource: FfiConverterRustBuffer<TvSource> {
+    override fun read(buf: ByteBuffer): TvSource {
+        return TvSource(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TvSource) = (
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterString.allocationSize(value.`headers`) +
+            FfiConverterString.allocationSize(value.`label`) +
+            FfiConverterUInt.allocationSize(value.`height`) +
+            FfiConverterBoolean.allocationSize(value.`hls`)
+    )
+
+    override fun write(value: TvSource, buf: ByteBuffer) {
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterString.write(value.`headers`, buf)
+            FfiConverterString.write(value.`label`, buf)
+            FfiConverterUInt.write(value.`height`, buf)
+            FfiConverterBoolean.write(value.`hls`, buf)
+    }
+}
+
+
+
 data class UpdateInfo (
     var `version`: kotlin.String, 
     /**
@@ -7397,6 +7501,71 @@ internal object uniffiCallbackInterfaceSyncListener {
  * @suppress
  */
 public object FfiConverterTypeSyncListener: FfiConverterCallbackInterface<SyncListener>()
+
+
+
+
+
+/**
+ * The app's Auto source search, lent to the LAN server so the TV page can fall back to it
+ * when the provider's copy won't play in the TV browser.
+ */
+public interface TvSourceFinder {
+    
+    /**
+     * Best first, for what a TV browser plays. Blocking (the scrapers take ~10-30 s); runs on a request thread.
+     */
+    fun `find`(`title`: kotlin.String, `year`: kotlin.String, `series`: kotlin.Boolean, `season`: kotlin.UInt, `episode`: kotlin.UInt, `id`: kotlin.String): List<TvSource>
+    
+    companion object
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceTvSourceFinder {
+    internal object `find`: UniffiCallbackInterfaceTvSourceFinderMethod0 {
+        override fun callback(`uniffiHandle`: Long,`title`: RustBuffer.ByValue,`year`: RustBuffer.ByValue,`series`: Byte,`season`: Int,`episode`: Int,`id`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeTvSourceFinder.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`find`(
+                    FfiConverterString.lift(`title`),
+                    FfiConverterString.lift(`year`),
+                    FfiConverterBoolean.lift(`series`),
+                    FfiConverterUInt.lift(`season`),
+                    FfiConverterUInt.lift(`episode`),
+                    FfiConverterString.lift(`id`),
+                )
+            }
+            val writeReturn = { value: List<TvSource> -> uniffiOutReturn.setValue(FfiConverterSequenceTypeTvSource.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeTvSourceFinder.handleMap.remove(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceTvSourceFinder.UniffiByValue(
+        `find`,
+        uniffiFree,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_ziptv_core_fn_init_callback_vtable_tvsourcefinder(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypeTvSourceFinder: FfiConverterCallbackInterface<TvSourceFinder>()
 
 
 
@@ -8290,6 +8459,34 @@ public object FfiConverterSequenceTypeSourceCandidate: FfiConverterRustBuffer<Li
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeSourceCandidate.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTvSource: FfiConverterRustBuffer<List<TvSource>> {
+    override fun read(buf: ByteBuffer): List<TvSource> {
+        val len = buf.getInt()
+        return List<TvSource>(len) {
+            FfiConverterTypeTvSource.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TvSource>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTvSource.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TvSource>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTvSource.write(it, buf)
         }
     }
 }

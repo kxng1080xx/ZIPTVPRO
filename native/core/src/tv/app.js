@@ -313,7 +313,8 @@ function viewDetail(kind, it) {
   }).catch(() => bg($('.bg', hero), sized(it.poster, 'w780')));
 
   if (kind === 'movie') {
-    var vod = { kind: 'movie', id: it.id, ext: it.ext || 'mp4', title: cleanName(it.name), subtitle: it.year || 'Movie', image: it.poster, key: 'movie:' + it.id, contentKind: 'Movie' };
+    var vod = { kind: 'movie', id: it.id, ext: it.ext || 'mp4', title: cleanName(it.name), subtitle: it.year || 'Movie', image: it.poster, key: 'movie:' + it.id, contentKind: 'Movie',
+      q: { title: it.name, year: it.year || '', series: 0, id: it.id } };
     api('progress?key=' + encodeURIComponent(vod.key)).then(p => {
       if (p && p.position_ms > 5000 && p.position_ms < p.duration_ms * 0.95) {
         btns.appendChild(act(h(`<a class="btn primary f" tabindex="0">Resume  ${clock(p.position_ms / 1000)}</a>`), () => playVod(vod, p.position_ms)));
@@ -332,7 +333,8 @@ function viewDetail(kind, it) {
     var seasons = []; eps.forEach(e => { if (seasons.indexOf(e.season) < 0) seasons.push(e.season); }); seasons.sort((a, b) => a - b);
     var watched = eps.filter(e => e.progress).pop();
     var vod = ep => ({ kind: 'series', id: ep.id, ext: ep.ext || 'mp4', title: cleanName(it.name) + ' · S' + ep.season + 'E' + ep.number,
-      subtitle: cleanTitle(ep.title, it.name, ep.number), image: ep.image || it.poster, key: 'episode:' + ep.id, contentKind: 'Series', seriesId: it.id });
+      subtitle: cleanTitle(ep.title, it.name, ep.number), image: ep.image || it.poster, key: 'episode:' + ep.id, contentKind: 'Series', seriesId: it.id,
+      q: { title: it.name, year: it.year || '', series: 1, season: ep.season, episode: ep.number, id: it.id } });
     var show = season => {
       $$('.chip', seasonsEl).forEach(c => c.classList.toggle('on', +c.dataset.s === season));
       epsEl.innerHTML = '';
@@ -437,7 +439,7 @@ function startHls(url) {
   loadScript('/tv/hls.js', err => {
     if (err || !window.Hls || !Hls.isSupported()) { video.src = url; video.play(); return; }
     engine = new Hls({ maxBufferLength: 12, backBufferLength: 10 });
-    engine.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) { teardown(); toast('This channel isn\'t playing right now'); } });
+    engine.on(Hls.Events.ERROR, (e, d) => { if (!d.fatal) return; if (vodItem) return vodFailed(); teardown(); toast('This channel isn\'t playing right now'); });
     engine.loadSource(url); engine.attachMedia(video); video.play();
   });
 }
@@ -458,7 +460,7 @@ function startLive(c) {
   });
 }
 function playLive(list, i) {
-  vodItem = null; nextOf = null;
+  vodItem = null; nextOf = null; srcs = null;
   live = { list: list, i: i };
   open(list[i].name, null); startLive(list[i]); showOsd();
 }
@@ -468,18 +470,76 @@ function zap(d) {
   loading(live.list[live.i].name, null); startLive(live.list[live.i]); showOsd();
 }
 
+/* Auto for movies/episodes: the provider's copy first (straight from the provider), then the app's other
+   copies, best first (through the PC/phone: those hosts check headers a TV browser can't send). */
+var srcs = null, attempt = 0, stallTimer = null;
+function sourcesFor(q) {
+  return api(`sources?title=${encodeURIComponent(q.title)}&year=${encodeURIComponent(q.year || '')}&series=${q.series ? 1 : 0}` +
+    `&season=${q.season || 0}&episode=${q.episode || 0}&id=${encodeURIComponent(q.id || '')}`).then(l => Array.isArray(l) ? l : []).catch(() => []);
+}
 function playVod(item, fromMs, next) {
   live = null; vodItem = item; nextOf = next || null;
-  open(item.title, sized(item.image, 'w780')); teardown();
-  // direct=1: the server 302s to the provider, so the movie streams straight to the TV.
-  video.src = `/cast/${item.kind}/${encodeURIComponent(item.id)}.${item.ext}?direct=1`;
-  var seek = () => { video.removeEventListener('loadedmetadata', seek); if (fromMs > 5000) video.currentTime = fromMs / 1000; var p = video.play(); if (p && p.catch) p.catch(() => {}); };
-  video.addEventListener('loadedmetadata', seek);
+  open(item.title, sized(item.image, 'w780'));
+  var s = srcs = { item: item, list: null, at: -1, from: fromMs || 0, playing: 0 };
+  // Asked now (the search takes ~10-30 s) so a fallback is ready if the provider's copy won't play.
+  s.ready = item.q ? sourcesFor(item.q).then(l => { s.list = l; return l; }) : Promise.resolve([]);
+  playSrc(-1, fromMs);
   clearInterval(saveTimer); saveTimer = setInterval(saveProgress, 15000);
 }
+// i = -1: the provider's copy (the server 302s to the provider, so it streams straight to the TV).
+function playSrc(i, fromMs) {
+  var my = ++attempt, s = i >= 0 ? srcs.list[i] : null;
+  srcs.at = i; srcs.from = fromMs || 0;
+  teardown(); clearTimeout(stallTimer);
+  var seek = () => { video.removeEventListener('loadedmetadata', seek); if (my !== attempt) return; if (fromMs > 5000) video.currentTime = fromMs / 1000; var p = video.play(); if (p && p.catch) p.catch(() => {}); };
+  video.addEventListener('loadedmetadata', seek);
+  // No picture in 25 s counts as a failure too (a host that never answers).
+  stallTimer = setTimeout(() => { if (my === attempt && srcs && srcs.playing !== my) vodFailed(); }, 25000);
+  if (!s) video.src = `/cast/${vodItem.kind}/${encodeURIComponent(vodItem.id)}.${vodItem.ext}?direct=1`;
+  else if (s.hls) startHls(s.url);
+  else video.src = s.url;
+}
+function vodFailed() {
+  if (!vodItem || !srcs) return;
+  var my = ++attempt, s = srcs, at = Math.max(s.from, Math.round((video.currentTime || 0) * 1000));
+  clearTimeout(stallTimer); teardown();
+  loading(vodItem.title, sized(vodItem.image, 'w780'));
+  toast(s.list ? 'Trying another source…' : 'Finding another source…');
+  s.ready.then(l => {
+    if (my !== attempt || srcs !== s) return;
+    if (s.at + 1 < l.length) return playSrc(s.at + 1, at);
+    toast(l.length ? 'None of the sources play on this TV' : 'No other source for this title');
+    closePlayer();
+  });
+}
+video.addEventListener('playing', () => { if (srcs) srcs.playing = attempt; });
 function playProgress(p) {
-  playVod({ kind: p.kind === 'Movie' ? 'movie' : 'series', id: p.stream_id, ext: p.extension || 'mp4', title: p.title, subtitle: p.subtitle, image: p.image,
-    key: p.key, contentKind: p.kind, seriesId: p.series_id }, p.position_ms);
+  var movie = p.kind === 'Movie', parts = (p.title || '').split(' · '), se = /S(\d+)E(\d+)/.exec(parts[1] || '');
+  playVod({ kind: movie ? 'movie' : 'series', id: p.stream_id, ext: p.extension || 'mp4', title: p.title, subtitle: p.subtitle, image: p.image,
+    key: p.key, contentKind: p.kind, seriesId: p.series_id,
+    q: { title: parts[0], year: movie && /^\d{4}/.test(p.subtitle || '') ? p.subtitle.slice(0, 4) : '', series: movie ? 0 : 1,
+      season: se ? +se[1] : 0, episode: se ? +se[2] : 0, id: movie ? p.stream_id : (p.series_id || '') } }, p.position_ms);
+}
+// Sources menu (down, then Sources): pick a copy by hand; it carries on from the current position.
+function showSources() {
+  var o = $('#osd'), s = srcs;
+  clearTimeout(osdTimer);
+  o.dataset.menu = '1';
+  o.innerHTML = `<div class="ot">Sources</div><div class="os">${s.list ? '' : 'Searching…'}</div><div class="btns srcs"></div>`;
+  o.classList.remove('off');
+  var box = $('.srcs', o);
+  var add = (label, i) => box.appendChild(act(h(`<a class="btn f ${i === s.at ? 'primary' : ''}" tabindex="0">${esc(label)}</a>`), () => {
+    var at = Math.round((video.currentTime || 0) * 1000) || s.from;
+    delete o.dataset.menu; hideOsd(); loading(vodItem.title, sized(vodItem.image, 'w780')); playSrc(i, at);
+  }));
+  add('Your provider', -1);
+  focus($('.f', box));
+  s.ready.then(l => {
+    if (!box.isConnected) return;
+    $('.os', o).textContent = l.length ? '' : 'No other sources found';
+    l.forEach((x, i) => add(x.label, i));
+    focus($('.btn.primary', box) || $('.f', box));
+  });
 }
 function playUrl(url, meta) {
   live = null; vodItem = null; nextOf = null;
@@ -497,9 +557,11 @@ video.addEventListener('ended', () => {
   if (n) { var after = nextOf; playVod(n, 0, k => after(k + 1)); toast('Up next: ' + n.subtitle); }
   else if (vodItem) closePlayer();
 });
-video.addEventListener('error', () => { if (vodItem) toast('This title can\'t play in the TV browser. Try casting it from the app instead.'); });
+// The copy won't play here (container/codec the TV browser lacks, dead link): Auto moves on.
+// No src = our own teardown, not a failure.
+video.addEventListener('error', () => { if (vodItem && !engine && video.getAttribute('src')) vodFailed(); });
 function closePlayer() {
-  saveProgress(); clearInterval(saveTimer); teardown();
+  saveProgress(); clearInterval(saveTimer); clearTimeout(stallTimer); attempt++; srcs = null; teardown();
   $('#player').classList.add('hidden'); hideOsd();
   live = null; vodItem = null;
   if (current) {
@@ -514,6 +576,7 @@ function hideOsd() { $('#osd').classList.add('off'); }
 function showOsd() {
   var o = $('#osd');
   clearTimeout(osdTimer);
+  delete o.dataset.menu;
   if (live) {
     var c = live.list[live.i];
     o.innerHTML = `<div class="ot"><span class="badge">LIVE</span>${esc(c.name)}</div><div class="os">&nbsp;</div><div class="seek"><i style="width:0"></i></div><div class="btns"></div>`;
@@ -531,9 +594,10 @@ function showOsd() {
     b.appendChild(act(h('<a class="btn f" tabindex="0">Favorite</a>'), () => api('favorite?id=' + encodeURIComponent(c.id)).then(r => toast(r.on ? 'Added to favorites' : 'Removed from favorites'))));
     b.appendChild(act(h('<a class="btn f" tabindex="0">Close</a>'), closePlayer));
   } else if (vodItem) {
-    var d = video.duration || 0, t = video.currentTime || 0;
-    o.innerHTML = `<div class="ot">${esc(vodItem.title)}</div><div class="os">${esc(vodItem.subtitle || '')}<span class="time">${clock(t)} / ${clock(d)}</span></div>
-      <div class="seek"><i style="width:${d ? (t / d * 100).toFixed(2) : 0}%"></i></div>`;
+    var d = video.duration || 0, t = video.currentTime || 0, cur = srcs && srcs.at >= 0 && srcs.list ? srcs.list[srcs.at].label : '';
+    o.innerHTML = `<div class="ot">${esc(vodItem.title)}</div><div class="os">${esc(join([vodItem.subtitle, cur]))}<span class="time">${clock(t)} / ${clock(d)}</span></div>
+      <div class="seek"><i style="width:${d ? (t / d * 100).toFixed(2) : 0}%"></i></div><div class="btns"></div>`;
+    if (srcs) $('.btns', o).appendChild(act(h('<a class="btn f" tabindex="0">Sources</a>'), showSources));
   }
   o.classList.remove('off');
   osdTimer = setTimeout(hideOsd, live ? 6000 : 3500);
@@ -549,7 +613,15 @@ document.addEventListener('keydown', e => {
   if (a && a.tagName === 'INPUT' && (k === 'left' || k === 'right' || (k === 'back' && e.keyCode === 8 && a.value))) return;
   e.preventDefault();
   if (playerOpen()) {
-    var osdOpen = !$('#osd').classList.contains('off');
+    var osdOpen = !$('#osd').classList.contains('off'), menu = $('#osd').dataset.menu;
+    // Movie/episode: down reaches the Sources button; in the Sources menu the arrows move and Back closes it.
+    if (vodItem && osdOpen && a && $('#osd').contains(a)) {
+      clearTimeout(osdTimer); if (!menu) osdTimer = setTimeout(hideOsd, 8000);
+      if (k === 'back') { if (menu) { showOsd(); return focus($('#osd .f')); } a.blur(); return hideOsd(); }
+      if (k === 'ok') return a._act && a._act(a);
+      if (k === 'up' || k === 'down' || k === 'left' || k === 'right') return move(k);
+    }
+    if (vodItem && k === 'down') { showOsd(); clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 8000); return focus($('#osd .f')); }
     if (k === 'back') { if (osdOpen && live) return hideOsd(); return closePlayer(); }
     if (k === 'stop') return closePlayer();
     if (k === 'playpause' || k === 'play' || k === 'pause' || (k === 'ok' && vodItem)) { video.paused ? video.play() : video.pause(); return showOsd(); }

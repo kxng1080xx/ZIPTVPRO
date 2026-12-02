@@ -325,6 +325,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     fun start() {
         lan.setRecorder(recorder) // "Record" on the TV page records here
         lan.setTmdb(tmdb)         // TV page details: backdrop, plot, cast
+        lan.setSourceFinder(TvSources(this)) // TV page Auto: other copies when the provider's won't play there
         playlists.firstOrNull()?.let { open(it) }
         // Cloud check-in. Every 3 s while there is no playlist yet or Settings is open (someone is adding one
         // on /connect and expects it now), else once a minute. ponytail: polling; a push channel if the
