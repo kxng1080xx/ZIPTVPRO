@@ -145,6 +145,11 @@ export function initCastUI() {
 }
 
 async function openCastPicker() {
+  // Android with nothing playing: offer the TV-browser server instead of an alert.
+  if (!castCtx && window.appHost && window.appHost.share && window.appHost.share.kind === 'tv' && window.openShareTunnel) {
+    window.openShareTunnel();
+    return;
+  }
   if (!castCtx) {
     alert('Start playing a channel or title first, then cast it to your TV.');
     return;
@@ -194,6 +199,7 @@ function buildOverlay() {
       <div class="cast-modal-body"></div>
       <div class="cast-modal-footer">
         <button class="cast-rescan-btn"><i data-lucide="refresh-cw"></i> Rescan</button>
+        ${window.appHost && window.appHost.share && window.appHost.share.kind === 'tv' ? '<button class="cast-tvweb-btn"><i data-lucide="globe"></i> Open on TV browser</button>' : ''}
         <button class="cast-stop-btn" style="display:none;"><i data-lucide="square"></i> Stop casting</button>
       </div>
     </div>`;
@@ -208,6 +214,7 @@ function buildOverlay() {
     render();
   });
   overlayEl.querySelector('.cast-stop-btn').addEventListener('click', stopCasting);
+  overlayEl.querySelector('.cast-tvweb-btn')?.addEventListener('click', () => { closeOverlay(); window.openShareTunnel && window.openShareTunnel(); });
 
   if (window.lucide) lucide.createIcons({ scope: overlayEl });
 }

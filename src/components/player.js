@@ -4,7 +4,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { Upscaler } from './upscaler.js';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
-import { proxifyImage } from './xtream-api.js';
+import { proxifyImage, PHONE_HOSTED } from './xtream-api.js';
 import {
   isNativeAvailable, nativePlay, nativeStop, nativePlayCtl, nativePauseCtl,
   nativeSeek, nativeSetVolume, nativeSetRect, setScreenAwake,
@@ -1621,7 +1621,10 @@ export class VideoPlayer {
   }
 
   _playAsHls(url, isVod) {
-    if (Hls.isSupported()) {
+    // TV browser served by the phone: the provider sends no CORS headers, so hls.js
+    // (XHR) can't fetch it — use the TV's built-in HLS player, which doesn't need CORS.
+    const nativeHls = !!this.video.canPlayType('application/vnd.apple.mpegurl');
+    if (Hls.isSupported() && !(PHONE_HOSTED && nativeHls)) {
       // Timeshift = a ~30-sec live DVR window (held in server RAM) we can scrub
       // back in, so keep the whole window as back buffer and don't snap to the
       // live edge. Plain live wants a short low-latency buffer; VOD wants
@@ -1744,7 +1747,7 @@ export class VideoPlayer {
             break;
         }
       });
-    } else if (this.video.canPlayType('application/vnd.apple.mpegurl')) {
+    } else if (nativeHls) {
       // Native HLS (Safari / Capacitor WebView)
       this.video.src = url;
       this.video.addEventListener('loadedmetadata', () => {

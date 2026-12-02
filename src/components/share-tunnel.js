@@ -39,9 +39,31 @@ async function drawQr(canvas, text) {
   }
 }
 
+// Wording per host: the desktop tunnel shares to an iPhone; Android (tv-server.js)
+// serves the app to a smart TV's browser on the same Wi-Fi.
+function text() {
+  if (window.appHost.share.kind === 'tv') {
+    return {
+      title: 'Open on your TV',
+      live: 'On your Samsung or LG TV, open the Internet / web browser app and type this address (bookmark it after):',
+      idle: 'Use ZIPTV on your TV\'s web browser, with nothing to install. This phone hosts the app; movies stream straight to the TV.',
+      start: 'Start', stop: 'Stop', qr: false,
+      tip: 'The phone and TV must be on the same Wi-Fi. You can lock the phone or use other apps; ZIPTV keeps running in the background.',
+    };
+  }
+  return {
+    title: 'Watch on your iPhone',
+    live: 'Live — scan the QR, or copy the link and open it in Safari on your iPhone (keep this app open):',
+    idle: 'Get a private link to watch on your iPhone. Your computer stays on and streams to it directly in Safari — no App Store needed.',
+    start: 'Start sharing', stop: 'Stop sharing', qr: true,
+    tip: 'Tip: in Safari, tap Share → <strong>Add to Home Screen</strong> for an app-like icon. Link is private to you and changes each time; streaming uses your own internet.',
+  };
+}
+
 function render() {
   if (!modalEl) return;
   const s = lastState;
+  const T = text();
   const status = modalEl.querySelector('.st-status');
   const urlBox = modalEl.querySelector('.st-url');
   const toggle = modalEl.querySelector('.st-toggle');
@@ -49,12 +71,12 @@ function render() {
   const qr = modalEl.querySelector('.st-qr');
 
   if (s.shareUrl) {
-    status.textContent = 'Live — scan the QR, or copy the link and open it in Safari on your iPhone (keep this app open):';
+    status.textContent = T.live;
     urlBox.textContent = s.shareUrl;
     urlBox.style.display = 'block';
     copyBtn.style.display = 'inline-block';
-    toggle.textContent = 'Stop sharing';
-    drawQr(qr, s.shareUrl);
+    toggle.textContent = T.stop;
+    if (T.qr) drawQr(qr, s.shareUrl);
   } else if (s.connecting) {
     status.textContent = 'Starting tunnel…';
     urlBox.style.display = 'none';
@@ -62,15 +84,16 @@ function render() {
     if (qr) { qr.style.display = 'none'; _qrShownFor = ''; }
     toggle.textContent = 'Cancel';
   } else {
-    status.textContent = 'Get a private link to watch on your iPhone. Your computer stays on and streams to it directly in Safari — no App Store needed.';
+    status.textContent = s.error ? `Couldn't start: ${s.error}` : T.idle;
     urlBox.style.display = 'none';
     copyBtn.style.display = 'none';
     if (qr) { qr.style.display = 'none'; _qrShownFor = ''; }
-    toggle.textContent = 'Start sharing';
+    toggle.textContent = T.start;
   }
 }
 
 function buildModal() {
+  const T = text();
   const overlay = document.createElement('div');
   overlay.className = 'st-overlay';
   overlay.style.cssText = [
@@ -84,7 +107,7 @@ function buildModal() {
          border:1px solid #1e2740;border-radius:14px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.5);
          font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;text-align:center">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-        <strong style="font-size:16px">Watch on your iPhone</strong>
+        <strong style="font-size:16px">${T.title}</strong>
         <button class="st-close" aria-label="Close" style="background:none;border:none;color:#8b93a7;
                 font-size:20px;cursor:pointer;line-height:1">×</button>
       </div>
@@ -98,9 +121,9 @@ function buildModal() {
               border-radius:9px;padding:9px 18px;font-size:14px;font-weight:600;cursor:pointer;margin-bottom:12px">Copy link</button>
       <div>
         <button class="st-toggle" style="background:#182036;color:#cfd6e6;border:1px solid #263254;
-                border-radius:9px;padding:9px 18px;font-size:14px;font-weight:600;cursor:pointer">Start sharing</button>
+                border-radius:9px;padding:9px 18px;font-size:14px;font-weight:600;cursor:pointer">${T.start}</button>
       </div>
-      <p style="font-size:11px;color:#6b7488;margin:14px 0 0">Tip: in Safari, tap Share → <strong>Add to Home Screen</strong> for an app-like icon. Link is private to you and changes each time; streaming uses your own internet.</p>
+      <p style="font-size:11px;color:#6b7488;margin:14px 0 0">${T.tip}</p>
     </div>`;
 
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });

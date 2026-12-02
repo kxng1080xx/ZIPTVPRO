@@ -583,21 +583,25 @@ public class CastPlugin extends Plugin {
         }
     }
 
-    private static String getLocalIpAddress() {
+    // LAN IPv4 the TV can reach. Prefers Wi-Fi (wlan*) over mobile data (rmnet*),
+    // which can be listed first and isn't reachable from the TV.
+    static String getLocalIpAddress() {
+        String fallback = null;
         try {
             for (Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces(); en.hasMoreElements();) {
                 NetworkInterface intf = en.nextElement();
                 for (Enumeration<InetAddress> enumIpAddr = intf.getInetAddresses(); enumIpAddr.hasMoreElements();) {
                     InetAddress inetAddress = enumIpAddr.nextElement();
                     if (!inetAddress.isLoopbackAddress() && inetAddress instanceof Inet4Address) {
-                        return inetAddress.getHostAddress();
+                        if (intf.getName().startsWith("wlan")) return inetAddress.getHostAddress();
+                        if (fallback == null) fallback = inetAddress.getHostAddress();
                     }
                 }
             }
         } catch (Exception ex) {
             ex.printStackTrace();
         }
-        return null;
+        return fallback;
     }
 
     private boolean playDlna(String deviceId, String url, String contentType, String title, PluginCall call) {

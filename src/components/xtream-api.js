@@ -17,7 +17,14 @@ let epgMemoryCache = {};
  * serverless proxy at /api/proxy. In the native app (Capacitor) or local/HTTP
  * dev we fetch the provider directly, since those environments allow it.
  */
+// Opened in a TV browser from the phone's TV server (TvServerPlugin.java injects
+// window.ZIPTV_HOSTED). Provider API calls go through the phone's /api/proxy (the
+// TV browser has no CORS access), but videos and images load straight from the
+// provider so the phone never carries the movie.
+export const PHONE_HOSTED = typeof window !== 'undefined' && !!window.ZIPTV_HOSTED;
+
 const USE_WEB_PROXY = (() => {
+  if (PHONE_HOSTED) return true;
   try {
     const isCapacitor = !!(
       window.Capacitor &&
@@ -56,7 +63,7 @@ export function proxifyImage(url) {
     return path;
   }
   // Hosted HTTPS web build: http images are blocked as mixed content.
-  if (USE_WEB_PROXY && /^http:\/\//i.test(url)) {
+  if (USE_WEB_PROXY && !PHONE_HOSTED && /^http:\/\//i.test(url)) {
     return `/api/proxy?url=${encodeURIComponent(url)}`;
   }
   return url;
@@ -1717,7 +1724,7 @@ export function getStreamUrlSync(streamId, type = 'live', containerExtension = '
     targetUrl = `${creds.server_url}/live/${encodeURIComponent(creds.username)}/${encodeURIComponent(creds.password)}/${streamId}.${format}`;
   }
 
-  return proxify(targetUrl);
+  return PHONE_HOSTED ? targetUrl : proxify(targetUrl);
 }
 
 // Format a Unix timestamp (seconds, UTC) as the Xtream catch-up "start" token
@@ -1741,7 +1748,7 @@ export function getCatchupUrlSync(streamId, start, duration) {
     + `&password=${encodeURIComponent(creds.password)}`
     + `&start=${encodeURIComponent(startStr)}`
     + `&duration=${dur}`;
-  return proxify(targetUrl);
+  return PHONE_HOSTED ? targetUrl : proxify(targetUrl);
 }
 
 export async function getCatchupUrl(streamId, start, duration) {

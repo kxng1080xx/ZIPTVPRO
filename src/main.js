@@ -51,6 +51,7 @@ import { getMeta, yearHintOf } from './components/metadata.js';
 import { armPreview, closePreview } from './components/trailer-preview.js';
 import { initPlayerStage } from './components/player-stage.js';
 import { getAboutRows, DEVELOPER } from './components/about.js';
+import './components/tv-server.js'; // defines appHost.share on Android (must precede initShareTunnel)
 import { initShareTunnel, openShareTunnel } from './components/share-tunnel.js';
 // Imported (not a literal "/src/assets/..." path) so Vite rewrites it to the
 // hashed build URL — a raw path injected from JS isn't processed and 404s.
