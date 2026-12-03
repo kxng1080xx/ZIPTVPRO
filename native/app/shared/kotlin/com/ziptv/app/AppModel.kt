@@ -1333,7 +1333,19 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 if (session != null) {
                     saveProgress()
                     link?.url?.let { deadUrls += it }
-                    val next = bestPlayable(session.ranked.value)
+                    var next = bestPlayable(session.ranked.value)
+                    // The provider's copy can fail before the other sources are found: wait for them instead of
+                    // showing "Try again" while the search is still running.
+                    if (next == null && !session.finished.value) {
+                        player.stop()
+                        finding = "Finding another source…"
+                        withTimeoutOrNull(60_000L) {
+                            while (bestPlayable(session.ranked.value) == null && !session.finished.value) delay(500)
+                        }
+                        finding = null
+                        if (nowPlaying !== item) break
+                        next = bestPlayable(session.ranked.value)
+                    }
                     if (next != null) {
                         link = next
                         startStream(item, player.positionMs().takeIf { it > 0L })

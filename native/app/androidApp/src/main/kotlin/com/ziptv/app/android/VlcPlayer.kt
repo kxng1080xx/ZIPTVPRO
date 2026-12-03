@@ -43,6 +43,10 @@ class VlcPlayer(context: Context) : VideoPlayer {
     private val _state = MutableStateFlow<PlayerState>(PlayerState.Idle)
     override val state: StateFlow<PlayerState> = _state
     @Volatile private var currentUrl: String? = null
+    /** Set by [play] until the new media reports Opening. libVLC hands events over later, on the main thread: the
+     *  previous stream's error/end could land after the next one started and fail it too. Then every source
+     *  failed in a row once the provider's copy did. */
+    @Volatile private var awaitingOpen = false
 
     private var bufferingStarted: Long? = null
     private var bufferedMs = 0L
@@ -75,11 +79,13 @@ class VlcPlayer(context: Context) : VideoPlayer {
             when (e.type) {
                 MediaPlayer.Event.Buffering -> if (e.buffering < 100f) recordState(PlayerState.Buffering(e.buffering.toInt()))
                     else if (mp.isPlaying) recordState(PlayerState.Playing)
-                MediaPlayer.Event.Playing -> recordState(PlayerState.Playing)
+                MediaPlayer.Event.Opening -> { awaitingOpen = false }
+                MediaPlayer.Event.Playing -> { awaitingOpen = false; recordState(PlayerState.Playing) }
                 MediaPlayer.Event.Paused -> recordState(PlayerState.Paused)
-                MediaPlayer.Event.EncounteredError -> recordState(PlayerState.Failed("The provider refused or dropped the stream."))
-                MediaPlayer.Event.EndReached -> recordState(PlayerState.Ended)
-                MediaPlayer.Event.Stopped -> if (_state.value !is PlayerState.Failed && _state.value != PlayerState.Ended) recordState(PlayerState.Idle)
+                // Ignored while the next media hasn't opened yet: they belong to the stream being replaced.
+                MediaPlayer.Event.EncounteredError -> if (!awaitingOpen) recordState(PlayerState.Failed("The provider refused or dropped the stream."))
+                MediaPlayer.Event.EndReached -> if (!awaitingOpen) recordState(PlayerState.Ended)
+                MediaPlayer.Event.Stopped -> if (!awaitingOpen && _state.value !is PlayerState.Failed && _state.value != PlayerState.Ended) recordState(PlayerState.Idle)
             }
         }
     }
@@ -106,6 +112,7 @@ class VlcPlayer(context: Context) : VideoPlayer {
     override fun play(url: String, startMs: Long) {
         switchGen.incrementAndGet()
         currentUrl = url
+        awaitingOpen = true // a stream that never opens is still caught by the app's load timeout
         recordState(PlayerState.Buffering(0), newSource = true)
         worker.execute {
             val media = buildMedia(url, startMs)
@@ -229,14 +236,19 @@ class VlcPlayer(context: Context) : VideoPlayer {
     override fun subtitleTracks(): List<Track> = mp.spuTracks?.map { Track(it.id, it.name) } ?: emptyList()
     override fun selectAudio(id: Int) = worker.execute { mp.audioTrack = id }
     override fun selectSubtitle(id: Int) = worker.execute { mp.spuTrack = id }
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
     override var pictureSize = com.ziptv.app.PictureSize.Fit
         set(v) {
             field = v
-            worker.execute {
-                mp.videoScale = when (v) {
-                    com.ziptv.app.PictureSize.Fit -> MediaPlayer.ScaleType.SURFACE_BEST_FIT
-                    com.ziptv.app.PictureSize.Fill -> MediaPlayer.ScaleType.SURFACE_FIT_SCREEN
-                    com.ziptv.app.PictureSize.Stretch -> MediaPlayer.ScaleType.SURFACE_FILL
+            // Main thread, not [worker]: videoScale re-lays out the video SurfaceView, and touching a view off the
+            // UI thread crashed the app (Fire TV, picture size button). It doesn't block, so it's fine here.
+            main.post {
+                runCatching {
+                    mp.videoScale = when (v) {
+                        com.ziptv.app.PictureSize.Fit -> MediaPlayer.ScaleType.SURFACE_BEST_FIT
+                        com.ziptv.app.PictureSize.Fill -> MediaPlayer.ScaleType.SURFACE_FIT_SCREEN
+                        com.ziptv.app.PictureSize.Stretch -> MediaPlayer.ScaleType.SURFACE_FILL
+                    }
                 }
             }
         }
