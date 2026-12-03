@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
@@ -238,7 +239,9 @@ object Sources {
         fun report(l: List<SourceLink>) = l.also { if (it.isNotEmpty()) found.update { cur -> (cur + it).distinctBy { x -> x.url } } }
         // Anime (arm.haglund.dev knows the TMDB id): the CinemaOS anime sources first, then the regular ones.
         val anime = runCatching { http.isAnimeTmdb(req.tmdbId) }.getOrDefault(false)
-        val plugins = if (anime) runCatching { AnimeSources.plugins() }.getOrDefault(emptyList()) else emptyList()
+        // Plugin scripts may need downloading: only anime waits for them, everything else starts its scrapers at once.
+        val all = async { runCatching { AnimeSources.plugins() }.getOrDefault(emptyList()) }
+        val plugins = if (anime) all.await().filter { it.anime } else emptyList()
         // Long-running shows: the same episode by MAL id + overall number (worked out once, only if needed).
         val overall = lazy { async(Dispatchers.IO) { if (req.isMovie) null else AnimeSources.overall(req.tmdbId, req.season, req.episode) } }
         val pluginJobs = plugins.map { p ->
@@ -248,13 +251,19 @@ object Sources {
                 report(links(p.name, r, anime = true))
             }
         }
+        // Movie/TV plugins (Nuvio-format repos) run for every title, next to the built-in scrapers, once their scripts are in.
+        val generalJobs = listOf(async {
+            all.await().filter { !it.anime }.map { p ->
+                async { report(links(p.name, AnimeSources.run(p, req.tmdbId, req.isMovie, req.season.takeIf { !req.isMovie }, req.episode.takeIf { !req.isMovie }))) }
+            }.awaitAll().flatten()
+        })
         val scraperJobs = scrapers.map { s ->
             async {
                 val r = withTimeoutOrNull(s.budgetMs) { runCatching { s.getStreams(req) }.getOrNull() }.orEmpty()
                 report(links(s.name, r))
             }
         }
-        val jobs = pluginJobs + scraperJobs
+        val jobs = pluginJobs + generalJobs + scraperJobs
         val max = if (anime) ANIME_MAX_MS else MAX_MS
         val start = System.currentTimeMillis()
         while (true) {

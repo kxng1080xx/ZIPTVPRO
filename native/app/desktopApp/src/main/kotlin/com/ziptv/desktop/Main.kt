@@ -188,8 +188,11 @@ private fun app(minimized: Boolean, pending: java.util.concurrent.CompletableFut
         title = "ZIPTV Pro",
         state = windowState,
         onPreviewKeyEvent = { e ->
-            if (e.type == KeyEventType.KeyDown && e.key == Key.Escape) {
-                backHandlers.lastOrNull { it.first() }?.second?.invoke()?.let { true } ?: false
+            // Escape = Back once: act on key-down and swallow the key-up too, or a menu would handle it a second time.
+            if (e.key == Key.Escape) {
+                val handler = backHandlers.lastOrNull { it.first() }
+                if (handler != null && e.type == KeyEventType.KeyDown) handler.second()
+                handler != null
             } else false
         },
         onKeyEvent = { e ->

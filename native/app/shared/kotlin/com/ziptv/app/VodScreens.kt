@@ -227,27 +227,41 @@ private fun CategoryRows(model: AppModel, kind: ContentKind) {
     }
 }
 
+// Movies/Series lists (grid, extra titles, rows) kept across tab switches: reopening a tab shows it at once instead of
+// rows popping in one by one. Keyed by playlist + catalog version, so a sync or another playlist starts fresh.
+// ponytail: in memory only; the first open after launch still loads.
+private val posterCache = java.util.concurrent.ConcurrentHashMap<List<Any?>, List<Poster>>()
+@Volatile private var posterCacheOwner: List<Any?> = emptyList()
+
+/** [keys] start with the library and catalog version. null = loading (nothing cached yet). */
+@Composable
+private fun rememberPosters(vararg keys: Any?, load: suspend () -> List<Poster>): List<Poster>? {
+    val k = keys.toList()
+    return produceState(posterCache[k], k) {
+        posterCache[k]?.let { value = it; return@produceState }
+        value = null
+        val r = withContext(Dispatchers.IO) { runCatching { load() }.getOrDefault(emptyList()) }
+        if (posterCacheOwner != k.take(2)) { posterCache.clear(); posterCacheOwner = k.take(2) }
+        if (r.isNotEmpty()) posterCache[k] = r
+        value = r
+    }.value
+}
+
 @Composable
 private fun CategoryRow(model: AppModel, lib: com.ziptv.core.Provider, movie: Boolean, title: String, paths: List<String>) {
-    val items by produceState(emptyList<Poster>(), lib, model.catalogVersion, title) {
-        value = runCatching {
-            if (movie) Extras.movieRow(lib, paths, model::isHiddenCategory).map { Poster(it.streamId, it.name, it.poster, it.rating, it.year, it) }
-            else Extras.seriesRow(lib, paths, model::isHiddenCategory).map { Poster(it.seriesId, it.name, it.cover, it.rating, it.year, it) }
-        }.getOrDefault(emptyList())
-    }
+    val items = rememberPosters(lib, model.catalogVersion, "row", movie, title) {
+        if (movie) Extras.movieRow(lib, paths, model::isHiddenCategory).map { Poster(it.streamId, it.name, it.poster, it.rating, it.year, it) }
+        else Extras.seriesRow(lib, paths, model::isHiddenCategory).map { Poster(it.seriesId, it.name, it.cover, it.rating, it.year, it) }
+    }.orEmpty()
     PosterRowOf(model, title, items)
 }
 
 @Composable
 private fun RecentlyAddedRow(model: AppModel, lib: com.ziptv.core.Provider, movie: Boolean) {
-    val items by produceState(emptyList<Poster>(), lib, model.catalogVersion) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                if (movie) lib.recentlyAddedMovies(40u).filter { !model.isHiddenCategory(it.categoryId) }.map { Poster(it.streamId, it.name, it.poster, it.rating, it.year, it) }
-                else lib.recentlyAddedSeries(40u).filter { !model.isHiddenCategory(it.categoryId) }.map { Poster(it.seriesId, it.name, it.cover, it.rating, it.year, it) }
-            }.getOrDefault(emptyList())
-        }
-    }
+    val items = rememberPosters(lib, model.catalogVersion, "recent", movie) {
+        if (movie) lib.recentlyAddedMovies(40u).filter { !model.isHiddenCategory(it.categoryId) }.map { Poster(it.streamId, it.name, it.poster, it.rating, it.year, it) }
+        else lib.recentlyAddedSeries(40u).filter { !model.isHiddenCategory(it.categoryId) }.map { Poster(it.seriesId, it.name, it.cover, it.rating, it.year, it) }
+    }.orEmpty()
     PosterRowOf(model, "Recently added", items)
 }
 
@@ -286,15 +300,12 @@ private fun CatalogScreen(model: AppModel, kind: ContentKind, selected: String, 
     val topCategories = false
     val categories = if (topCategories) rememberCategories(model, kind) else emptyList()
     val category = selected.takeIf { id -> categories.any { it.id == id } } ?: CAT_ALL
-    val own by produceState<List<Poster>?>(null, model.library, kind, model.catalogVersion, key, category,
-        if (category == CAT_FAV) model.userVersion else 0) {
-        value = null
-        value = withContext(Dispatchers.IO) { runCatching { load(category) }.getOrDefault(emptyList()) }
-    }
+    val own = rememberPosters(model.library, model.catalogVersion, "grid", kind, key, category,
+        if (category == CAT_FAV) model.userVersion else 0) { load(category) }
     // Titles the playlist doesn't have (built-in sources), after its own once they arrive.
-    val more by produceState(emptyList<Poster>(), model.library, kind, model.catalogVersion, key, category) {
-        value = if (category == CAT_ALL) runCatching { extra() }.getOrDefault(emptyList()) else emptyList()
-    }
+    val more = rememberPosters(model.library, model.catalogVersion, "extra", kind, key, category) {
+        if (category == CAT_ALL) extra() else emptyList()
+    }.orEmpty()
     // Newest first (the provider's own order buries this year's releases under old ones); a filter keeps its own order.
     val posters = remember(own, more, newestFirst, category) {
         own?.let { loaded ->

@@ -85,6 +85,11 @@ private enum class Pop { None, More, Tracks, Sleep, Volume, Cast, Sources, Info 
 /** "4K", "1080p"…; null when the source didn't say. */
 private fun heightLabel(h: Int) = when { h >= 2160 -> "4K"; h > 0 -> "${h}p"; else -> null }
 
+/** Sources menu groups: 2160 / 1080 (incl. 1440) / 720 / 480 (anything lower) / 0 = resolution unknown. */
+private val QUALITY_TIERS = listOf(2160, 1080, 720, 480, 0)
+private fun qualityTier(h: Int) = when { h >= 2160 -> 2160; h >= 1080 -> 1080; h >= 720 -> 720; h > 0 -> 480; else -> 0 }
+private fun tierLabel(t: Int) = when (t) { 2160 -> "2160p · 4K"; 0 -> "Other"; else -> "${t}p" }
+
 /**
  * v9's player control row + its popovers, shared by fullscreen and the Live
  * preview: NOW/NEXT on the left; Go Live, Volume, More (⋯) and Fullscreen on the
@@ -143,10 +148,13 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
     val popMod = Modifier.align(Alignment.BottomEnd).padding(end = if (inFullscreen) 24.dp else 10.dp, bottom = size + if (inFullscreen) 36.dp else 18.dp)
     // Phone page player is too short for a popover: menus come up as a bottom sheet instead.
     val sheet = !inFullscreen && !wide
+    // Sources: which quality's links are open (null = the quality list).
+    var sourceTier by remember(pop) { mutableStateOf<Int?>(null) }
+    // Esc (PC) / Back (remote) / outside tap: up from a quality's links to the quality list, else close the menu.
+    fun dismiss() { if (pop == Pop.Sources && sourceTier != null) sourceTier = null else pop = Pop.None }
     @Composable fun Menu(content: @Composable () -> Unit) =
-        if (sheet) Sheet({ pop = Pop.None }, content) else Popover(popMod, { pop = Pop.None }, content)
-    // Esc (PC) / Back (remote) closes the open menu, not the player.
-    model.platform.BackHandler(enabled = pop != Pop.None) { pop = Pop.None }
+        if (sheet) Sheet(::dismiss, content) else Popover(popMod, ::dismiss, content)
+    model.platform.BackHandler(enabled = pop != Pop.None) { dismiss() }
     when (pop) {
         Pop.More -> Menu {
             MenuItem(Icons.Rounded.Translate, "Audio track") { pop = Pop.Tracks }
@@ -193,21 +201,39 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
         }
         Pop.Cast -> Menu { CastPicker(model, item) { pop = Pop.None } }
         // Unified source pool: Auto (adaptive) on top, followed by every ranked source (provider + scrapers).
-        Pop.Sources -> Menu {
+        // Quality first, then source: 2160p / 1080p / 720p / 480p, and a quality opens its links.
+        Pop.Sources -> androidx.compose.runtime.key(sourceTier) { Menu {
             LaunchedEffect(item) { model.findSources() }
             val now = model.link
-            val autoLabel = "Auto" + (now?.let { " · " + listOfNotNull(heightLabel(it.height).takeIf { _ -> it.heightAdvertised }, it.source).joinToString(" · ") } ?: "")
-            MenuItem(
-                if (model.autoQuality) Icons.Rounded.Check else null,
-                autoLabel,
-                detail = "Adjusts quality to your connection",
-                tint = if (model.autoQuality) Z.focus else Z.text,
-            ) { model.enableAutoQuality(); pop = Pop.None }
             val opts = model.sourceOptions
-            when {
-                opts == null && model.searchingSources -> Text("Searching…", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
-                opts.isNullOrEmpty() -> Text("No sources found", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
-                else -> opts.forEach { l ->
+            val tiers = opts.orEmpty().groupBy { qualityTier(it.height) }
+            val open = sourceTier
+            if (open == null) {
+                val autoLabel = "Auto" + (now?.let { " · " + listOfNotNull(heightLabel(it.height).takeIf { _ -> it.heightAdvertised }, it.source).joinToString(" · ") } ?: "")
+                MenuItem(
+                    if (model.autoQuality) Icons.Rounded.Check else null,
+                    autoLabel,
+                    detail = "Adjusts quality to your connection",
+                    tint = if (model.autoQuality) Z.focus else Z.text,
+                ) { model.enableAutoQuality(); pop = Pop.None }
+                when {
+                    opts == null && model.searchingSources -> Text("Searching…", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                    opts.isNullOrEmpty() -> Text("No sources found", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                    else -> QUALITY_TIERS.filter { it in tiers }.forEach { t ->
+                        val links = tiers.getValue(t)
+                        val playing = now != null && links.any { it.url == now.url }
+                        MenuItem(
+                            if (playing && !model.autoQuality) Icons.Rounded.Check else null,
+                            tierLabel(t),
+                            detail = listOfNotNull("Playing now".takeIf { playing }, if (links.size == 1) "1 link" else "${links.size} links").joinToString(" · "),
+                            trailingLabel = "›",
+                            tint = if (playing) Z.focus else Z.text,
+                        ) { sourceTier = t }
+                    }
+                }
+            } else {
+                MenuItem(Icons.Rounded.ArrowBack, tierLabel(open)) { sourceTier = null }
+                tiers[open].orEmpty().forEach { l ->
                     val pinned = !model.autoQuality && l.url == now?.url
                     val activeInAuto = model.autoQuality && l.url == now?.url
                     val detailParts = buildList {
@@ -217,14 +243,14 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
                     }.joinToString(" · ")
                     MenuItem(
                         if (pinned) Icons.Rounded.Check else null,
-                        listOfNotNull(heightLabel(l.height).takeIf { l.heightAdvertised || !l.isProvider }, l.source).joinToString(" · "),
+                        l.source,
                         detail = detailParts,
                         trailingLabel = l.fileSize,
                         tint = if (pinned || activeInAuto) Z.focus else Z.text,
                     ) { model.useSource(l); pop = Pop.None }
                 }
             }
-        }
+        } }
         Pop.Info -> Menu {
             val stats by androidx.compose.runtime.produceState<Triple<Pair<Int, Int>?, Double?, PlaybackDiagnostics?>?>(
                 null, item,
@@ -322,7 +348,9 @@ private fun Popover(modifier: Modifier, onDismiss: () -> Unit, content: @Composa
         // Focus stays inside an open menu: the arrows can't wander onto the buttons behind it.
         modifier.focusRequester(enter).focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
             .onPreviewKeyEvent { e ->
-                if (e.type == KeyEventType.KeyDown && (e.key == Key.Back || e.key == Key.Escape)) { onDismiss(); true } else false
+                // Acts on key-up and swallows both halves: acting on key-down rebuilds the menu (Sources levels), the
+                // key-up then lands outside it and Android turns it into a second Back that closes the whole menu.
+                if (e.key == Key.Back || e.key == Key.Escape) { if (e.type == KeyEventType.KeyUp) onDismiss(); true } else false
             }
             .widthIn(min = 220.dp, max = 280.dp).heightIn(max = 360.dp).clip(RoundedCornerShape(14.dp))
             .background(Z.bg.copy(alpha = 0.96f)).verticalScroll(rememberScrollState()).padding(6.dp),
