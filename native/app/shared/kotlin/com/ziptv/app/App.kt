@@ -604,8 +604,9 @@ private fun UpdateBanner(model: AppModel, modifier: Modifier) {
     model.platform.BackHandler(enabled = true) { model.dismissUpdate() }
     Box(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f))
-            // Swallow taps/clicks so the page behind can't be used while the dialog is up.
-            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } },
+            // Being the top layer with a pointer handler already keeps taps off the page behind. Never consume here:
+            // a finger always moves a little, and a parent consuming that cancels the buttons' clicks (phones only).
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
         contentAlignment = Alignment.Center,
     ) {
     var progress by remember { mutableStateOf<Float?>(null) }
