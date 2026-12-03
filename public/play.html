@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZIPTV Pro</title>
+<link rel="stylesheet" href="/play/app.css">
+<link rel="stylesheet" href="/play/web.css">
+</head>
+<body class="over">
+<div id="shade"></div>
+<header id="nav">
+  <div class="brand">ZIPTV <b>PRO</b></div>
+  <nav class="pill" role="tablist">
+    <a class="tab" data-view="home" role="tab" tabindex="0">Home</a>
+    <a class="tab" data-view="live" role="tab" tabindex="0">Live TV</a>
+    <a class="tab" data-view="movies" role="tab" tabindex="0">Movies</a>
+    <a class="tab" data-view="series" role="tab" tabindex="0">Series</a>
+  </nav>
+  <div class="acts">
+    <a class="ia dim f nav-act" data-view="search" tabindex="0" aria-label="Search"></a>
+    <a class="ia dim f nav-act" id="fsnav" tabindex="0" aria-label="Full screen"></a>
+    <a class="ia dim f nav-act" id="signout" tabindex="0" aria-label="Sign out" title="Sign out"></a>
+  </div>
+</header>
+<main id="main"></main>
+<div id="player" class="hidden">
+  <video id="video" playsinline></video>
+  <div id="loading" class="loading"><div class="spinner"></div><div class="lt"></div></div>
+  <div id="osd" class="osd off"></div>
+</div>
+<div id="pop" class="hidden"></div>
+<div id="toast" class="toast hidden"></div>
+<script type="module" src="/play/backend.js"></script>
+</body>
+</html>

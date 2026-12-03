@@ -1,0 +1,360 @@
+/* ZIPTV Pro on the web (/play): the TV page (app.js, the v11 phone/PC server's /tv page) with its
+   /api/tv routes answered here, in this browser, the way native/core/src/lan.rs answers them.
+   - Your provider login and your favorites, history, progress and playlists stay in this browser (localStorage).
+   - The provider's catalog JSON is fetched straight from the provider when it allows it (CORS), else through
+     /api/proxy. Video never touches the server: the <video> element loads the provider's / source's URL itself.
+   - /api/tmdb (details, related titles) and /api/sources (built-in sources) are small JSON Pages Functions. */
+import { cleanTitle, fold, matchKey, cleanChannelName } from './titles.js';
+
+const enc = encodeURIComponent;
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem('zp.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('zp.' + k, JSON.stringify(v)); } catch (e) {} },
+};
+let creds = LS.get('creds', null);
+const YEAR = new Date().getFullYear();
+
+/* ------------------------------------------------------------ provider (Xtream Codes player_api) */
+let direct = null; // null = not tried yet; true/false = the provider does / doesn't answer this page directly (CORS)
+function getJson(u) {
+  const proxied = () => fetch('/api/proxy?url=' + enc(u)).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+  if (direct === false || (location.protocol === 'https:' && /^http:/i.test(u))) return proxied();
+  return fetch(u).then(r => r.json()).then(j => { direct = true; return j; }, e => { if (direct) throw e; direct = false; return proxied(); });
+}
+const xt = (c, params) => getJson(`${c.host}/player_api.php?username=${enc(c.user)}&password=${enc(c.pass)}${params ? '&' + params : ''}`);
+const str = v => (v == null || v === '' ? null : String(v));
+const uniq = (list, id = x => x.id) => { const seen = new Set(); return list.filter(x => !seen.has(id(x)) && seen.add(id(x))); };
+const arr = v => (Array.isArray(v) ? v : v && typeof v === 'object' ? Object.values(v) : []);
+
+const cat = {};
+function load(kind) {
+  if (cat[kind]) return cat[kind];
+  const p = kind === 'live'
+    ? Promise.all([xt(creds, 'action=get_live_categories'), xt(creds, 'action=get_live_streams')]).then(([cats, list]) => {
+      const items = uniq(arr(list).map(s => ({ id: String(s.stream_id), name: cleanChannelName(s.name), logo: str(s.stream_icon), alt: null, cat: String(s.category_id ?? '') })));
+      const count = {};
+      for (const c of items) count[c.cat] = (count[c.cat] || 0) + 1;
+      return { items, cats: arr(cats).map(c => ({ id: String(c.category_id), name: String(c.category_name || ''), count: count[String(c.category_id)] || 0, pinned: false })) };
+    })
+    : kind === 'movie'
+      ? xt(creds, 'action=get_vod_streams').then(list => ({ items: uniq(arr(list).map(s => ({
+        id: String(s.stream_id), name: String(s.name || '').trim(), poster: str(s.stream_icon), year: str(s.year) || str(s.releaseDate),
+        rating: parseFloat(s.rating) || 0, ext: str(s.container_extension), added: +s.added || 0,
+      }))) }))
+      : xt(creds, 'action=get_series').then(list => ({ items: uniq(arr(list).map(s => ({
+        id: String(s.series_id), name: String(s.name || '').trim(), poster: str(s.cover), year: str(s.year) || str(s.releaseDate),
+        rating: parseFloat(s.rating) || 0, added: +s.last_modified || 0,
+      }))) }));
+  cat[kind] = p.catch(e => { delete cat[kind]; throw e; });
+  return cat[kind];
+}
+const out = ({ added, ...v }) => v; // the JSON shape lan.rs sends (no "added")
+const byIds = (items, ids) => { const m = new Map(items.map(x => [x.id, x])); return uniq(ids.map(i => m.get(String(i))).filter(Boolean)).map(out); };
+const recentlyAdded = (items, n) => items.filter(x => x.added > 0).sort((a, b) => b.added - a.added).slice(0, n).map(out);
+const top = items => items.filter(x => x.rating >= 7 && x.rating <= 9.7).sort((a, b) => b.rating - a.rating || b.added - a.added).slice(0, 30).map(out);
+
+/* "Dune" and "Dune 4K" are one title: matched on the cleaned title and, when both sides have one, the year. */
+const indexes = {};
+async function matcher(kind) {
+  if (indexes[kind]) return indexes[kind];
+  const { items } = await load(kind), by = new Map();
+  for (const x of items) {
+    const [t, y] = cleanTitle(x.name), k = matchKey(t);
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push([x.id, x.year || y]);
+  }
+  return (indexes[kind] = (title, year) => {
+    const [t, y] = cleanTitle(title), want = year || y;
+    const hit = (by.get(matchKey(t)) || []).find(([, yy]) => !yy || !want || String(yy).slice(0, 4) === String(want).slice(0, 4));
+    return hit ? hit[0] : null;
+  });
+}
+
+/* ------------------------------------------------------------ this browser's user data (user.rs) */
+const favs = kind => LS.get('fav.' + kind, []);
+const recent = () => LS.get('recent', []);
+const progress = () => LS.get('progress', []);
+const lists = () => LS.get('lists', []); // [[name, [movie ids]]]
+async function listsJson() {
+  const l = lists();
+  if (!l.length) return [];
+  const { items } = await load('movie');
+  return l.map(([name, ids]) => ({ name, movies: byIds(items, ids) })).filter(x => x.movies.length);
+}
+
+/* ------------------------------------------------------------ Cinemeta (Stremio's free catalog) */
+const cineCache = {};
+const cineGet = path => fetch('https://v3-cinemeta.strem.io/' + path).then(r => r.json()).catch(() => null);
+function cineItems(v) {
+  return arr(v && v.metas).map(m => {
+    const imdb = [m.imdb_id, m.id].find(x => typeof x === 'string' && x.startsWith('tt'));
+    if (!imdb || !m.name) return null;
+    const y = /\d{4}/.exec(m.releaseInfo || '');
+    return { imdb, name: m.name, year: y ? y[0] : null, poster: m.poster ? m.poster.replace('/poster/small/', '/poster/medium/') : null, rating: parseFloat(m.imdbRating) || 0 };
+  }).filter(Boolean);
+}
+async function cineCatalog(kind, paths) {
+  const pages = await Promise.all(paths.map(p => {
+    const key = kind + '/' + p;
+    return cineCache[key] || (cineCache[key] = cineGet(`catalog/${key}.json`).then(cineItems).then(v => { if (!v.length) delete cineCache[key]; return v; }));
+  }));
+  return uniq(pages.flat(), c => c.imdb);
+}
+/* A title the playlist has is its own copy (plays from the provider) with Cinemeta's name/poster/year; the rest are "ext:<imdb>". */
+async function cineRow(series, items, onlyMissing) {
+  const kind = series ? 'series' : 'movie', match = await matcher(kind), { items: all } = await load(kind);
+  const own = new Map(all.map(x => [x.id, x]));
+  return uniq(items.map(c => {
+    const id = match(c.name, c.year), mine = id && own.get(id);
+    if (mine) return onlyMissing ? null : { ...out(mine), name: c.name, ...(c.poster ? { poster: c.poster } : {}), ...(c.year ? { year: c.year } : {}) };
+    return { id: 'ext:' + c.imdb, name: c.name, poster: c.poster, year: c.year, rating: c.rating };
+  }).filter(Boolean));
+}
+const grids = {};
+async function grid(series) {
+  const kind = series ? 'series' : 'movie';
+  if (grids[kind]) return grids[kind];
+  const pages = Array.from({ length: 20 }, (_, i) => (i ? 'top/skip=' + i * 50 : 'top'));
+  const [extras, match, { items }] = await Promise.all([cineCatalog(kind, pages), matcher(kind), load(kind)]);
+  const own = uniq(items, x => match(x.name, x.year) || x.id).map(out);
+  const yr = v => parseInt(String(v.year || '').slice(0, 4)) || 0;
+  return (grids[kind] = own.concat(await cineRow(series, extras, true)).sort((a, b) => yr(b) - yr(a)));
+}
+
+/* ------------------------------------------------------------ guide (short EPG, per channel) */
+const b64 = s => {
+  if (!s || s.length % 4 || !/^[A-Za-z0-9+/]+=*$/.test(s)) return s || '';
+  try { return new TextDecoder().decode(Uint8Array.from(atob(s), c => c.charCodeAt(0))); } catch (e) { return s; }
+};
+const epgCache = {};
+function epg(id) {
+  const c = epgCache[id];
+  if (c && Date.now() - c.at < 10 * 60000) return c.p;
+  const p = xt(creds, 'action=get_short_epg&limit=12&stream_id=' + enc(id)).then(j => arr(j && j.epg_listings).map(e => ({
+    title: b64(e.title), desc: b64(e.description), start: +e.start_timestamp || 0, end: +(e.stop_timestamp || e.end_timestamp) || 0,
+  }))).catch(() => []);
+  epgCache[id] = { at: Date.now(), p };
+  return p;
+}
+
+/* ------------------------------------------------------------ built-in sources (/api/sources) */
+const SITES = ['wing', 'hdhub', '4khdhub', 'hindmoviez', 'hdhub4u', 'movies4u', 'vegamovies'];
+const withTimeout = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r([]), ms))]);
+async function sources(q) {
+  const ext = /^ext:(tt\d+)/.exec(q.get('id') || '');
+  const base = new URLSearchParams({ title: q.get('title') || '', year: q.get('year') || '', series: q.get('series') || '0',
+    season: q.get('season') || '0', episode: q.get('episode') || '0', imdb: ext ? ext[1] : '' });
+  const brief = await fetch('/api/sources?site=brief&' + base).then(r => r.json()).catch(() => null);
+  if (brief) for (const k of ['tmdb', 'imdb', 'title', 'year']) if (brief[k]) base.set(k, brief[k]);
+  const found = await Promise.all(SITES.map(s => withTimeout(fetch(`/api/sources?site=${s}&${base}`).then(r => r.json()).catch(() => []), 40000)));
+  // Best first for a browser: H.264 before HEVC/HDR (unless this browser decodes it), plain audio before E-AC3/DTS,
+  // then 1080p, 720p, 4K, the rest. Every link is a plain https URL the <video> element opens itself.
+  const hevc = /hevc10/.test(q.get('caps') || ''), rank = h => (h === 1080 ? 0 : h === 720 ? 1 : h >= 2160 ? 2 : 3);
+  const score = l => {
+    const t = (l.title || '').toLowerCase();
+    return (!hevc && /hevc|x265|h\.?265|10.?bit|\bhdr|dolby.?vision|\bdv\b|\bav1\b/.test(t) ? 40 : 0) +
+      (/e-?ac-?3|\bddp|dd\+|atmos|truehd|\bdts/.test(t) ? 20 : 0) + rank(l.height) * 4 + (/\.mkv\b|\bmkv\b/.test(l.url + ' ' + t) ? 1 : 0);
+  };
+  return uniq(found.flat().filter(l => l && /^https:/i.test(l.url)), l => l.url)
+    .map((l, i) => [score(l), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 15)
+    .map(([, , l]) => ({ url: l.url, label: l.label, height: l.height || 0, hls: !!l.hls }));
+}
+
+/* ------------------------------------------------------------ the routes (lan.rs api()) */
+const tmdb = qs => fetch('/api/tmdb?' + qs).then(r => (r.ok ? r.json() : null)).catch(() => null);
+const R = {
+  info: () => ({ name: 'ZIPTV Web', recording: false }),
+  recordings: () => [],
+  record: () => ({ error: 'Recording isn\'t available on the web' }),
+  async home() {
+    const [L, M, S] = await Promise.all([load('live'), load('movie'), load('series')]);
+    return {
+      continue: progress().filter(p => p.kind !== 'Live'),
+      favorites: byIds(L.items, favs('live')), recent: byIds(L.items, recent()),
+      movies: recentlyAdded(M.items, 30), series: recentlyAdded(S.items, 30),
+      favMovies: byIds(M.items, favs('movie')), favSeries: byIds(S.items, favs('series')),
+      topMovies: top(M.items), topSeries: top(S.items), lists: await listsJson(),
+    };
+  },
+  async row(q) {
+    const series = q.get('kind') === 'series', paths = (q.get('paths') || '').split('|').filter(Boolean);
+    const items = (await cineCatalog(series ? 'series' : 'movie', paths))
+      .filter(c => q.get('recent') !== '1' || (parseInt(c.year) || 0) >= YEAR - 1);
+    return cineRow(series, items, false);
+  },
+  lists(q) {
+    const l = lists(), name = (q.get('name') || '').replace(/[\t\n\r]/g, ' ').trim(), id = q.get('id') || '', op = q.get('op') || '';
+    if (op === 'toggle' && name) {
+      const hit = l.find(([n]) => n.toLowerCase() === name.toLowerCase());
+      if (!hit) l.push([name, [id]]); else { const i = hit[1].indexOf(id); i >= 0 ? hit[1].splice(i, 1) : hit[1].push(id); }
+    } else if (op === 'delete') l.splice(0, l.length, ...l.filter(([n]) => n !== name));
+    else if (op === 'move') {
+      const ids = (l.find(([n]) => n === name) || [, []])[1], from = +q.get('from') || 0, to = q.get('by') === '-1' ? from - 1 : from + 1;
+      if (from >= 0 && to >= 0 && from < ids.length && to < ids.length) [ids[from], ids[to]] = [ids[to], ids[from]];
+    }
+    if (op) LS.set('lists', l.filter(([, ids]) => ids.length));
+    return listsJson();
+  },
+  fav: q => ({ on: favs(q.get('kind')).includes(q.get('id')) }),
+  favorite(q) {
+    const k = q.get('kind'), id = q.get('id'), f = favs(k), i = f.indexOf(id);
+    i >= 0 ? f.splice(i, 1) : f.unshift(id);
+    LS.set('fav.' + k, f);
+    return { on: i < 0 };
+  },
+  watched(q) { LS.set('recent', [q.get('id'), ...recent().filter(x => x !== q.get('id'))].slice(0, 30)); return { ok: true }; },
+  progress: q => progress().find(p => p.key === q.get('key')) || null,
+  'save-progress'(q, w) {
+    if (w && w.key) {
+      const rest = progress().filter(p => p.key !== w.key);
+      const done = w.duration_ms > 0 && w.position_ms >= w.duration_ms * 0.95;
+      LS.set('progress', (done ? rest : [{ ...w, updated_at: Date.now() }, ...rest]).slice(0, 60));
+    }
+    return { ok: true };
+  },
+  async similar(q) {
+    const titles = (await tmdb(`op=related&title=${enc(q.get('title') || '')}&year=${enc(q.get('year') || '')}`)) || [];
+    return matchMovies(titles, q.get('id'));
+  },
+  async person(q) { return matchMovies((await tmdb('op=person&id=' + enc(q.get('id') || ''))) || [], ''); },
+  meta: q => tmdb(`op=meta&kind=${q.get('kind') === 'series' ? 'series' : 'movie'}&title=${enc(q.get('title') || '')}&year=${enc(q.get('year') || '')}`),
+  async categories() {
+    const { cats } = await load('live');
+    return [{ id: '__fav', name: 'Favorites', count: favs('live').length, icon: 'star' },
+      { id: '__recent', name: 'Recently watched', count: recent().length, icon: 'history' }, ...cats];
+  },
+  async channels(q) {
+    const { items } = await load('live'), c = q.get('cat') || '', s = (q.get('q') || '').toLowerCase(), f = new Set(favs('live'));
+    let list = c === '__fav' ? byIds(items, favs('live')) : c === '__recent' ? byIds(items, recent()) : c ? items.filter(x => x.cat === c) : items;
+    if (s) list = list.filter(x => x.name.toLowerCase().includes(s));
+    const off = +q.get('offset') || 0, lim = Math.min(+q.get('limit') || 60, 200);
+    return { total: list.length, items: list.slice(off, off + lim).map(x => ({ ...x, fav: f.has(x.id) })) };
+  },
+  async nows(q) {
+    // ponytail: one guide request per channel; only when the provider answers this browser directly, so a
+    // channel page never turns into 60 requests through /api/proxy. A whole-guide (XMLTV) cache if it's missed.
+    if (!direct) return {};
+    const now = Date.now() / 1000, ids = (q.get('ids') || '').split(',').filter(Boolean).slice(0, 200), o = {};
+    await Promise.all(ids.map(id => epg(id).then(l => { const e = l.find(x => x.start <= now && x.end > now); if (e) o[id] = e.title; })));
+    return o;
+  },
+  async epg(q) { const now = Date.now() / 1000; return (await epg(q.get('id'))).filter(e => e.end > now).slice(0, 12); },
+  async movies(q) { return page(q, false); },
+  async series(q) { return page(q, true); },
+  async episodes(q) {
+    const id = q.get('id') || '', prog = new Map(progress().map(p => [p.key, p]));
+    const withProgress = e => { const p = prog.get('episode:' + e.id); return { ...e, progress: p ? { pos: p.position_ms, dur: p.duration_ms } : null }; };
+    if (id.startsWith('ext:')) {
+      const imdb = id.slice(4), today = new Date().toISOString().slice(0, 10);
+      const v = await cineGet(`meta/series/${imdb}.json`);
+      return arr(v && v.meta && v.meta.videos).map(e => {
+        const season = +e.season || 0, number = +e.episode || +e.number || 0;
+        if (!season || !number || (e.released && String(e.released).slice(0, 10) > today)) return null;
+        return { id: `ext:${imdb}:${season}:${number}`, season, number, title: e.name || e.title || '', plot: e.overview || e.description || '',
+          image: e.thumbnail || null, ext: null, duration: 0 };
+      }).filter(Boolean).sort((a, b) => a.season - b.season || a.number - b.number).map(withProgress);
+    }
+    const j = await xt(creds, 'action=get_series_info&series_id=' + enc(id));
+    const eps = Array.isArray(j && j.episodes) ? j.episodes.flat() : Object.entries((j && j.episodes) || {}).flatMap(([s, l]) => arr(l).map(e => ({ season: s, ...e })));
+    const secs = d => { const m = /^(\d+):(\d+):(\d+)$/.exec(d || ''); return m ? m[1] * 3600 + m[2] * 60 + +m[3] : 0; };
+    return uniq(eps.map(e => ({
+      id: String(e.id), season: +e.season || 0, number: +e.episode_num || 0, title: String(e.title || ''),
+      plot: (e.info && e.info.plot) || '', image: (e.info && e.info.movie_image) || null, ext: str(e.container_extension),
+      duration: (e.info && (+e.info.duration_secs || secs(e.info.duration))) || 0,
+    }))).sort((a, b) => a.season - b.season || a.number - b.number).map(withProgress);
+  },
+  sources,
+  async search(q) {
+    const s = fold(q.get('q') || '');
+    if (s.length < 2) return { channels: [], movies: [], series: [] };
+    const [L, M, S] = await Promise.all([load('live'), load('movie'), load('series')]);
+    const ranked = items => {
+      const a = [], b = [];
+      for (const x of items) { const n = fold(x.name); if (n.startsWith(s)) a.push(x); else if (n.includes(s)) b.push(x); }
+      return a.concat(b).slice(0, 40).map(out);
+    };
+    return { channels: ranked(L.items), movies: ranked(M.items), series: ranked(S.items) };
+  },
+  async 'search-extra'(q) {
+    const path = ['top/search=' + enc((q.get('q') || '').trim())];
+    const pick = async series => (await cineRow(series, await cineCatalog(series ? 'series' : 'movie', path), true)).slice(0, 20);
+    return { movies: await pick(false), series: await pick(true) };
+  },
+};
+async function page(q, series) {
+  const off = +q.get('offset') || 0, lim = Math.min(+q.get('limit') || 48, 200);
+  const all = q.get('sort') === 'added' ? recentlyAdded((await load(series ? 'series' : 'movie')).items, 200) : await grid(series);
+  return { total: all.length, items: all.slice(off, off + lim) };
+}
+async function matchMovies(titles, exclude) {
+  const match = await matcher('movie'), { items } = await load('movie');
+  return byIds(items, titles.map(t => match(t.title, t.year)).filter(id => id && id !== exclude));
+}
+
+/* ------------------------------------------------------------ what app.js calls (window.PLAY) */
+const path = (kind, id, ext) => `${creds.host}/${kind}/${enc(creds.user)}/${enc(creds.pass)}/${id}.${ext}`;
+window.PLAY = {
+  api(p, body) {
+    const i = p.indexOf('?'), route = i < 0 ? p : p.slice(0, i), q = new URLSearchParams(i < 0 ? '' : p.slice(i + 1));
+    const f = R[route];
+    if (!f) return Promise.reject(new Error('unknown route ' + route));
+    return Promise.resolve().then(() => f(q, body)).catch(e => { console.warn('play api', route, e); throw e; });
+  },
+  live: (id, ext) => path('live', id, ext),
+  vod: (kind, id, ext) => path(kind === 'movie' ? 'movie' : 'series', id, ext || 'mp4'),
+};
+
+/* ------------------------------------------------------------ sign in / out */
+// Accepts "http://host:port" + user + pass, or a whole M3U / player_api link with username= and password=.
+function parseLogin(host, user, pass) {
+  host = host.trim();
+  if (!/^https?:\/\//i.test(host)) host = 'http://' + host;
+  try {
+    const u = new URL(host);
+    user = user.trim() || u.searchParams.get('username') || '';
+    pass = pass || u.searchParams.get('password') || '';
+    return { host: u.origin, user, pass };
+  } catch (e) { return null; }
+}
+function loginScreen(msg) {
+  const box = document.createElement('div');
+  box.id = 'login';
+  box.innerHTML = `<form class="card">
+    <div class="brand">ZIPTV <b>PRO</b></div>
+    <p class="muted">Sign in with your IPTV provider (Xtream Codes). Your login stays in this browser.</p>
+    <input class="field" name="host" placeholder="Server URL (http://example.com:8080)" autocomplete="url" required>
+    <input class="field" name="user" placeholder="Username" autocomplete="username">
+    <input class="field" name="pass" placeholder="Password" type="password" autocomplete="current-password">
+    <div class="err">${msg || ''}</div>
+    <button class="go" type="submit">Sign in</button>
+  </form>`;
+  document.body.appendChild(box);
+  const form = box.querySelector('form'), err = box.querySelector('.err');
+  form.host.focus();
+  form.onsubmit = e => {
+    e.preventDefault();
+    const c = parseLogin(form.host.value, form.user.value, form.pass.value);
+    if (!c || !c.user) { err.textContent = 'Enter the server URL, username and password'; return; }
+    err.textContent = 'Signing in…';
+    xt(c, '').then(j => {
+      if (!j || !j.user_info || String(j.user_info.auth) !== '1') throw new Error('auth');
+      LS.set('creds', c); creds = c; box.remove(); start();
+    }).catch(() => { err.textContent = 'Couldn\'t sign in: check the server URL, username and password'; });
+  };
+}
+function start() {
+  const so = document.getElementById('signout');
+  if (so) {
+    so.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.09 15.59 11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5a2 2 0 0 0-2 2v4h2V5h14v14H5v-4H3v4a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg>';
+    so._act = so.onclick = () => { if (confirm('Sign out of ' + creds.host + '?')) { localStorage.removeItem('zp.creds'); location.reload(); } };
+  }
+  if (location.protocol === 'https:' && /^http:/i.test(creds.host)) {
+    // ponytail: an https page can't play an http provider's video (mixed content); browsers try https first, and
+    // movies/episodes fall through to the built-in sources. Live TV needs a provider with https.
+    console.info('ZIPTV web: provider is http; live channels play only if it also answers on https');
+  }
+  const s = document.createElement('script');
+  s.src = '/play/app.js';
+  document.body.appendChild(s);
+}
+if (creds) start(); else loginScreen();
