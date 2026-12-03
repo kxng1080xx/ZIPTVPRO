@@ -1,21 +1,21 @@
-/* /api/sources for /play: the app's built-in sources whose links are plain https files a browser's <video>
-   opens with no special headers (ported from native/app/shared/kotlin/com/ziptv/sources: CinemaKit's HubCloud
-   chain, Wing, HdHub, 4KHDHub, Hindmoviez, HDhub4u, Movies4u, VegaMovies). Only small HTML/JSON pages pass
-   through here; the video itself goes from the host straight to the viewer's browser.
-   One site per request (?site=), so each stays inside a Worker's 50-subrequest limit; the page asks them all at once.
-   ?site=brief first turns title/year (+ imdb) into TMDB id, canonical title/year and IMDb id for the others. */
-import { tm, search, details, json } from '../_tmdb.js';
+/* The app's built-in sources, run in the viewer's browser (ported from native/app/shared/kotlin/com/ziptv/sources:
+   CinemaKit's HubCloud chain, Wing, HdHub, 4KHDHub, Hindmoviez, HDhub4u, Movies4u, VegaMovies). Nothing passes
+   through Cloudflare: each site is asked directly. A site that doesn't allow browsers (CORS) just finds nothing.
+   Only plain https links that need no special headers are kept; backend.js then test-plays them. */
+import { tm, search, details } from './tmdb.js';
+import { cleanTitle } from './titles.js';
 
 const enc = encodeURIComponent;
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15';
 const HTML = { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', 'Accept-Language': 'en-US,en;q=0.9' };
 const MAX_RELEASES = 4;
 
-/* ------------------------------------------------------------ http (counted: a Worker gets 50 subrequests) */
-async function get(ctx, url, headers = HTML, max = 3e6) {
-  if (ctx.n++ >= 46) return null;
+/* ------------------------------------------------------------ http */
+// A browser can't send the app's User-Agent/Referer/Cookie headers, and extra headers would trigger CORS preflights:
+// plain GETs only (header arguments kept from the port, ignored).
+async function get(ctx, url, headers, max = 3e6) {
   try {
-    const r = await fetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(9000) });
+    const r = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(9000) });
     if (!r.ok) { r.body && r.body.cancel(); return null; }
     const t = await r.text();
     return { text: t.length > max ? t.slice(0, max) : t, url: r.url };
@@ -143,9 +143,8 @@ async function hubCloud(ctx, pageUrl) {
 }
 /* The 10Gbps button redirects to a signed Google video url (often carried in a link= parameter). */
 async function followGoogle(ctx, url) {
-  if (ctx.n++ >= 46) return null;
   try {
-    const r = await fetch(url, { headers: HTML, redirect: 'follow', signal: AbortSignal.timeout(8000) });
+    const r = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(8000) });
     r.body && r.body.cancel();
     const fin = r.url || '', at = fin.indexOf('link=');
     if (at >= 0) { let t = fin.slice(at + 5); if (/^http%/i.test(t)) t = decodeURIComponent(t); return /^http/.test(t) ? t : null; }
@@ -365,40 +364,43 @@ const SITES = {
   },
 };
 
-/* title/year (+ ext:tt id) -> TMDB id, canonical title/year, IMDb id. Cinemeta finds the IMDb id without a TMDB token. */
-async function brief(env, ctx, q) {
-  const movie = q.series !== '1', tv = !movie;
+/* title/year (+ ext:tt id) -> TMDB id, canonical title/year, IMDb id. Without a TMDB token Cinemeta gives the
+   IMDb id (search) and the TMDB id (its meta's moviedb_id). */
+async function brief(ctx, q) {
+  const tv = q.series === '1';
+  const [clean, y] = cleanTitle(q.title), year = q.year || y || '';
   let id = 0, imdb = q.imdb || '';
   if (imdb) {
-    const f = await tm(env, `/find/${imdb}?external_source=imdb_id`);
+    const f = await tm(`/find/${imdb}?external_source=imdb_id`);
     const hit = f && (tv ? f.tv_results : f.movie_results);
     id = (hit && hit[0] && hit[0].id) || 0;
   }
-  if (!id) id = await search(env, tv, q.title, q.year);
-  const d = id && (await details(env, tv, id));
+  if (!id) id = await search(tv, q.title, year);
+  const d = id && (await details(tv, id));
   if (d) {
-    return { tmdb: String(id), title: (tv ? d.name : d.title) || q.title, year: ((tv ? d.first_air_date : d.release_date) || q.year || '').slice(0, 4),
+    return { tmdb: String(id), title: (tv ? d.name : d.title) || clean, year: ((tv ? d.first_air_date : d.release_date) || year).slice(0, 4),
       imdb: (d.external_ids && d.external_ids.imdb_id) || d.imdb_id || imdb };
   }
+  const kind = tv ? 'series' : 'movie';
   if (!imdb) {
-    const c = await getJson(ctx, `https://v3-cinemeta.strem.io/catalog/${tv ? 'series' : 'movie'}/top/search=${enc(q.title)}.json`);
-    const m = ((c && c.metas) || []).find(x => norm(x.name || '') === norm(q.title) && (!q.year || String(x.releaseInfo || '').startsWith(q.year)));
+    const c = await getJson(ctx, `https://v3-cinemeta.strem.io/catalog/${kind}/top/search=${enc(clean)}.json`);
+    const m = ((c && c.metas) || []).find(x => norm(x.name || '') === norm(clean) && (!year || String(x.releaseInfo || '').startsWith(year)));
     imdb = (m && (m.imdb_id || m.id)) || '';
   }
-  return { tmdb: '', title: q.title, year: q.year, imdb };
+  const meta = imdb && (await getJson(ctx, `https://v3-cinemeta.strem.io/meta/${kind}/${imdb}.json`));
+  const mid = meta && meta.meta && meta.meta.moviedb_id;
+  return { tmdb: mid ? String(mid) : '', title: clean, year, imdb };
 }
 
-export async function onRequestGet({ request, env }) {
-  const p = new URL(request.url).searchParams, ctx = { n: 0 };
-  const q = Object.fromEntries(['site', 'title', 'year', 'series', 'season', 'episode', 'imdb', 'tmdb'].map(k => [k, (p.get(k) || '').trim()]));
-  if (q.site === 'brief') return json(await brief(env, ctx, q));
-  const site = SITES[q.site];
-  if (!site || !q.title) return json([]);
-  const r = { ...q, movie: q.series !== '1', season: +q.season || 0, episode: +q.episode || 0 };
-  if (!r.movie && (!r.season || !r.episode)) return json([]);
-  const list = await site(ctx, r).catch(() => []);
-  // Only links a browser opens as-is: https (an https page can't load http video).
-  return new Response(JSON.stringify(list.filter(l => /^https:\/\//i.test(l.url))), {
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=1200' },
-  });
+const withTimeout = (p, ms) => Promise.race([p.catch(() => []), new Promise(r => setTimeout(() => r([]), ms))]);
+
+/** Every site at once (like the app's Auto search); q = { title, year, series: '0'|'1', season, episode, imdb }. */
+export async function findSources(q) {
+  const ctx = {};
+  q = { title: '', year: '', series: '0', season: '0', episode: '0', imdb: '', ...q };
+  const b = await brief(ctx, q).catch(() => ({ title: cleanTitle(q.title)[0], year: q.year, imdb: q.imdb, tmdb: '' }));
+  const r = { ...q, ...b, movie: q.series !== '1', season: +q.season || 0, episode: +q.episode || 0 };
+  if (!r.title || (!r.movie && (!r.season || !r.episode))) return [];
+  const found = await Promise.all(Object.values(SITES).map(site => withTimeout(site(ctx, r), 40000)));
+  return found.flat().filter(l => l && /^https:\/\//i.test(l.url));
 }

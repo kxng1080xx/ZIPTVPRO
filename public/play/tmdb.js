@@ -1,15 +1,20 @@
-/* TMDB for /play (port of native/core/src/tmdb.rs). Needs the TMDB_TOKEN (v4 read access token) variable
-   in the Pages project's settings; without it every lookup is null and /play just shows less detail. */
-import { cleanTitle } from '../public/play/titles.js';
+/* TMDB for /play (port of native/core/src/tmdb.rs), called straight from the browser (TMDB allows it).
+   The read token comes from /api/config (Pages env TMDB_TOKEN; the same read-only token the APK ships with).
+   No token = every lookup is null and /play just shows less detail. */
+import { cleanTitle } from './titles.js';
+
+let token = null;
+const getToken = () => token || (token = fetch('/api/config').then(r => r.json()).then(j => j.tmdbToken || '').catch(() => ''));
 
 const API = 'https://api.themoviedb.org/3', IMG = 'https://image.tmdb.org/t/p';
 const enc = encodeURIComponent;
-const memo = new Map(); // ponytail: per-isolate memory cache; KV if TMDB rate limits ever bite
+const memo = new Map(); // this page's session
 
-export async function tm(env, path) {
-  if (!env.TMDB_TOKEN) return null;
+export async function tm(path) {
+  const t = await getToken();
+  if (!t) return null;
   if (memo.has(path)) return memo.get(path);
-  const r = await fetch(API + path, { headers: { Authorization: 'Bearer ' + env.TMDB_TOKEN, accept: 'application/json' } }).catch(() => null);
+  const r = await fetch(API + path, { headers: { Authorization: 'Bearer ' + t } }).catch(() => null);
   const j = r && r.ok ? await r.json().catch(() => null) : null;
   if (j) { if (memo.size > 500) memo.clear(); memo.set(path, j); }
   return j;
@@ -20,11 +25,11 @@ const names = a => (Array.isArray(a) ? a.map(x => x.name).filter(Boolean) : []);
 const related = v => ({ title: v.title || '', year: (v.release_date || '').slice(0, 4) || null });
 
 /** TMDB id of the best search hit: among the top 8, an exact title, then the most votes, then TMDB's order. */
-export async function search(env, tv, rawTitle, rawYear) {
+export async function search(tv, rawTitle, rawYear) {
   const [query, y] = cleanTitle(rawTitle);
   if (!query) return 0;
   const year = (rawYear || '').trim() || y || '';
-  const s = await tm(env, `/search/${tv ? 'tv' : 'movie'}?query=${enc(query)}&${tv ? 'first_air_date_year' : 'year'}=${enc(year)}&include_adult=false`);
+  const s = await tm(`/search/${tv ? 'tv' : 'movie'}?query=${enc(query)}&${tv ? 'first_air_date_year' : 'year'}=${enc(year)}&include_adult=false`);
   const q = query.toLowerCase();
   let best = null, key = null;
   ((s && s.results) || []).slice(0, 8).forEach((r, i) => {
@@ -34,15 +39,15 @@ export async function search(env, tv, rawTitle, rawYear) {
   return (best && best.id) || 0;
 }
 
-export async function details(env, tv, id) {
+export async function details(tv, id) {
   const append = tv ? 'credits,aggregate_credits,videos,external_ids' : 'credits,videos,external_ids,recommendations';
-  return tm(env, `/${tv ? 'tv' : 'movie'}/${id}?append_to_response=${append}`);
+  return tm(`/${tv ? 'tv' : 'movie'}/${id}?append_to_response=${append}`);
 }
 
 /** The app's Meta (title, overview, cast, trailer, related titles...) or null. */
-export async function lookup(env, tv, title, year) {
-  const id = await search(env, tv, title, year);
-  const d = id && (await details(env, tv, id));
+export async function lookup(tv, title, year) {
+  const id = await search(tv, title, year);
+  const d = id && (await details(tv, id));
   if (!d) return null;
   const castList = (d.credits && d.credits.cast && d.credits.cast.length ? d.credits.cast : (d.aggregate_credits && d.aggregate_credits.cast)) || [];
   const vids = ((d.videos && d.videos.results) || []).filter(v => v.site === 'YouTube' && v.key);
@@ -50,7 +55,7 @@ export async function lookup(env, tv, title, year) {
   const trailer = vids.reduce((b, v) => (!b || vscore(v) > vscore(b) ? v : b), null);
   let rel = [];
   if (!tv) {
-    const c = d.belongs_to_collection && d.belongs_to_collection.id && (await tm(env, `/collection/${d.belongs_to_collection.id}`));
+    const c = d.belongs_to_collection && d.belongs_to_collection.id && (await tm(`/collection/${d.belongs_to_collection.id}`));
     const parts = ((c && c.parts) || []).filter(p => p.id !== id).map(related).sort((a, b) => String(a.year || '').localeCompare(String(b.year || '')));
     rel = parts.concat(((d.recommendations && d.recommendations.results) || []).slice(0, 20).map(related));
   }
@@ -69,6 +74,8 @@ export async function lookup(env, tv, title, year) {
   };
 }
 
-export const json = (v, status = 200) => new Response(JSON.stringify(v), {
-  status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' },
-});
+/** An actor's films, newest first. */
+export async function personMovies(id) {
+  const d = id > 0 && (await tm(`/person/${id}/movie_credits`));
+  return ((d && d.cast) || []).map(related).sort((a, b) => String(b.year || '').localeCompare(String(a.year || '')));
+}

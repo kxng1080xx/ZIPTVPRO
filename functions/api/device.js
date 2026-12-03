@@ -223,7 +223,7 @@ async function unpair(env, deviceId) {
 
 function normalizePlatform(p) {
   const s = String(p || '').toLowerCase();
-  if (s === 'pc' || s === 'apk') return s;
+  if (s === 'pc' || s === 'apk' || s === 'web') return s; // web = ziptvpro.pages.dev/play
   return 'unknown';
 }
 

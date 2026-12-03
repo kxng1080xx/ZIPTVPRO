@@ -1,10 +1,12 @@
 /* ZIPTV Pro on the web (/play): the TV page (app.js, the v11 phone/PC server's /tv page) with its
    /api/tv routes answered here, in this browser, the way native/core/src/lan.rs answers them.
    - Your provider login and your favorites, history, progress and playlists stay in this browser (localStorage).
-   - The provider's catalog JSON is fetched straight from the provider when it allows it (CORS), else through
-     /api/proxy. Video never touches the server: the <video> element loads the provider's / source's URL itself.
-   - /api/tmdb (details, related titles) and /api/sources (built-in sources) are small JSON Pages Functions. */
+   - Nothing about movies, shows or channels passes through Cloudflare: the provider's lists, TMDB, Cinemeta and the
+     source sites are all asked by this browser directly, and the <video> element loads the video itself.
+     (Cloudflare only serves these files and /api/config, the TMDB token.) A site that blocks browsers (CORS) can't be used. */
 import { cleanTitle, fold, matchKey, cleanChannelName } from './titles.js';
+import { lookup, personMovies } from './tmdb.js';
+import { findSources } from './scrapers.js';
 
 const enc = encodeURIComponent;
 const LS = {
@@ -15,12 +17,9 @@ let creds = LS.get('creds', null);
 const YEAR = new Date().getFullYear();
 
 /* ------------------------------------------------------------ provider (Xtream Codes player_api) */
-let direct = null; // null = not tried yet; true/false = the provider does / doesn't answer this page directly (CORS)
-function getJson(u) {
-  const proxied = () => fetch('/api/proxy?url=' + enc(u)).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
-  if (direct === false || (location.protocol === 'https:' && /^http:/i.test(u))) return proxied();
-  return fetch(u).then(r => r.json()).then(j => { direct = true; return j; }, e => { if (direct) throw e; direct = false; return proxied(); });
-}
+// Straight from the provider, never through a proxy (owner's rule). It fails when the provider doesn't allow
+// browsers (no CORS) or is http-only while this page is https.
+const getJson = u => fetch(u).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
 const xt = (c, params) => getJson(`${c.host}/player_api.php?username=${enc(c.user)}&password=${enc(c.pass)}${params ? '&' + params : ''}`);
 const str = v => (v == null || v === '' ? null : String(v));
 const uniq = (list, id = x => x.id) => { const seen = new Set(); return list.filter(x => !seen.has(id(x)) && seen.add(id(x))); };
@@ -137,16 +136,11 @@ function epg(id) {
   return p;
 }
 
-/* ------------------------------------------------------------ built-in sources (/api/sources) */
-const SITES = ['wing', 'hdhub', '4khdhub', 'hindmoviez', 'hdhub4u', 'movies4u', 'vegamovies'];
-const withTimeout = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r([]), ms))]);
+/* ------------------------------------------------------------ built-in sources (scrapers.js, in this browser) */
 async function sources(q) {
   const ext = /^ext:(tt\d+)/.exec(q.get('id') || '');
-  const base = new URLSearchParams({ title: q.get('title') || '', year: q.get('year') || '', series: q.get('series') || '0',
-    season: q.get('season') || '0', episode: q.get('episode') || '0', imdb: ext ? ext[1] : '' });
-  const brief = await fetch('/api/sources?site=brief&' + base).then(r => r.json()).catch(() => null);
-  if (brief) for (const k of ['tmdb', 'imdb', 'title', 'year']) if (brief[k]) base.set(k, brief[k]);
-  const found = await Promise.all(SITES.map(s => withTimeout(fetch(`/api/sources?site=${s}&${base}`).then(r => r.json()).catch(() => []), 40000)));
+  const found = await findSources({ title: q.get('title') || '', year: q.get('year') || '', series: q.get('series') || '0',
+    season: q.get('season') || '0', episode: q.get('episode') || '0', imdb: ext ? ext[1] : '' }).then(l => [l], () => [[]]);
   // Best first for a browser: H.264 before HEVC/HDR (unless this browser decodes it), plain audio before E-AC3/DTS,
   // then 1080p, 720p, 4K, the rest. Every link is a plain https URL the <video> element opens itself.
   const hevc = /hevc10/.test(q.get('caps') || ''), rank = h => (h === 1080 ? 0 : h === 720 ? 1 : h >= 2160 ? 2 : 3);
@@ -190,7 +184,6 @@ async function pool(items, n, fn) {
 }
 
 /* ------------------------------------------------------------ the routes (lan.rs api()) */
-const tmdb = qs => fetch('/api/tmdb?' + qs).then(r => (r.ok ? r.json() : null)).catch(() => null);
 const R = {
   info: () => ({ name: 'ZIPTV Web', recording: false }),
   recordings: () => [],
@@ -242,11 +235,11 @@ const R = {
     return { ok: true };
   },
   async similar(q) {
-    const titles = (await tmdb(`op=related&title=${enc(q.get('title') || '')}&year=${enc(q.get('year') || '')}`)) || [];
-    return matchMovies(titles, q.get('id'));
+    const m = await lookup(false, q.get('title') || '', q.get('year') || '').catch(() => null);
+    return matchMovies((m && m.related) || [], q.get('id'));
   },
-  async person(q) { return matchMovies((await tmdb('op=person&id=' + enc(q.get('id') || ''))) || [], ''); },
-  meta: q => tmdb(`op=meta&kind=${q.get('kind') === 'series' ? 'series' : 'movie'}&title=${enc(q.get('title') || '')}&year=${enc(q.get('year') || '')}`),
+  async person(q) { return matchMovies(await personMovies(parseInt(q.get('id'), 10) || 0).catch(() => []), ''); },
+  meta: q => lookup(q.get('kind') === 'series', q.get('title') || '', q.get('year') || '').catch(() => null),
   async categories() {
     const { cats } = await load('live');
     return [{ id: '__fav', name: 'Favorites', count: favs('live').length, icon: 'star' },
@@ -260,9 +253,7 @@ const R = {
     return { total: list.length, items: list.slice(off, off + lim).map(x => ({ ...x, fav: f.has(x.id) })) };
   },
   async nows(q) {
-    // ponytail: one guide request per channel; only when the provider answers this browser directly, so a
-    // channel page never turns into 60 requests through /api/proxy. A whole-guide (XMLTV) cache if it's missed.
-    if (!direct) return {};
+    // ponytail: one short-guide request per channel shown (straight to the provider). A whole-guide (XMLTV) cache if it's slow.
     const now = Date.now() / 1000, ids = (q.get('ids') || '').split(',').filter(Boolean).slice(0, 200), o = {};
     await Promise.all(ids.map(id => epg(id).then(l => { const e = l.find(x => x.start <= now && x.end > now); if (e) o[id] = e.title; })));
     return o;
@@ -345,21 +336,60 @@ function parseLogin(host, user, pass) {
     return { host: u.origin, user, pass };
   } catch (e) { return null; }
 }
+/* Device activation, like the app's Welcome screen (core/src/cloud.rs): a 6-character code the provider adds a
+   playlist to in the admin panel; it shows up here by itself. Same /api/device endpoint the apps use. */
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no look-alike characters
+function deviceCode() {
+  let c = LS.get('device', '');
+  if (!/^[A-Z0-9]{4,12}$/.test(c)) {
+    c = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => CODE_CHARS[b % CODE_CHARS.length]).join('');
+    LS.set('device', c);
+  }
+  return c;
+}
+const cloud = body => fetch('/api/device', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ device_id: deviceCode(), platform: 'web', app_version: 'web', ...body }) }).then(r => r.json());
+const fromCloud = d => {
+  const p = d && !d.expired && (d.playlists || []).find(x => x.server_url && x.username);
+  const c = p && parseLogin(p.server_url, p.username, p.password || '');
+  return c ? { ...c, cloud: p.id } : null;
+};
 function loginScreen(msg) {
   const box = document.createElement('div');
   box.id = 'login';
-  box.innerHTML = `<form class="card">
+  box.innerHTML = `<div class="card">
     <div class="brand">ZIPTV <b>PRO</b></div>
-    <p class="muted">Sign in with your IPTV provider (Xtream Codes). Your login stays in this browser.</p>
-    <input class="field" name="host" placeholder="Server URL (http://example.com:8080)" autocomplete="url" required>
-    <input class="field" name="user" placeholder="Username" autocomplete="username">
-    <input class="field" name="pass" placeholder="Password" type="password" autocomplete="current-password">
-    <div class="err">${msg || ''}</div>
-    <button class="go" type="submit">Sign in</button>
-  </form>`;
+    <div class="act-code">
+      <div class="notice"></div>
+      <div class="lbl">DEVICE ACTIVATION</div>
+      <div class="code">${deviceCode()}</div>
+      <p class="muted">Give this code to your provider. Your playlist appears here automatically once it's added.</p>
+      <button class="alt" type="button" data-to="manual">Enter playlist details instead</button>
+    </div>
+    <form class="hidden">
+      <p class="muted">Sign in with your IPTV provider (Xtream Codes). Your login stays in this browser.</p>
+      <input class="field" name="host" placeholder="Server URL (http://example.com:8080)" autocomplete="url" required>
+      <input class="field" name="user" placeholder="Username" autocomplete="username">
+      <input class="field" name="pass" placeholder="Password" type="password" autocomplete="current-password">
+      <div class="err">${msg || ''}</div>
+      <button class="go" type="submit">Sign in</button>
+      <button class="alt" type="button" data-to="code">Back to device activation</button>
+    </form>
+  </div>`;
   document.body.appendChild(box);
-  const form = box.querySelector('form'), err = box.querySelector('.err');
-  form.host.focus();
+  const form = box.querySelector('form'), err = box.querySelector('.err'), act = box.querySelector('.act-code');
+  const show = manual => { form.classList.toggle('hidden', !manual); act.classList.toggle('hidden', manual); if (manual) form.host.focus(); };
+  box.querySelectorAll('[data-to]').forEach(b => { b.onclick = () => show(b.dataset.to === 'manual'); });
+  if (msg) show(true);
+  const enter = c => { clearInterval(poll); LS.set('creds', c); creds = c; box.remove(); start(); };
+  // Checks in now and every 10 s until the provider adds a playlist to this code.
+  const check = () => cloud({}).then(d => {
+    box.querySelector('.notice').textContent = d && d.expired ? ['Your subscription has expired', d.notice].filter(Boolean).join('\n') : '';
+    const c = fromCloud(d);
+    if (c && document.body.contains(box)) enter(c);
+  }).catch(() => {});
+  const poll = setInterval(check, 10000);
+  check();
   form.onsubmit = e => {
     e.preventDefault();
     const c = parseLogin(form.host.value, form.user.value, form.pass.value);
@@ -367,9 +397,25 @@ function loginScreen(msg) {
     err.textContent = 'Signing in…';
     xt(c, '').then(j => {
       if (!j || !j.user_info || String(j.user_info.auth) !== '1') throw new Error('auth');
-      LS.set('creds', c); creds = c; box.remove(); start();
-    }).catch(() => { err.textContent = 'Couldn\'t sign in: check the server URL, username and password'; });
+      // Like the app's manual sign-in: also saved on this device code, so the admin panel sees it.
+      cloud({ action: 'add_playlist', name: c.host.replace(/^https?:\/\//, ''), server_url: c.host, username: c.user, password: c.pass })
+        .catch(() => {});
+      enter(c);
+    }).catch(e => {
+      err.textContent = /^HTTP/.test(e.message) || e.message === 'auth' ? 'Couldn\'t sign in: check the server URL, username and password'
+        : location.protocol === 'https:' && /^http:/i.test(c.host) ? 'This provider is http only: browsers block it on this https page'
+          : 'Couldn\'t reach the provider from this browser (it may block web browsers)';
+    });
   };
+}
+// A playlist the admin panel gave this code follows the panel: changed = switch to it, removed/expired = back to the code.
+function recheck() {
+  cloud({}).then(d => {
+    if (!creds || !creds.cloud) return;
+    const c = fromCloud(d);
+    if (!c) { localStorage.removeItem('zp.creds'); location.reload(); }
+    else if (c.host !== creds.host || c.user !== creds.user || c.pass !== creds.pass) { LS.set('creds', c); location.reload(); }
+  }).catch(() => {});
 }
 function start() {
   const so = document.getElementById('signout');
@@ -377,13 +423,8 @@ function start() {
     so.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.09 15.59 11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5a2 2 0 0 0-2 2v4h2V5h14v14H5v-4H3v4a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg>';
     so._act = so.onclick = () => { if (confirm('Sign out of ' + creds.host + '?')) { localStorage.removeItem('zp.creds'); location.reload(); } };
   }
-  if (location.protocol === 'https:' && /^http:/i.test(creds.host)) {
-    // ponytail: an https page can't play an http provider's video (mixed content); browsers try https first, and
-    // movies/episodes fall through to the built-in sources. Live TV needs a provider with https.
-    console.info('ZIPTV web: provider is http; live channels play only if it also answers on https');
-  }
   const s = document.createElement('script');
   s.src = '/play/app.js';
   document.body.appendChild(s);
 }
-if (creds) start(); else loginScreen();
+if (creds) { start(); recheck(); } else loginScreen();

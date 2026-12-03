@@ -11,9 +11,13 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   Applies to live, movies and episodes. Don't add proxying for media, ever.
 - **Only show sources this browser can actually play.** Every candidate is test-played in a hidden muted
   `<video>` in the viewer's browser (needs decoded picture and sound). The test traffic goes from host to browser.
-- Allowed through Cloudflare: small JSON/HTML only. That covers the provider's catalog lists via `/api/proxy`
-  (only when the provider blocks browsers/CORS), TMDB (`/api/tmdb`) and source finding (`/api/sources`).
-  Owner chose "video only" on 2026-12-03.
+- **No movie/TV/channel data passes through Cloudflare (owner: "all of them").** The browser itself fetches the
+  provider's lists, TMDB, Cinemeta and the source sites. A provider or site that blocks browsers (no CORS) or is
+  http-only (mixed content on https) simply can't be used. Never route these through `/api/proxy`.
+- Cloudflare serves only the static files, `/api/config` (the TMDB read token) and `/api/device` (code login, the
+  same endpoint the apps use).
+- Sign-in matches the apps: a 6-character device code (admin panel assigns the playlist; polled every 10 s), with
+  "Enter playlist details instead" for manual login, which is also saved to the code with `add_playlist`.
 
 ## Files (main branch)
 | File | Role |
@@ -21,11 +25,13 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
 | `public/play.html` | Page (copy of tv/index.html, plus a sign-out button, `web.css`, module `backend.js`) |
 | `public/play/app.js` | **Copy of v11 `tv/app.js`**; only these hooks changed: `api` → `PLAY.api`, `/tv/` → `/play/`, live/VOD URLs → `PLAY.live`/`PLAY.vod`, "Record on PC" button off |
 | `public/play/app.css`, `hls.js`, `mpegts.js` | Copies of v11 `tv/app.css` and `tv/vendor/*` |
-| `public/play/backend.js` | Answers app.js's `/api/tv/*` routes in the browser, porting `lan.rs` `api()` route by route. Also sign-in, localStorage user data and the playability test |
-| `public/play/titles.js` | Ports of `clean_title` (tmdb.rs), `match_key`/`fold` (lib.rs), `clean_channel_name` (names.rs). Shared by browser and functions |
+| `public/play/backend.js` | Answers app.js's `/api/tv/*` routes in the browser, porting `lan.rs` `api()` route by route. Also code login and manual sign-in, localStorage user data and the playability test |
+| `public/play/scrapers.js` | Port of the Kotlin scrapers (`native/app/shared/kotlin/com/ziptv/sources`), running in the browser. Plain GETs (a browser can't send the app's UA/Referer/Cookie) |
+| `public/play/tmdb.js` | Port of tmdb.rs lookup/normalize/person, calling TMDB from the browser with the token from `/api/config` |
+| `functions/api/config.js` | Returns `{ tmdbToken }` from the Pages env `TMDB_TOKEN` |
+| `functions/api/device.js` | (shared with the apps) accepts platform `web` |
+| `public/play/titles.js` | Ports of `clean_title` (tmdb.rs), `match_key`/`fold` (lib.rs), `clean_channel_name` (names.rs) |
 | `public/play/web.css` | Sign-in card only |
-| `functions/_tmdb.js`, `functions/api/tmdb.js` | Port of tmdb.rs lookup/normalize/person. Needs `TMDB_TOKEN` in the Pages env |
-| `functions/api/sources.js` | Port of the Kotlin scrapers (`native/app/shared/kotlin/com/ziptv/sources`). One site per request (Worker limit: 50 subrequests) |
 
 ## Keeping it 1:1 with the app
 - When v11's `tv/app.js` changes, re-copy it and re-apply the hooks listed above (grep `PLAY.` in the copy).
@@ -38,10 +44,11 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   E-AC3/DTS), then 1080 > 720 > 4K > rest. The test then drops anything that doesn't play.
 
 ## Known limits
-- `http://` providers: an https page can't load their video. Movies/episodes fall back to sources; live needs an https provider.
-- "Now playing" on channel lists only works when the provider answers the browser directly (avoids 60 proxy calls).
+- Providers must allow browsers (CORS) and be https; otherwise sign-in says so. Many Xtream panels don't.
+- Source sites mostly don't allow browsers (CORS). Ones that do (Stremio addons such as HdHub, likely Wing's
+  JSON API) work; HubCloud-chain sites probably find nothing. Without a TMDB token, Cinemeta supplies the
+  IMDb/TMDB ids the sources need.
 - Layout is TV-sized: fine on desktop, small on phones.
-- Cloudflare free plan allows 10 ms CPU per request; a huge scraper page could hit it, and that site then returns nothing.
 - No recordings.
 
 ## Log
@@ -52,6 +59,12 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
 - 2026-12-03 (app, v10-native): fixed the "Update available" dialog not reacting to taps on phones. The backdrop
   consumed pointer moves, which cancelled the buttons' clicks.
 
+- 2026-12-03: Everything moved into the browser (owner: "all of them"): scrapers.js and tmdb.js now run client-side,
+  `/api/sources` and `/api/tmdb` removed, and the provider lists no longer use `/api/proxy`. Added device-code login
+  like the apps. Fixed the series source search getting raw provider names ("EN - Show"): cleaned first. Tested
+  locally: code login, sign-in, home, series to episode playback (direct from provider). The only server call
+  was `/api/config`.
+
 ## Todo / ideas
-- Verify each scraper live on ziptvpro.pages.dev once `TMDB_TOKEN` is set.
+- Verify which scraper sites allow browsers once live (sandbox can't reach them).
 - Phone layout for /play (bigger root font under ~800px).

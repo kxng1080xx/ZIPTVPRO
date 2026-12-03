@@ -1,5 +1,5 @@
 /* Title helpers ported from the v11 core (native/core/src: tmdb.rs clean_title, lib.rs match_key/fold,
-   names.rs clean_channel_name). Shared by the /play page and the Pages Functions (functions/api/*). */
+   names.rs clean_channel_name). Used by the /play page (backend.js, scrapers.js, tmdb.js). */
 
 const TAGS = [
   /^\s*[[({|]\s*[A-Za-z0-9 .+-]{1,18}\s*[\])}|]\s*/,
