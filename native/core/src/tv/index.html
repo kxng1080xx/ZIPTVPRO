@@ -6,24 +6,28 @@
 <title>ZIPTV Pro</title>
 <link rel="stylesheet" href="/tv/app.css">
 </head>
-<body>
-<nav id="rail">
+<body class="over">
+<div id="shade"></div>
+<header id="nav">
   <div class="brand">ZIPTV <b>PRO</b></div>
-  <a class="nav f" data-view="home" tabindex="0">Home</a>
-  <a class="nav f" data-view="live" tabindex="0">Live TV</a>
-  <a class="nav f" data-view="movies" tabindex="0">Movies</a>
-  <a class="nav f" data-view="series" tabindex="0">Series</a>
-  <a class="nav f" data-view="search" tabindex="0">Search</a>
-  <a class="nav f" data-view="recordings" tabindex="0">Recordings</a>
-  <a class="nav f" id="fsnav" tabindex="0">Full screen</a>
-  <div class="clock" id="clock"></div>
-</nav>
+  <nav class="pill" role="tablist">
+    <a class="tab" data-view="home" role="tab" tabindex="0">Home</a>
+    <a class="tab" data-view="live" role="tab" tabindex="0">Live TV</a>
+    <a class="tab" data-view="movies" role="tab" tabindex="0">Movies</a>
+    <a class="tab" data-view="series" role="tab" tabindex="0">Series</a>
+  </nav>
+  <div class="acts">
+    <a class="ia dim f nav-act" data-view="search" tabindex="0" aria-label="Search"></a>
+    <a class="ia dim f nav-act" id="fsnav" tabindex="0" aria-label="Full screen"></a>
+  </div>
+</header>
 <main id="main"></main>
 <div id="player" class="hidden">
   <video id="video" playsinline></video>
   <div id="loading" class="loading"><div class="spinner"></div><div class="lt"></div></div>
   <div id="osd" class="osd off"></div>
 </div>
+<div id="pop" class="hidden"></div>
 <div id="toast" class="toast hidden"></div>
 <script src="/tv/app.js"></script>
 </body>

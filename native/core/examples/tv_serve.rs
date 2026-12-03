@@ -5,14 +5,15 @@ fn main() {
     let line = std::fs::read_to_string(home.join("playlists.tsv")).unwrap().lines().next().unwrap().to_string();
     let f: Vec<&str> = line.split('\t').collect();
     let p = ziptv_core::Provider::new(f[1].into(), f[2].into(), f[3].into());
-    let catalog = std::fs::read_dir(&home).unwrap().flatten().map(|e| e.path())
-        .find(|x| x.file_name().unwrap().to_string_lossy().starts_with("catalog-")).unwrap();
+    // The most recently synced playlist's catalog, and that playlist's user data.
+    let catalog = std::fs::read_dir(&home).unwrap().flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("catalog-"))
+        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok()).unwrap().path();
     println!("catalog loaded: {}", p.load(catalog.to_string_lossy().into()));
     let tmp = std::env::temp_dir().join("ziptv_tv_serve");
     std::fs::create_dir_all(&tmp).unwrap();
-    if let Some(u) = std::fs::read_dir(&home).unwrap().flatten().map(|e| e.path()).find(|x| x.file_name().unwrap().to_string_lossy().starts_with("user-")) {
-        std::fs::copy(u, tmp.join("user.json")).unwrap();
-    }
+    let user_file = home.join(catalog.file_name().unwrap().to_string_lossy().replacen("catalog-", "user-", 1));
+    if user_file.exists() { std::fs::copy(user_file, tmp.join("user.json")).unwrap(); }
     let user = ziptv_core::UserStore::new(tmp.join("user.json").to_string_lossy().into());
     let s = ziptv_core::LanServer::new(8795);
     s.set_provider(Some(p), Some(user), f[0].into());

@@ -29,8 +29,9 @@ pub struct TvSource {
 /// when the provider's copy won't play in the TV browser.
 #[uniffi::export(callback_interface)]
 pub trait TvSourceFinder: Send + Sync {
-    /// Best first, for what a TV browser plays. Blocking (the scrapers take ~10-30 s); runs on a request thread.
-    fn find(&self, title: String, year: String, series: bool, season: u32, episode: u32, id: String) -> Vec<TvSource>;
+    /// Best first, for what this TV browser plays. `caps` = what the page detected, comma-separated
+    /// ("4k,hevc10,hdr10,hlg,dv,av1"). Blocking (the scrapers take ~10-30 s); runs on a request thread.
+    fn find(&self, title: String, year: String, series: bool, season: u32, episode: u32, id: String, caps: String) -> Vec<TvSource>;
 }
 
 #[derive(uniffi::Object)]
@@ -513,26 +514,107 @@ impl LanServer {
             "info" => json!({ "name": *self.name.read().unwrap(), "recording": self.recorder.read().unwrap().is_some() }),
             "home" => {
                 let u = user.as_ref();
+                let favs = |k| u.map(|u| u.favorites(k)).unwrap_or_default();
+                // Same picks as the app's Home (HomeScreen.kt): provider ratings 7..9.7 (10 is usually a placeholder).
+                let mut top_m: Vec<_> = p.movies(None).into_iter().filter(|m| (7.0..=9.7).contains(&m.rating)).collect();
+                top_m.sort_by(|a, b| b.rating.total_cmp(&a.rating).then(b.added.cmp(&a.added)));
+                let mut top_s: Vec<_> = p.series(None).into_iter().filter(|s| (7.0..=9.7).contains(&s.rating)).collect();
+                top_s.sort_by(|a, b| b.rating.total_cmp(&a.rating).then(b.added.cmp(&a.added)));
                 json!({
                     "continue": u.map(|u| u.continue_watching()).unwrap_or_default(),
-                    "favorites": p.channels_by_ids(u.map(|u| u.favorites(ContentKind::Live)).unwrap_or_default()).iter().map(chan).collect::<Vec<_>>(),
+                    "favorites": p.channels_by_ids(favs(ContentKind::Live)).iter().map(chan).collect::<Vec<_>>(),
                     "recent": p.channels_by_ids(u.map(|u| u.recent()).unwrap_or_default()).iter().map(chan).collect::<Vec<_>>(),
-                    "movies": p.recently_added_movies(24).iter().map(movie).collect::<Vec<_>>(),
-                    "series": p.recently_added_series(24).iter().map(series).collect::<Vec<_>>(),
+                    "movies": p.recently_added_movies(30).iter().map(movie).collect::<Vec<_>>(),
+                    "series": p.recently_added_series(30).iter().map(series).collect::<Vec<_>>(),
+                    "favMovies": p.movies_by_ids(favs(ContentKind::Movie)).iter().map(movie).collect::<Vec<_>>(),
+                    "favSeries": p.series_by_ids(favs(ContentKind::Series)).iter().map(series).collect::<Vec<_>>(),
+                    "topMovies": top_m.iter().take(30).map(movie).collect::<Vec<_>>(),
+                    "topSeries": top_s.iter().take(30).map(series).collect::<Vec<_>>(),
+                    "lists": movie_lists_json(&p, u),
                 })
+            }
+            // The app's Movies/Series category rows (Cinemeta catalogs merged with the playlist, Extras.movieRow).
+            // paths = "top|year/genre=2026"; missing=1 keeps only titles the playlist lacks.
+            "row" => {
+                let series = arg("kind") == "series";
+                let paths: Vec<String> = arg("paths").split('|').filter(|s| !s.is_empty()).map(String::from).collect();
+                let items = cine_catalog(if series { "series" } else { "movie" }, &paths);
+                let recent = arg("recent") == "1"; // "New releases" with a genre: this year's and last year's only
+                let year = civil_year(now);
+                let items = items.into_iter().filter(|c| !recent || c.year.as_deref().and_then(|y| y.get(..4)).and_then(|y| y.parse::<i64>().ok()).unwrap_or(0) >= year - 1).collect();
+                json!(cine_row(&p, series, items, false))
+            }
+            "lists" => {
+                if let Some(u) = &user {
+                    let mut l = movie_lists(u);
+                    let name = arg("name").replace(['\t', '\n', '\r'], " ").trim().to_string();
+                    let id = arg("id");
+                    match arg("op").as_str() {
+                        "toggle" if !name.is_empty() => match l.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+                            Some((_, ids)) => if let Some(i) = ids.iter().position(|x| *x == id) { ids.remove(i); } else { ids.push(id) },
+                            None => l.push((name, vec![id])),
+                        },
+                        "delete" => l.retain(|(n, _)| *n != name),
+                        "move" => if let Some((_, ids)) = l.iter_mut().find(|(n, _)| *n == name) {
+                            let from = num("from", 0);
+                            let to = if arg("by") == "-1" { from.wrapping_sub(1) } else { from + 1 };
+                            if from < ids.len() && to < ids.len() { ids.swap(from, to); }
+                        },
+                        _ => {}
+                    }
+                    if !arg("op").is_empty() {
+                        let text = l.iter().filter(|(_, ids)| !ids.is_empty()).map(|(n, ids)| format!("{n}\t{}", ids.join(","))).collect::<Vec<_>>().join("\n");
+                        u.set_setting("movie_lists".into(), (!text.is_empty()).then_some(text));
+                    }
+                }
+                json!(movie_lists_json(&p, user.as_ref()))
+            }
+            "fav" => json!({ "on": user.as_ref().is_some_and(|u| u.is_favorite(kind_arg(&arg("kind")), arg("id"))) }),
+            "similar" => {
+                let related = self.tmdb.read().unwrap().clone().and_then(|t| t.lookup(ContentKind::Movie, arg("title"), Some(arg("year")).filter(|y| !y.is_empty())))
+                    .map(|m| m.related).unwrap_or_default();
+                json!(p.similar_movies(related, arg("id")).iter().map(movie).collect::<Vec<_>>())
+            }
+            "person" => {
+                let titles = self.tmdb.read().unwrap().clone().map(|t| t.person_movies(num("id", 0) as i64)).unwrap_or_default();
+                json!(p.similar_movies(titles, String::new()).iter().map(movie).collect::<Vec<_>>())
             }
             "meta" => {
                 let kind = if arg("kind") == "series" { ContentKind::Series } else { ContentKind::Movie };
                 let year = Some(arg("year")).filter(|y| !y.is_empty());
                 json!(self.tmdb.read().unwrap().clone().and_then(|t| t.lookup(kind, arg("title"), year)))
             }
-            "categories" => json!(p.categories(ContentKind::Live).iter().map(|c| json!({ "id": c.id, "name": c.name, "count": c.count })).collect::<Vec<_>>()),
+            // Like the app's category column: Favorites + Recently watched, then pinned, then the rest (A-Z if set).
+            "categories" => {
+                let u = user.as_ref();
+                let pinned: std::collections::HashSet<String> = u.map(|u| u.pinned(ContentKind::Live)).unwrap_or_default().into_iter().collect();
+                let mut cats = p.categories(ContentKind::Live);
+                if u.and_then(|u| u.setting("cat_sort".into())).as_deref() == Some("az") { cats.sort_by_key(|c| c.name.to_lowercase()); }
+                cats.sort_by_key(|c| !pinned.contains(&c.id)); // stable: keeps the order within each group
+                let mut out = vec![
+                    json!({ "id": "__fav", "name": "Favorites", "count": u.map_or(0, |u| u.favorites(ContentKind::Live).len()), "icon": "star" }),
+                    json!({ "id": "__recent", "name": "Recently watched", "count": u.map_or(0, |u| u.recent().len()), "icon": "history" }),
+                ];
+                out.extend(cats.iter().map(|c| json!({ "id": c.id, "name": c.name, "count": c.count, "pinned": pinned.contains(&c.id) })));
+                json!(out)
+            }
             "channels" => {
                 let cat = arg("cat");
-                let list = p.channels(if cat.is_empty() { None } else { Some(cat) });
+                let u = user.as_ref();
+                let list = match cat.as_str() {
+                    "__fav" => p.channels_by_ids(u.map(|u| u.favorites(ContentKind::Live)).unwrap_or_default()),
+                    "__recent" => p.channels_by_ids(u.map(|u| u.recent()).unwrap_or_default()),
+                    "" => p.channels(None),
+                    _ => p.channels(Some(cat)),
+                };
+                let q = arg("q").to_lowercase();
+                let list: Vec<_> = if q.is_empty() { list } else { list.into_iter().filter(|c| c.name.to_lowercase().contains(&q)).collect() };
+                let favs: std::collections::HashSet<String> = u.map(|u| u.favorites(ContentKind::Live)).unwrap_or_default().into_iter().collect();
                 let (off, lim) = (num("offset", 0), num("limit", 60).min(200));
                 // No guide here: its first download can take ~30 s. The page asks /nows afterwards.
-                json!({ "total": list.len(), "items": list.iter().skip(off).take(lim).map(chan).collect::<Vec<_>>() })
+                json!({ "total": list.len(), "items": list.iter().skip(off).take(lim).map(|c| {
+                    let mut v = chan(c); v["fav"] = json!(favs.contains(&c.stream_id)); v
+                }).collect::<Vec<_>>() })
             }
             "nows" => {
                 let m: serde_json::Map<String, Value> = arg("ids").split(',').filter(|i| !i.is_empty()).take(200).filter_map(|id| {
@@ -542,15 +624,26 @@ impl LanServer {
             }
             "epg" => json!(p.epg(arg("id")).into_iter().filter(|e| e.end > now).take(12)
                 .map(|e| json!({ "title": e.title, "desc": e.description, "start": e.start, "end": e.end })).collect::<Vec<_>>()),
+            // The app's "All movies"/"All series" grid: one entry per title, plus Cinemeta's top titles the
+            // playlist lacks, newest year first. sort=added = "Recently added" (the provider's newest 200).
             "movies" | "series" => {
                 let (off, lim) = (num("offset", 0), num("limit", 48).min(200));
-                if route == "movies" {
-                    let mut l = p.movies(None); l.sort_by(|a, b| b.added.cmp(&a.added));
-                    json!({ "total": l.len(), "items": l.iter().skip(off).take(lim).map(movie).collect::<Vec<_>>() })
-                } else {
-                    let mut l = p.series(None); l.sort_by(|a, b| b.added.cmp(&a.added));
-                    json!({ "total": l.len(), "items": l.iter().skip(off).take(lim).map(series).collect::<Vec<_>>() })
+                let is_series = route == "series";
+                let all: Arc<Vec<Value>> = if arg("sort") == "added" {
+                    Arc::new(if is_series { p.recently_added_series(200).iter().map(series).collect() } else { p.recently_added_movies(200).iter().map(movie).collect() })
+                } else { grid(&p, is_series) };
+                json!({ "total": all.len(), "items": all.iter().skip(off).take(lim).collect::<Vec<_>>() })
+            }
+            "episodes" if arg("id").starts_with("ext:") => {
+                let mut eps = cine_episodes(&arg("id")[4..], now);
+                if let Some(u) = &user {
+                    for e in &mut eps {
+                        if let Some(w) = u.progress(format!("episode:{}", e["id"].as_str().unwrap_or_default())) {
+                            e["progress"] = json!({ "pos": w.position_ms, "dur": w.duration_ms });
+                        }
+                    }
                 }
+                json!(eps)
             }
             "episodes" => match p.episodes(arg("id")) {
                 Ok(eps) => json!(eps.iter().map(|e| json!({
@@ -565,7 +658,7 @@ impl LanServer {
             "sources" => {
                 let finder = self.finder.read().unwrap().clone();
                 let list = finder.map(|f| f.find(arg("title"), arg("year"), arg("series") == "1",
-                    num("season", 0) as u32, num("episode", 0) as u32, arg("id"))).unwrap_or_default();
+                    num("season", 0) as u32, num("episode", 0) as u32, arg("id"), arg("caps"))).unwrap_or_default();
                 json!(list.iter().map(|s| json!({
                     "url": format!("/src/play?u={}&h={}", pct_encode(&s.url), pct_encode(&s.headers)),
                     "label": s.label, "height": s.height, "hls": s.hls,
@@ -576,15 +669,23 @@ impl LanServer {
                 json!(user.as_ref().and_then(|u| u.progress(key)))
             }
             "search" => {
-                let r = p.search(arg("q"), 30);
+                let r = p.search(arg("q"), 40);
                 json!({ "channels": r.channels.iter().map(chan).collect::<Vec<_>>(), "movies": r.movies.iter().map(movie).collect::<Vec<_>>(),
                         "series": r.series.iter().map(series).collect::<Vec<_>>() })
+            }
+            // Titles the playlist doesn't have (Extras.search): played through the built-in sources.
+            "search-extra" => {
+                let q = pct_encode(arg("q").trim());
+                let path = vec![format!("top/search={q}")];
+                let pick = |series: bool| cine_row(&p, series, cine_catalog(if series { "series" } else { "movie" }, &path), true)
+                    .into_iter().take(20).collect::<Vec<_>>();
+                json!({ "movies": pick(false), "series": pick(true) })
             }
             "save-progress" => {
                 if let (Some(u), Ok(w)) = (&user, serde_json::from_value::<WatchProgress>(body)) { u.set_progress(w); }
                 json!({ "ok": true })
             }
-            "favorite" => json!({ "on": user.as_ref().map(|u| u.toggle_favorite(ContentKind::Live, arg("id"))).unwrap_or(false) }),
+            "favorite" => json!({ "on": user.as_ref().map(|u| u.toggle_favorite(kind_arg(&arg("kind")), arg("id"))).unwrap_or(false) }),
             "watched" => { if let Some(u) = &user { u.add_recent(arg("id")); } json!({ "ok": true }) }
             "record" => {
                 let Some(rec) = self.recorder.read().unwrap().clone() else { return json_out(req, 400, json!({ "error": "Recording isn't available" })) };
@@ -605,9 +706,164 @@ impl LanServer {
     }
 }
 
-fn chan(c: &crate::Channel) -> Value { json!({ "id": c.stream_id, "name": c.name, "logo": c.logo.as_ref().or(c.alt_logo.as_ref()), "cat": c.category_id }) }
+fn chan(c: &crate::Channel) -> Value { json!({ "id": c.stream_id, "name": c.name, "logo": c.logo.as_ref().or(c.alt_logo.as_ref()), "alt": c.alt_logo, "cat": c.category_id }) }
 fn movie(m: &crate::Movie) -> Value { json!({ "id": m.stream_id, "name": m.name, "poster": m.poster, "year": m.year, "rating": m.rating, "ext": m.extension }) }
 fn series(s: &crate::Series) -> Value { json!({ "id": s.series_id, "name": s.name, "poster": s.cover, "year": s.year, "rating": s.rating }) }
+
+fn kind_arg(k: &str) -> ContentKind {
+    match k { "movie" => ContentKind::Movie, "series" => ContentKind::Series, _ => ContentKind::Live }
+}
+
+/// The app's movie playlists (setting "movie_lists": one "name<TAB>id,id" line each, AppModel.movieLists).
+fn movie_lists(u: &UserStore) -> Vec<(String, Vec<String>)> {
+    u.setting("movie_lists".into()).unwrap_or_default().lines().filter_map(|l| l.split_once('\t'))
+        .map(|(n, ids)| (n.to_string(), ids.split(',').filter(|s| !s.is_empty()).map(String::from).collect())).collect()
+}
+
+fn movie_lists_json(p: &Provider, u: Option<&Arc<UserStore>>) -> Value {
+    json!(u.map(|u| movie_lists(u)).unwrap_or_default().into_iter().map(|(name, ids)| {
+        json!({ "name": name, "movies": p.movies_by_ids(ids).iter().map(movie).collect::<Vec<_>>() })
+    }).filter(|l| l["movies"].as_array().is_some_and(|a| !a.is_empty())).collect::<Vec<_>>())
+}
+
+/// One Cinemeta (Stremio's free catalog) title, as the app's Extras reads them.
+#[derive(Clone)]
+struct Cine { imdb: String, name: String, year: Option<String>, poster: Option<String>, rating: f32 }
+
+const CINEMETA: &str = "https://v3-cinemeta.strem.io";
+
+fn cine_get(path: &str) -> Option<Value> {
+    ureq::get(&format!("{CINEMETA}/{path}")).timeout(std::time::Duration::from_secs(15)).call().ok()?.into_json().ok()
+}
+
+fn year_in(s: &str) -> Option<String> {
+    s.as_bytes().windows(4).position(|w| w.iter().all(u8::is_ascii_digit)).map(|i| s[i..i + 4].to_string())
+}
+
+fn cine_items(v: Option<Value>) -> Vec<Cine> {
+    let metas = v.and_then(|v| v.get("metas").and_then(Value::as_array).cloned()).unwrap_or_default();
+    metas.iter().filter_map(|m| {
+        let s = |k: &str| m.get(k).and_then(Value::as_str).filter(|x| !x.is_empty());
+        let imdb = s("imdb_id").or(s("id")).filter(|x| x.starts_with("tt"))?.to_string();
+        Some(Cine {
+            imdb, name: s("name")?.to_string(), year: s("releaseInfo").and_then(year_in),
+            poster: s("poster").map(|p| p.replace("/poster/small/", "/poster/medium/")),
+            rating: s("imdbRating").and_then(|r| r.parse().ok()).unwrap_or(0.0),
+        })
+    }).collect()
+}
+
+/// Catalog pages fetched in parallel, cached for the run (like Extras.catalog), duplicates dropped.
+fn cine_catalog(kind: &str, paths: &[String]) -> Vec<Cine> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Vec<Cine>>>> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let pages: Vec<Vec<Cine>> = std::thread::scope(|s| {
+        let jobs: Vec<_> = paths.iter().map(|p| {
+            let key = format!("{kind}/{p}");
+            s.spawn(move || {
+                if let Some(v) = cache.lock().unwrap().get(&key) { return v.clone(); }
+                let v = cine_items(cine_get(&format!("catalog/{key}.json")));
+                if !v.is_empty() { cache.lock().unwrap().insert(key, v.clone()); }
+                v
+            })
+        }).collect();
+        jobs.into_iter().map(|j| j.join().unwrap_or_default()).collect()
+    });
+    let mut seen = std::collections::HashSet::new();
+    pages.into_iter().flatten().filter(|c| seen.insert(c.imdb.clone())).collect()
+}
+
+/// Cinemeta titles merged with the playlist (Extras.movieRow): a title the playlist has is its own copy
+/// (plays from the provider) with Cinemeta's clean name/poster/year; the rest are "ext:<imdb>" extras.
+/// `only_missing` keeps just the extras.
+fn cine_row(p: &Provider, is_series: bool, items: Vec<Cine>, only_missing: bool) -> Vec<Value> {
+    let kind = if is_series { ContentKind::Series } else { ContentKind::Movie };
+    let have = p.match_titles(kind, items.iter().map(|c| crate::tmdb::RelatedTitle { title: c.name.clone(), year: c.year.clone() }).collect());
+    let ids: Vec<String> = have.iter().flatten().cloned().collect();
+    let own: std::collections::HashMap<String, Value> = if is_series {
+        p.series_by_ids(ids).iter().map(|s| (s.series_id.clone(), series(s))).collect()
+    } else {
+        p.movies_by_ids(ids).iter().map(|m| (m.stream_id.clone(), movie(m))).collect()
+    };
+    let mut seen = std::collections::HashSet::new();
+    items.iter().zip(have).filter_map(|(c, h)| {
+        let v = match h.and_then(|id| own.get(&id).cloned()) {
+            Some(_) if only_missing => return None,
+            Some(mut v) => {
+                v["name"] = json!(c.name);
+                if c.poster.is_some() { v["poster"] = json!(c.poster); }
+                if c.year.is_some() { v["year"] = json!(c.year); }
+                v
+            }
+            None => json!({ "id": format!("ext:{}", c.imdb), "name": c.name, "poster": c.poster, "year": c.year, "rating": c.rating }),
+        };
+        seen.insert(v["id"].as_str().unwrap_or_default().to_string()).then_some(v)
+    }).collect()
+}
+
+/// "All movies"/"All series": the playlist (one entry per film, e.g. "Dune" and "Dune 4K" once) plus the
+/// 1000 most popular titles it lacks, newest year first. Cached until the catalog or extras change.
+fn grid(p: &Provider, is_series: bool) -> Arc<Vec<Value>> {
+    type Cache = std::sync::Mutex<std::collections::HashMap<bool, (usize, Arc<Vec<Value>>)>>;
+    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
+    let pages: Vec<String> = (0..20).map(|i| if i == 0 { "top".into() } else { format!("top/skip={}", i * 50) }).collect();
+    let extras = cine_catalog(if is_series { "series" } else { "movie" }, &pages);
+    let (names, mut own): (Vec<crate::tmdb::RelatedTitle>, Vec<(String, Value)>) = if is_series {
+        p.series(None).iter().map(|s| (crate::tmdb::RelatedTitle { title: s.name.clone(), year: s.year.clone() }, (s.series_id.clone(), series(s)))).unzip()
+    } else {
+        p.movies(None).iter().map(|m| (crate::tmdb::RelatedTitle { title: m.name.clone(), year: m.year.clone() }, (m.stream_id.clone(), movie(m)))).unzip()
+    };
+    let key = own.len() * 100_000 + extras.len();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((k, v)) = cache.lock().unwrap().get(&is_series) { if *k == key { return v.clone(); } }
+    let same = p.match_titles(if is_series { ContentKind::Series } else { ContentKind::Movie }, names);
+    let mut seen = std::collections::HashSet::new();
+    let mut i = 0;
+    own.retain(|(id, _)| { let k = same.get(i).cloned().flatten().unwrap_or_else(|| id.clone()); i += 1; seen.insert(k) });
+    let mut all: Vec<Value> = own.into_iter().map(|(_, v)| v).collect();
+    all.extend(cine_row(p, is_series, extras, true));
+    let year = |v: &Value| v["year"].as_str().and_then(|y| y.get(..4)).and_then(|y| y.parse::<i32>().ok()).unwrap_or(0);
+    all.sort_by_key(|v| std::cmp::Reverse(year(v))); // stable
+    let all = Arc::new(all);
+    cache.lock().unwrap().insert(is_series, (key, all.clone()));
+    all
+}
+
+/// An extra series' aired episodes from Cinemeta (Extras.episodes); specials left out.
+fn cine_episodes(imdb: &str, now: i64) -> Vec<Value> {
+    let (y, m, d) = ymd(now);
+    let today = format!("{y:04}-{m:02}-{d:02}");
+    let videos = cine_get(&format!("meta/series/{imdb}.json"))
+        .and_then(|v| v.get("meta")?.get("videos")?.as_array().cloned()).unwrap_or_default();
+    let mut eps: Vec<Value> = videos.iter().filter_map(|e| {
+        let n = |k: &str| e.get(k).and_then(Value::as_u64).unwrap_or(0);
+        let s = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let (season, number) = (n("season"), if n("episode") > 0 { n("episode") } else { n("number") });
+        let released = s("released");
+        if season == 0 || number == 0 || (released.len() >= 10 && released[..10] > *today) { return None; }
+        let title = if s("name").is_empty() { s("title") } else { s("name") };
+        let plot = if s("overview").is_empty() { s("description") } else { s("overview") };
+        Some(json!({ "id": format!("ext:{imdb}:{season}:{number}"), "season": season, "number": number, "title": title, "plot": plot,
+            "image": Some(s("thumbnail")).filter(|t| !t.is_empty()), "ext": null, "duration": 0, "progress": null }))
+    }).collect();
+    eps.sort_by_key(|e| (e["season"].as_u64(), e["number"].as_u64()));
+    eps
+}
+
+fn civil_year(now: i64) -> i64 { ymd(now).0 }
+
+/// Unix seconds -> (year, month, day), UTC (Howard Hinnant's civil_from_days).
+fn ymd(secs: i64) -> (i64, u32, u32) {
+    let z = secs.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
 
 fn text(req: Request, body: &'static str, ct: &str) {
     let _ = req.respond(Response::from_string(body).with_header(header("Content-Type", ct)).with_header(header("Cache-Control", "no-cache")));
@@ -701,7 +957,7 @@ Referer: https://site.example/")), (200, "VIDEO".into()));
     fn tv_page_sources_come_from_the_apps_finder_through_src_play() {
         struct Fake;
         impl TvSourceFinder for Fake {
-            fn find(&self, title: String, year: String, series: bool, season: u32, episode: u32, id: String) -> Vec<TvSource> {
+            fn find(&self, title: String, year: String, series: bool, season: u32, episode: u32, id: String, _caps: String) -> Vec<TvSource> {
                 assert_eq!((title.as_str(), year.as_str(), series, season, episode, id.as_str()), ("Dune", "2021", true, 2, 3, "77"));
                 vec![TvSource { url: "https://cdn.example/v.m3u8?t=1".into(), headers: "Referer: https://site.example/".into(), label: "1080p · Movy".into(), height: 1080, hls: true }]
             }

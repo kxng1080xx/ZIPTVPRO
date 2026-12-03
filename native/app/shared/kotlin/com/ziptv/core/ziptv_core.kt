@@ -658,7 +658,7 @@ internal interface UniffiCallbackInterfaceSyncListenerMethod0 : com.sun.jna.Call
     fun callback(`uniffiHandle`: Long,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceTvSourceFinderMethod0 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`title`: RustBuffer.ByValue,`year`: RustBuffer.ByValue,`series`: Byte,`season`: Int,`episode`: Int,`id`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`title`: RustBuffer.ByValue,`year`: RustBuffer.ByValue,`series`: Byte,`season`: Int,`episode`: Int,`id`: RustBuffer.ByValue,`caps`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 @Structure.FieldOrder("onProgress", "uniffiFree")
 internal open class UniffiVTableCallbackInterfaceSyncListener(
@@ -1923,7 +1923,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_method_synclistener_on_progress() != 3434.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_ziptv_core_checksum_method_tvsourcefinder_find() != 55995.toShort()) {
+    if (lib.uniffi_ziptv_core_checksum_method_tvsourcefinder_find() != 32803.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -7513,9 +7513,10 @@ public object FfiConverterTypeSyncListener: FfiConverterCallbackInterface<SyncLi
 public interface TvSourceFinder {
     
     /**
-     * Best first, for what a TV browser plays. Blocking (the scrapers take ~10-30 s); runs on a request thread.
+     * Best first, for what this TV browser plays. `caps` = what the page detected, comma-separated
+     * ("4k,hevc10,hdr10,hlg,dv,av1"). Blocking (the scrapers take ~10-30 s); runs on a request thread.
      */
-    fun `find`(`title`: kotlin.String, `year`: kotlin.String, `series`: kotlin.Boolean, `season`: kotlin.UInt, `episode`: kotlin.UInt, `id`: kotlin.String): List<TvSource>
+    fun `find`(`title`: kotlin.String, `year`: kotlin.String, `series`: kotlin.Boolean, `season`: kotlin.UInt, `episode`: kotlin.UInt, `id`: kotlin.String, `caps`: kotlin.String): List<TvSource>
     
     companion object
 }
@@ -7525,7 +7526,7 @@ public interface TvSourceFinder {
 // Put the implementation in an object so we don't pollute the top-level namespace
 internal object uniffiCallbackInterfaceTvSourceFinder {
     internal object `find`: UniffiCallbackInterfaceTvSourceFinderMethod0 {
-        override fun callback(`uniffiHandle`: Long,`title`: RustBuffer.ByValue,`year`: RustBuffer.ByValue,`series`: Byte,`season`: Int,`episode`: Int,`id`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+        override fun callback(`uniffiHandle`: Long,`title`: RustBuffer.ByValue,`year`: RustBuffer.ByValue,`series`: Byte,`season`: Int,`episode`: Int,`id`: RustBuffer.ByValue,`caps`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeTvSourceFinder.handleMap.get(uniffiHandle)
             val makeCall = { ->
                 uniffiObj.`find`(
@@ -7535,6 +7536,7 @@ internal object uniffiCallbackInterfaceTvSourceFinder {
                     FfiConverterUInt.lift(`season`),
                     FfiConverterUInt.lift(`episode`),
                     FfiConverterString.lift(`id`),
+                    FfiConverterString.lift(`caps`),
                 )
             }
             val writeReturn = { value: List<TvSource> -> uniffiOutReturn.setValue(FfiConverterSequenceTypeTvSource.lower(value)) }
