@@ -155,9 +155,38 @@ async function sources(q) {
     return (!hevc && /hevc|x265|h\.?265|10.?bit|\bhdr|dolby.?vision|\bdv\b|\bav1\b/.test(t) ? 40 : 0) +
       (/e-?ac-?3|\bddp|dd\+|atmos|truehd|\bdts/.test(t) ? 20 : 0) + rank(l.height) * 4 + (/\.mkv\b|\bmkv\b/.test(l.url + ' ' + t) ? 1 : 0);
   };
-  return uniq(found.flat().filter(l => l && /^https:/i.test(l.url)), l => l.url)
-    .map((l, i) => [score(l), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 15)
-    .map(([, , l]) => ({ url: l.url, label: l.label, height: l.height || 0, hls: !!l.hls }));
+  const ranked = uniq(found.flat().filter(l => l && /^https:/i.test(l.url)), l => l.url)
+    .map((l, i) => [score(l), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 20).map(x => x[2]);
+  // Only what this browser really plays: each link is opened here (host -> browser, never through the server).
+  const ok = await pool(ranked, 5, l => (l.hls ? Promise.resolve(true) : canPlay(l.url)));
+  return ranked.filter((l, i) => ok[i]).slice(0, 15).map(l => ({ url: l.url, label: l.label, height: l.height || 0, hls: !!l.hls }));
+}
+/* A link counts when a muted, hidden <video> decodes picture AND sound from it within 15 s (H.264/AAC yes;
+   HEVC on most PCs, E-AC3/DTS audio in Chrome/Firefox, dead or HTML-challenge links: no). */
+function canPlay(url) {
+  return new Promise(res => {
+    const v = document.createElement('video');
+    let done = false;
+    const end = ok => { if (done) return; done = true; clearTimeout(t); v.removeAttribute('src'); try { v.load(); } catch (e) {} res(ok); };
+    const t = setTimeout(() => end(false), 15000);
+    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    v.onerror = () => end(false);
+    v.onloadedmetadata = () => { if (!v.videoWidth) return end(false); const p = v.play(); if (p && p.catch) p.catch(() => end(false)); };
+    v.ontimeupdate = () => {
+      if (v.currentTime < 0.6) return;
+      const vid = v.webkitVideoDecodedByteCount, aud = v.webkitAudioDecodedByteCount;
+      end((vid === undefined || vid > 0) && (aud !== undefined ? aud > 0 : v.mozHasAudio !== false));
+    };
+    v.src = url;
+  });
+}
+async function pool(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i]).catch(() => false); }
+  }));
+  return out;
 }
 
 /* ------------------------------------------------------------ the routes (lan.rs api()) */
