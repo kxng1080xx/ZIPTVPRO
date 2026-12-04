@@ -1,3 +1,10 @@
+## ZIPTV Pro 11.5.2
+
+- Fixed: changing Picture size (Fit / Fill / Stretch) crashed the app on Fire TV and other Android devices.
+- Fixed: when your provider's copy of a movie or episode failed, every other source failed right after it and you got "Try again". Now the next source plays.
+- If your provider's copy fails before the other sources are found, the player waits for them ("Finding another source…") instead of giving up.
+- Fixed: the Update now / Later buttons didn't respond to taps on phones.
+
 ## ZIPTV Pro 11.4.3
 
 - Fixed: the "ZIPTV is on your TV" notification didn't appear the first time you allowed notifications.
