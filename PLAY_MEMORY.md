@@ -103,6 +103,11 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   MovieBox answers every Cloudflare request "403 Service not available in current region" (it blocks the data-centre
   IPs, not Jamaica: the app works from the phone), Movy answers 429 even after a retry. A browser can't call them
   either (no CORS, signed headers). Don't retry this. English sources in a browser need sites that allow it.
+- 2026-12-04: Owner: try yoruix/nuvio-providers in the browser first. Added Vidlink (enc-dec.app id -> vidlink.pro
+  API) and Vidnest (first.vidnest.fun, 6 servers, AES-GCM: local WebCrypto guess, else aesdec.nuvioapp.space;
+  their own proxy for flashstream/lethe CDNs). /api/page now passes Origin; get() falls back to it on 401/403.
+  Untested live (sites unreachable from the sandbox). Next candidates: UHDMovies, MoviesMod (driveseed chain needs
+  POST forms -> /api/page would need POST), Cinevibe, YFlix. Skip DahmerMovies (a.111477.xyz, Wing filters it).
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).

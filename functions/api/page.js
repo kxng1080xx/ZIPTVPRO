@@ -3,7 +3,7 @@
    anything that isn't text (a video file) is never passed on, only its final URL. Video stays host -> browser.
    ?url=<page>&h=<JSON {header: value}>&final=1 (final=1: just {"url","ok"} after redirects, no body). */
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15';
-const ALLOWED = ['accept', 'accept-language', 'referer', 'cookie'];
+const ALLOWED = ['accept', 'accept-language', 'referer', 'origin', 'cookie'];
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'X-Final-Url' };
 
 export async function onRequestGet({ request }) {

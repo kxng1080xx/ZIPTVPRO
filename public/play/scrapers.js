@@ -1,5 +1,6 @@
 /* The app's built-in sources, run in the viewer's browser (ported from native/app/shared/kotlin/com/ziptv/sources:
-   CinemaKit's HubCloud chain, Wing, HdHub, 4KHDHub, Hindmoviez, HDhub4u, Movies4u, VegaMovies). Each site is asked
+   CinemaKit's HubCloud chain, Wing, HdHub, 4KHDHub, Hindmoviez, HDhub4u, Movies4u, VegaMovies)
+   plus Vidlink and Vidnest from yoruix/nuvio-providers. Each site is asked
    by the browser first; one that blocks browsers is read through /api/page (text pages only).
    Only plain https links that need no special headers are kept; backend.js then test-plays them. */
 import { tm, search, details } from './tmdb.js';
@@ -20,7 +21,7 @@ async function get(ctx, url, headers, max = 3e6) {
   if (!viaPage.has(host)) {
     try {
       const r = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(9000) });
-      if (!r.ok) { r.body && r.body.cancel(); return null; }
+      if (!r.ok) { r.body && r.body.cancel(); if (r.status !== 401 && r.status !== 403) return null; throw 0; } // refused a browser: ask via the server
       const t = await r.text();
       return { text: t.slice(0, max), url: r.url };
     } catch (e) { viaPage.add(host); } // blocked (or down): try the server once
@@ -183,8 +184,62 @@ async function collect(provider, rels) {
 }
 const rel = (title, q, sizeText, resolve) => { const [size, gb] = parseSize(sizeText); return { title, q, size, gb, resolve }; };
 
+/* Vidnest answers AES-GCM encrypted (key = the base64 passphrase, 12-byte IV in front, as WebCrypto expects);
+   if that guess is wrong, the provider's own decrypt service is asked. */
+const VIDNEST_KEY = 'A7kP9mQeXU2BWcD4fRZV+Sg8yN0/M5tLbC1HJQwYe6o=';
+async function vidnestDecrypt(data) {
+  const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  try {
+    const raw = bytes(data), key = await crypto.subtle.importKey('raw', bytes(VIDNEST_KEY), 'AES-GCM', false, ['decrypt']);
+    return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, key, raw.slice(12))));
+  } catch (e) {}
+  try {
+    const r = await fetch('https://aesdec.nuvioapp.space/decrypt', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ encryptedData: data, passphrase: VIDNEST_KEY }), signal: AbortSignal.timeout(8000) });
+    const j = await r.json();
+    return j && j.decrypted ? JSON.parse(j.decrypted) : null;
+  } catch (e) { return null; }
+}
+
 /* ------------------------------------------------------------ the sites */
 const SITES = {
+  // Streaming sites from yoruix/nuvio-providers (English). They return HLS/MP4 links; backend.js keeps the ones
+  // this browser can open (their CDNs may want their own Referer, which a browser can't send).
+  async vidlink(ctx, r) {
+    if (!r.tmdb) return [];
+    const e = await getJson(ctx, `https://enc-dec.app/api/enc-vidlink?text=${r.tmdb}`);
+    if (!e || !e.result) return [];
+    const d = await getJson(ctx, `https://vidlink.pro/api/b/${r.movie ? 'movie/' + e.result : `tv/${e.result}/${r.season}/${r.episode}`}`,
+      { Referer: 'https://vidlink.pro/', Origin: 'https://vidlink.pro' });
+    const st = (d && d.stream) || {}, out = [];
+    if (st.playlist) out.push({ url: st.playlist, height: 0, hls: true });
+    for (const [k, v] of Object.entries(st.qualities || {})) if (v && v.url) out.push({ url: v.url, height: qualityNum(k + 'p') || parseInt(k, 10) || 0, hls: !/\.mp4(\?|$)/i.test(v.url) });
+    return out.map(l => ({ ...l, title: 'English Vidlink', label: [l.height ? l.height + 'p' : 'Auto', 'Vidlink', 'English'].join(' · ') }));
+  },
+  async vidnest(ctx, r) {
+    if (!r.tmdb) return [];
+    const H = { Referer: 'https://vidnest.fun/', Origin: 'https://vidnest.fun' }, out = [];
+    await Promise.all(['hollymoviehd', 'primesrc', 'ophim', 'flixhq', 'vidlink', 'rogflix'].map(async srv => {
+      let d = await getJson(ctx, `https://first.vidnest.fun/${srv}/${r.movie ? 'movie' : 'tv'}/${r.tmdb}${r.movie ? '' : `/${r.season}/${r.episode}`}${srv === 'flixhq' ? '?server=upcloud' : ''}`, H);
+      if (d && d.encrypted && d.data) d = await vidnestDecrypt(d.data);
+      if (!d) return;
+      const list = d.sources || d.streams || (typeof d.url === 'string' ? [{ url: d.url }] : typeof d.data === 'string' ? [{ url: d.data }] : []);
+      for (const x of Array.isArray(list) ? list : []) {
+        let u = x && (x.file || x.url || x.src || x.link);
+        if (!u || !/^https:/i.test(u)) continue;
+        // Their own proxy for CDNs that check Origin/Referer (vidnest's server, not Cloudflare), as the provider does.
+        const lethe = /lethe399key\.com/.test(u) && /\/stream2\//.test(u);
+        if (/flashstream\.cc|streamsvr\/|\/pl\/|rogflix/.test(u) || lethe) {
+          const o = lethe ? 'https://lethe399key.com' : 'https://flashstream.cc';
+          u = `https://vidnest.animanga.fun/proxy?url=${enc(u)}&headers=${enc(JSON.stringify({ origin: o, referer: o + '/' }))}`;
+        }
+        const n = qualityNum(`${x.quality || x.label || ''} ${u}`);
+        out.push({ url: u, height: n, hls: !/\.mp4(\?|$)/i.test(u), title: `${x.language || 'English'} Vidnest`,
+          label: [n ? n + 'p' : 'Auto', 'Vidnest', srv, x.language || ''].filter(Boolean).join(' · ') });
+      }
+    }));
+    return out;
+  },
   async wing(ctx, r) {
     if (!r.tmdb) return [];
     const d = await getJson(ctx, `https://downloads2.wing.st/${r.movie ? 'movie/' + r.tmdb : `tv/${r.tmdb}/${r.season}/${r.episode}`}`);
