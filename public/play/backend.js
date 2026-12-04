@@ -44,7 +44,7 @@ function load(kind) {
         id: String(s.series_id), name: String(s.name || '').trim(), poster: str(s.cover), year: str(s.year) || str(s.releaseDate),
         rating: parseFloat(s.rating) || 0, added: +s.last_modified || 0,
       }))) }));
-  cat[kind] = p.catch(e => { delete cat[kind]; throw e; });
+  cat[kind] = p.catch(e => { delete cat[kind]; blocked(); throw e; });
   return cat[kind];
 }
 const out = ({ added, ...v }) => v; // the JSON shape lan.rs sends (no "added")
@@ -67,6 +67,18 @@ async function matcher(kind) {
     const hit = (by.get(matchKey(t)) || []).find(([, yy]) => !yy || !want || String(yy).slice(0, 4) === String(want).slice(0, 4));
     return hit ? hit[0] : null;
   });
+}
+
+/* The provider's lists couldn't be read in this browser: say why instead of leaving empty screens. */
+function blocked() {
+  if (document.getElementById('blocked')) return;
+  const mixed = location.protocol === 'https:' && /^http:/i.test(creds.host);
+  const d = document.createElement('div');
+  d.id = 'blocked';
+  d.textContent = mixed
+    ? `Your provider (${creds.host}) only works over http, and browsers block http on this secure page, so nothing can load here.`
+    : `Your provider (${creds.host}) doesn't let web browsers read its channel and movie lists, so nothing can load here.`;
+  document.body.appendChild(d);
 }
 
 /* ------------------------------------------------------------ this browser's user data (user.rs) */
