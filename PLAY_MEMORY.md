@@ -86,6 +86,9 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
 - 2026-12-04: Owner: "Don't make the provider rank first" (app and browser). Auto now waits for the search and plays
   the best found source; the provider's copy is tried last (or first only when nothing was found). In the app the
   provider's untagged copies lost their language head start (langTier 2 -> 1) in Sources.kt.
+- 2026-12-04: Detail pages show the TMDB poster when found (provider covers are often cropped stills); app too.
+  Owner: "English first by default": browser ranking now puts English-tagged copies first, untagged next, other
+  languages last (the app already does this with audio_lang = en).
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).

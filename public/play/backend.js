@@ -162,9 +162,12 @@ async function sources(q) {
   // Best first for a browser: H.264 before HEVC/HDR (unless this browser decodes it), plain audio before E-AC3/DTS,
   // then 1080p, 720p, 4K, the rest. Every link is a plain https URL the <video> element opens itself.
   const hevc = /hevc10/.test(q.get('caps') || ''), rank = h => (h === 1080 ? 0 : h === 720 ? 1 : h >= 2160 ? 2 : 3);
+  // English first, like the app's default audio language: tagged English, then untagged, then other languages only.
+  const other = /\b(hindi|tamil|telugu|malayalam|kannada|bengali|punjabi|marathi|urdu|korean|japanese|chinese|spanish|french|german|italian|russian|turkish)\b/;
+  const lang = t => (/\b(english|eng)\b/.test(t) ? 0 : other.test(t) ? 200 : 100);
   const score = l => {
-    const t = (l.title || '').toLowerCase();
-    return (!hevc && /hevc|x265|h\.?265|10.?bit|\bhdr|dolby.?vision|\bdv\b|\bav1\b/.test(t) ? 40 : 0) +
+    const t = ((l.title || '') + ' ' + (l.label || '')).toLowerCase();
+    return lang(t) + (!hevc && /hevc|x265|h\.?265|10.?bit|\bhdr|dolby.?vision|\bdv\b|\bav1\b/.test(t) ? 40 : 0) +
       (/e-?ac-?3|\bddp|dd\+|atmos|truehd|\bdts/.test(t) ? 20 : 0) + rank(l.height) * 4 + (/\.mkv\b|\bmkv\b/.test(l.url + ' ' + t) ? 1 : 0);
   };
   const ranked = uniq(found.flat().filter(l => l && /^https:/i.test(l.url)), l => l.url)

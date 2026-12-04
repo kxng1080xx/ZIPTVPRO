@@ -641,7 +641,7 @@ function viewMovie(v, m) {
   var ext = isExt(m.id), t = scroller(v);
   var d = h('<div class="detail"><div class="backdrop"></div><div class="dbody"><div class="dcol"></div></div></div>');
   t.appendChild(d);
-  meta('movie', m.name, m.year).then(mm => { var u = mm && (mm.backdrop || mm.poster) || m.poster; if (u) $('.backdrop', d).appendChild(img(u)); });
+  meta('movie', m.name, m.year).then(mm => { var u = mm && (mm.backdrop || mm.poster) || m.poster; if (u) $('.backdrop', d).appendChild(img(u)); if (mm && mm.poster) $('.pimg', d).replaceWith(posterImage(mm.poster, m.rating)); });
   var body = $('.dbody', d), col = $('.dcol', d);
   body.insertBefore(posterImage(m.poster, m.rating), col);
   col.appendChild(iconAction('back', 'Back', '', back));
@@ -819,7 +819,7 @@ function viewSeries(v, s) {
   t.appendChild(sb);
   var d = h('<div class="detail series"><div class="backdrop"></div><div class="dbody"><div class="dcol"></div></div></div>');
   sb.appendChild(d);
-  meta('series', s.name, s.year).then(mm => { var u = mm && (mm.backdrop || mm.poster) || s.poster; if (u) $('.backdrop', d).appendChild(img(u)); });
+  meta('series', s.name, s.year).then(mm => { var u = mm && (mm.backdrop || mm.poster) || s.poster; if (u) $('.backdrop', d).appendChild(img(u)); if (mm && mm.poster) $('.pimg', d).replaceWith(posterImage(mm.poster, s.rating)); });
   var col = $('.dcol', d);
   $('.dbody', d).insertBefore(posterImage(s.poster, s.rating), col);
   var tr = h('<div class="titlerow"><div class="hl one"></div></div>');
