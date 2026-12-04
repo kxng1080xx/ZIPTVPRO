@@ -16,10 +16,11 @@ const HOSTS = ['https://api3.aoneroom.com', 'https://api6.aoneroom.com', 'https:
 const KEYS = ['NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw==', 'WHFuMm5uTzQxL0w5Mm8xaXVYaFNMSFRiWHZZNFo1Wlo2Mm04bVNMQQ=='].map(k => b64(atob(k)));
 const APP_UA = 'com.community.mbox.in/50020130 (Linux; U; Android 14; en_IN; SM-S918B; Build/UD1A.230803.041; Cronet/145.0.7582.0)';
 const H5 = 'https://movie-box.co', H5_UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36';
-const DEVICE = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
-const CLIENT = JSON.stringify({ package_name: 'com.community.mbox.in', version_name: '4.0.03.0920.03', version_code: 50020130, os: 'android', os_version: '14',
-  device_id: DEVICE, install_store: 'official', gaid: '1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d', brand: 'samsung', model: 'SM-S918B', system_language: 'en',
-  net: 'NETWORK_WIFI', region: 'IN', timezone: 'Asia/Calcutta', sp_code: '' });
+// Workers forbid random values at load time, so the device id is made on first use.
+let CLIENT = null;
+const client = () => CLIENT || (CLIENT = JSON.stringify({ package_name: 'com.community.mbox.in', version_name: '4.0.03.0920.03', version_code: 50020130, os: 'android', os_version: '14',
+  device_id: [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''), install_store: 'official', gaid: '1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d', brand: 'samsung', model: 'SM-S918B', system_language: 'en',
+  net: 'NETWORK_WIFI', region: 'IN', timezone: 'Asia/Calcutta', sp_code: '' }));
 let token = null, goodHost = null; // per isolate, like the app's cache
 
 export async function hmacMd5(key, msg) {
@@ -37,7 +38,7 @@ async function signed(url, method, body, alt, mode) {
   const canon = [method, 'application/json', ct, bytes ? bytes.length : '', ts, bytes ? hex(await md5(bytes)) : '', query ? `${path}?${query}` : path].join('\n');
   const sig = btoa(String.fromCharCode(...(await hmacMd5(KEYS[alt ? 1 : 0], utf8(canon)))));
   const h = { 'User-Agent': APP_UA, Accept: 'application/json', 'Content-Type': ct, 'x-client-token': `${ts},${hex(await md5(utf8(String(ts).split('').reverse().join(''))))}`,
-    'x-tr-signature': `${ts}|2|${sig}`, 'x-client-info': CLIENT, 'x-client-status': '0' };
+    'x-tr-signature': `${ts}|2|${sig}`, 'x-client-info': client(), 'x-client-status': '0' };
   if (mode) h['x-play-mode'] = mode;
   if (token) h.authorization = `Bearer ${token}`;
   return h;
