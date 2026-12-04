@@ -340,6 +340,9 @@ window.PLAY = {
     return Promise.resolve().then(() => f(q, body)).catch(e => { console.warn('play api', route, e); throw e; });
   },
   live: (id, ext) => path('live', id, ext),
+  liveError: () => (location.protocol === 'https:' && /^http:/i.test(creds.host)
+    ? 'Live TV can\'t play here: your provider streams over http, which browsers block on this secure page'
+    : 'This channel won\'t play in the browser: your provider may block web players'),
   vod: (kind, id, ext) => path(kind === 'movie' ? 'movie' : 'series', id, ext || 'mp4'),
 };
 

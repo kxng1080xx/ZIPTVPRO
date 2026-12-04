@@ -24,7 +24,7 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
 | File | Role |
 |---|---|
 | `public/play.html` | Page (copy of tv/index.html, plus a sign-out button, `web.css`, module `backend.js`) |
-| `public/play/app.js` | **Copy of v11 `tv/app.js`**; only these hooks changed: `api` → `PLAY.api`, `/tv/` → `/play/`, live/VOD URLs → `PLAY.live`/`PLAY.vod`, "Record on PC" button off |
+| `public/play/app.js` | **Copy of v11 `tv/app.js`**; only these hooks changed: `api` → `PLAY.api`, `/tv/` → `/play/`, live/VOD URLs → `PLAY.live`/`PLAY.vod`, "Record on PC" button off, live failure text → `PLAY.liveError()` plus a 20 s live start timer |
 | `public/play/app.css`, `hls.js`, `mpegts.js` | Copies of v11 `tv/app.css` and `tv/vendor/*` |
 | `public/play/backend.js` | Answers app.js's `/api/tv/*` routes in the browser, porting `lan.rs` `api()` route by route. Also code login and manual sign-in, localStorage user data and the playability test |
 | `public/play/scrapers.js` | Port of the Kotlin scrapers (`native/app/shared/kotlin/com/ziptv/sources`), running in the browser. Plain GETs (a browser can't send the app's UA/Referer/Cookie) |
@@ -72,6 +72,10 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
 - 2026-12-04: Scrapers fall back to the new `/api/page` (text only) when a site blocks browsers, so all 7 can work.
   Owner clarified the rule: only large files stay off Cloudflare. The "now playing" line on channel lists works
   through the proxy again.
+
+- 2026-12-04: Live channels that never start (provider blocks web players, or http on https) now stop after 20 s
+  with a message instead of spinning. Fixed the loading title drawing over the player buttons (also fixed in v11's
+  tv/app.css). Hooks in app.js now also include `PLAY.liveError()` and the 20 s live timer.
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).
