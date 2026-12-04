@@ -81,6 +81,8 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   a tab switch stops any live playback. Same fix in v10-native tv/app.js.
 - 2026-12-04: Detail-page back button focus ring was a tall sliver (inline <a> around a block svg): `.ia` is
   now inline-block. Same in v10-native tv/app.css.
+- 2026-12-04: Player menus (Sources, Audio, Subtitles, Fit) had no way out without a Back key: each now starts with
+  a Back button. Same in v10-native tv/app.js.
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).

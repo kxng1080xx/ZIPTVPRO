@@ -1218,6 +1218,7 @@ function showMenu(title, from, fill) {
   o.classList.remove('off');
   var box = $('.srcs', o);
   var add = (label, on, pick) => box.appendChild(act(h(`<a class="btn f ${on ? 'primary' : ''}" tabindex="0">${esc(label)}</a>`), () => { if (pick() !== false) showControls(from); }));
+  add('Back', false, () => {}); // touch screens and mice have no Back key
   fill(add, t => { $('.os', o).textContent = t; }, () => box.isConnected && focus($('.btn.primary', box) || $('.f', box)));
   focus($('.btn.primary', box) || $('.f', box));
 }
