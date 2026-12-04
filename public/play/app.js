@@ -1111,7 +1111,7 @@ function startHls(url) {
   loadScript('/play/hls.js', err => {
     if (err || !window.Hls || !Hls.isSupported()) { video.src = url; video.play(); return; }
     engine = new Hls({ maxBufferLength: 12, backBufferLength: 10 });
-    engine.on(Hls.Events.ERROR, (e, d) => { if (!d.fatal) return; if (vodItem) return vodFailed(); teardown(); toast(PLAY.liveError()); });
+    engine.on(Hls.Events.ERROR, (e, d) => { if (!d.fatal) return; if (vodItem) return vodFailed(); var c = live && live.list[live.i]; teardown(); if (c) PLAY.liveError(c.id).then(toast); });
     engine.loadSource(url); engine.attachMedia(video); video.play();
   });
 }
@@ -1122,8 +1122,9 @@ function startLive(c) {
   api('watched?id=' + id);
   // web: a provider that blocks web players never errors, it just never starts. Say so after 20 s.
   clearTimeout(startLive.timer);
-  startLive.timer = setTimeout(() => { if (live && live.list[live.i] === c && video.readyState < 3) { teardown(); toast(PLAY.liveError()); } }, 20000);
-  if (!window.MediaSource) { if (video.canPlayType('application/vnd.apple.mpegurl')) { video.src = m3u8; video.play(); } else { video.src = ts; video.play(); } return; }
+  startLive.timer = setTimeout(() => { if (live && live.list[live.i] === c && video.readyState < 3) { teardown(); PLAY.liveError(c.id).then(toast); } }, 20000);
+  // A browser with its own HLS player plays the provider's stream without CORS, so it goes first (web).
+  if (!window.MediaSource || video.canPlayType('application/vnd.apple.mpegurl')) { if (video.canPlayType('application/vnd.apple.mpegurl')) { video.src = m3u8; video.play(); } else { video.src = ts; video.play(); } return; }
   loadScript('/play/mpegts.js', err => {
     if (err || !window.mpegts || !mpegts.isSupported()) return startHls(m3u8);
     engine = mpegts.createPlayer({ type: 'mpegts', isLive: true, url: ts },

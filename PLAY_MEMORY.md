@@ -113,6 +113,10 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   English track by default (preferEnglish() on loadedmetadata: hls.js tracks or video.audioTracks). Browsers with no
   audioTracks API (Chrome, Firefox) can't switch, so there Hindi/dual non-HLS copies are hidden (backend.js).
   MovieBox (app) skips Indian-language dubs.
+- 2026-12-04: Live on an http provider still failed after the owner set Chrome "Insecure content: Allow". The live
+  error is now tested, not guessed (PLAY.liveError(id) is async): no-cors fetch fails = http blocked; cors fetch fails
+  = provider has no CORS (mpegts.js/hls.js can't read it; only the app or a native-HLS browser can play it).
+  Browsers with their own HLS player (canPlayType m3u8) now play the .m3u8 natively first (no CORS needed).
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).

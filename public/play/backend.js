@@ -349,9 +349,20 @@ window.PLAY = {
     return Promise.resolve().then(() => f(q, body)).catch(e => { console.warn('play api', route, e); throw e; });
   },
   live: (id, ext) => path('live', id, ext),
-  liveError: () => (location.protocol === 'https:' && /^http:/i.test(creds.host)
-    ? 'Live TV can\'t play here: your provider streams over http, which browsers block on this secure page'
-    : 'This channel won\'t play in the browser: your provider may block web players'),
+  // Why a channel didn't start, tested rather than guessed: an opaque (no-cors) request only fails when the browser
+  // blocks the http address itself; a readable (cors) one also fails when the provider doesn't allow web players.
+  liveError: async id => {
+    const u = path('live', id, 'ts'), ask = async mode => {
+      const c = new AbortController(), t = setTimeout(() => c.abort(), 8000);
+      try { await fetch(u, { mode, signal: c.signal }); return true; } catch (e) { return false; } finally { c.abort(); clearTimeout(t); }
+    };
+    const http = location.protocol === 'https:' && /^http:/i.test(creds.host);
+    if (!(await ask('no-cors'))) return http
+      ? 'Live TV is blocked: your provider streams over http. In Chrome/Edge: padlock > Site settings > Insecure content > Allow, then reload'
+      : 'Live TV can\'t reach your provider from this browser';
+    if (!(await ask('cors'))) return 'Your provider doesn\'t allow web players to read its live streams (no CORS), so live TV only plays in the app';
+    return 'This channel didn\'t start: it may be offline. Try another channel';
+  },
   vod: (kind, id, ext) => path(kind === 'movie' ? 'movie' : 'series', id, ext || 'mp4'),
 };
 
