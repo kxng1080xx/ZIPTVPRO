@@ -99,6 +99,10 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   + an English dub; DASH skipped (no player). HLS links are now probed too (playlist readable = keep).
   Movy cipher checked against a Java copy of the Kotlin; HMAC-MD5 against Node. APIs unreachable from the sandbox:
   untested live. Their CDNs may want the app's Referer, in which case the probe drops them.
+- 2026-12-04: MovieBox/Movy via Cloudflare is a dead end, removed (functions/api/en.js deleted). Live trace:
+  MovieBox answers every Cloudflare request "403 Service not available in current region" (it blocks the data-centre
+  IPs, not Jamaica: the app works from the phone), Movy answers 429 even after a retry. A browser can't call them
+  either (no CORS, signed headers). Don't retry this. English sources in a browser need sites that allow it.
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).
