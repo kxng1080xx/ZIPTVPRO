@@ -21,6 +21,7 @@ let CLIENT = null;
 const client = () => CLIENT || (CLIENT = JSON.stringify({ package_name: 'com.community.mbox.in', version_name: '4.0.03.0920.03', version_code: 50020130, os: 'android', os_version: '14',
   device_id: [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''), install_store: 'official', gaid: '1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d', brand: 'samsung', model: 'SM-S918B', system_language: 'en',
   net: 'NETWORK_WIFI', region: 'IN', timezone: 'Asia/Calcutta', sp_code: '' }));
+let trace = []; const T = (...a) => trace.push(a.join(' ')); // ?debug=1 shows each step
 let token = null, goodHost = null; // per isolate, like the app's cache
 
 export async function hmacMd5(key, msg) {
@@ -53,6 +54,7 @@ async function getToken() {
     const r = await get(url, await signed(url, 'GET', null, alt), 4000);
     if (r && r.body) r.body.cancel();
     const t = r && (/"token"\s*:\s*"([^"]+)"/.exec(r.headers.get('x-user') || '') || [])[1];
+    T('token', host, alt ? 'alt' : 'default', r ? r.status : 'no answer', t ? 'got token' : 'no token');
     if (t && jwtOk(t)) { token = t; goodHost = host; return; }
   }
 }
@@ -60,6 +62,7 @@ async function call(path, { method = 'GET', body = null, mode = null } = {}) {
   for (const host of hosts().slice(0, 3)) for (const alt of [false, true]) {
     const url = host + path, r = await get(url, await signed(url, method, method === 'POST' ? body || '' : null, alt, mode), 5000, method === 'POST' ? { method, body: body || '' } : {});
     const j = r && (await r.json().catch(() => null));
+    T('call', path.split('?')[0], host, r ? r.status : 'no answer', j ? 'code ' + j.code : 'not json');
     if (j && j.code === 0) { goodHost = host; return j.data || {}; }
   }
   return null;
@@ -67,6 +70,7 @@ async function call(path, { method = 'GET', body = null, mode = null } = {}) {
 async function findSubject(q, tv) {
   const d = await call('/wefeed-mobile-bff/subject-api/search/v2', { method: 'POST', body: JSON.stringify({ page: 1, perPage: 20, keyword: q.title, restrictKid: 1 }) });
   const subs = ((d && d.results) || []).flatMap(r => r.subjects || []).filter(s => s.subjectType === (tv ? 2 : 1));
+  T('search', JSON.stringify(subs.slice(0, 6).map(s => `${s.title} ${s.year || s.releaseDate || ''}`)));
   if (tv) { // same title, and has this season/episode
     const base = norm(q.title), strip = t => norm(String(t).replace(/\[[^\]]*\]/g, ' ').replace(/\bS\d+(\s*-\s*S?\d+)?\b/gi, ' '));
     for (const s of subs.filter(s => strip(s.title) === base).slice(0, 4)) {
@@ -87,6 +91,7 @@ const broken = u => /b164fbfb43477929|macdn\.aoneroom\.com\/other\//.test(u);
 async function moviebox(q, tv, lang) {
   await getToken();
   const subj = await findSubject(q, tv);
+  T('subject', subj ? `${subj.subjectId} ${subj.title}` : 'none');
   if (!subj) return [];
   const d = await call(`/wefeed-mobile-bff/subject-api/get?subjectId=${subj.subjectId}`, { mode: '2' });
   // The original, plus an English dub when the original isn't English. Other dubs are skipped (English first).
@@ -100,6 +105,7 @@ async function moviebox(q, tv, lang) {
     const r = await get(url, { 'User-Agent': H5_UA, Origin: H5, Referer: `${H5}/movies/${s.path}?id=${s.id}&type=/movie/detail&detailSe=&detailEp=&lang=en`, Accept: 'application/json',
       'x-client-info': '{"timezone":"Asia/Calcutta"}', 'x-request-lang': 'en', 'x-vip-restrict': '0', 'x-no-high-risk-restrict': '0', 'x-source': '', ...(token ? { Authorization: `Bearer ${token}` } : {}) });
     const j = r && (await r.json().catch(() => null));
+    T('h5', s.lang, r ? r.status : 'no answer', JSON.stringify(((j && j.data && j.data.streams) || []).map(x => `${x.format} ${x.resolutions} ${(x.url || '').slice(0, 60)}`)), 'dash:', ((j && j.data && j.data.dash) || []).length);
     for (const st of (j && j.data && j.data.streams) || []) { // mp4 / hls only: a browser has no DASH player
       const u = st.url || '';
       if (!/^https:/i.test(u) || broken(u) || /dash/i.test(st.format || '') || /\.mpd(\?|$)/.test(u)) continue;
@@ -136,12 +142,14 @@ export function movyDecrypt(enc, seed, tmdbId) {
 }
 async function movy(q, tv, imdb) {
   const sr = await get(`${MOVY}/seed?mediaId=${q.tmdb}`, MOVY_H, 5000), seed = sr && sr.ok && ((await sr.json().catch(() => ({}))).seed);
+  T('movy seed', sr ? sr.status : 'no answer', seed ? 'ok' : 'none');
   if (!seed) return [];
   const p = new URLSearchParams({ title: q.title, mediaType: tv ? 'tv' : 'movie', year: q.year, tmdbId: String(q.tmdb), imdbId: imdb || '', seasonId: String(q.s), episodeId: String(q.e), enc: '2', seed });
   const seen = new Set(), out = [];
   await Promise.all(SHARDS.map(async shard => {
     const r = await get(`${MOVY}/${shard}/sources?${p}`, MOVY_H, 8000);
-    let d; try { d = r && r.ok && JSON.parse(movyDecrypt(await r.text(), seed, +q.tmdb)); } catch (e) { return; }
+    T('movy shard', shard, r ? r.status : 'no answer');
+    let d; try { d = r && r.ok && JSON.parse(movyDecrypt(await r.text(), seed, +q.tmdb)); } catch (e) { T('movy shard', shard, 'decrypt failed'); return; }
     for (const s of (d && d.sources) || []) {
       const u = s.url || s.file || '';
       if (!/^https:/i.test(u) || seen.has(u)) continue;
@@ -156,6 +164,7 @@ async function movy(q, tv, imdb) {
 const LANGS = { en: 'English', hi: 'Hindi', ta: 'Tamil', te: 'Telugu', ko: 'Korean', ja: 'Japanese', zh: 'Chinese', es: 'Spanish', fr: 'French', de: 'German', it: 'Italian', ru: 'Russian', tr: 'Turkish' };
 export async function onRequestGet({ request, env }) {
   const a = new URL(request.url).searchParams, tv = a.get('type') === 'tv';
+  trace = [];
   const q = { tmdb: a.get('tmdb') || '', title: a.get('title') || '', year: a.get('year') || '', s: +a.get('s') || 0, e: +a.get('e') || 0 };
   if (!/^\d+$/.test(q.tmdb) || !q.title) return new Response('[]', { headers: J });
   const t = env.TMDB_TOKEN && (await get(`https://api.themoviedb.org/3/${tv ? 'tv' : 'movie'}/${q.tmdb}?append_to_response=external_ids`, { Authorization: `Bearer ${env.TMDB_TOKEN}`, Accept: 'application/json' }, 5000));
@@ -164,5 +173,6 @@ export async function onRequestGet({ request, env }) {
   const imdb = td.imdb_id || (td.external_ids && td.external_ids.imdb_id) || '';
   const safe = (p, ms) => Promise.race([p.catch(() => []), new Promise(r => setTimeout(() => r([]), ms))]);
   const [mb, mv] = await Promise.all([safe(moviebox(q, tv, lang), 25000), safe(movy(q, tv, imdb), 18000)]);
-  return new Response(JSON.stringify([...mv, ...mb]), { headers: J });
+  const links = [...mv, ...mb];
+  return new Response(JSON.stringify(a.get('debug') ? { trace, links } : links, null, a.get('debug') ? 1 : 0), { headers: J });
 }
