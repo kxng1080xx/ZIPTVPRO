@@ -91,6 +91,8 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   languages last (the app already does this with audio_lang = en).
 - 2026-12-04: Detail poster was stretched to the whole page height (flex stretch), so it looked huge and cropped:
   `.dbody .pimg` is now align-self: flex-start (26rem x 39rem, 2:3). Same in v10-native tv/app.css.
+- 2026-12-04: Similar-movie posters were too tall and cropped: the detail poster rule (`.dbody .pimg`, 39rem tall)
+  also hit the cards inside the page. Now `.dbody > .pimg`. Same in v10-native tv/app.css.
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).
