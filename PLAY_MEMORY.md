@@ -93,6 +93,12 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   `.dbody .pimg` is now align-self: flex-start (26rem x 39rem, 2:3). Same in v10-native tv/app.css.
 - 2026-12-04: Similar-movie posters were too tall and cropped: the detail poster rule (`.dbody .pimg`, 39rem tall)
   also hit the cards inside the page. Now `.dbody > .pimg`. Same in v10-native tv/app.css.
+- 2026-12-04: Owner: mostly Hindi sources -> added the app's English sources, MovieBox and Movy, via
+  functions/api/en.js (their APIs need signed headers, so the API calls run on Cloudflare; only JSON comes back,
+  video stays host -> browser: owner OK'd "once the movie/tv shows isn't passing through cloudflare"). Original audio
+  + an English dub; DASH skipped (no player). HLS links are now probed too (playlist readable = keep).
+  Movy cipher checked against a Java copy of the Kotlin; HMAC-MD5 against Node. APIs unreachable from the sandbox:
+  untested live. Their CDNs may want the app's Referer, in which case the probe drops them.
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).

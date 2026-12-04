@@ -173,7 +173,9 @@ async function sources(q) {
   const ranked = uniq(found.flat().filter(l => l && /^https:/i.test(l.url)), l => l.url)
     .map((l, i) => [score(l), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 20).map(x => x[2]);
   // Only what this browser really plays: each link is opened here (host -> browser, never through the server).
-  const ok = await pool(ranked, 5, l => (l.hls ? Promise.resolve(true) : canPlay(l.url)));
+  // HLS plays through hls.js, which needs the playlist readable here (CORS); Safari plays it natively.
+  const hlsOk = u => (!window.MediaSource ? Promise.resolve(true) : fetch(u, { signal: AbortSignal.timeout(8000) }).then(r => r.ok && r.text()).then(t => !!t && t.includes('#EXTM3U'), () => false));
+  const ok = await pool(ranked, 5, l => (l.hls ? hlsOk(l.url) : canPlay(l.url)));
   return ranked.filter((l, i) => ok[i]).slice(0, 15).map(l => ({ url: l.url, label: l.label, height: l.height || 0, hls: !!l.hls }));
 }
 /* A link counts when a muted, hidden <video> decodes picture AND sound from it within 15 s (H.264/AAC yes;

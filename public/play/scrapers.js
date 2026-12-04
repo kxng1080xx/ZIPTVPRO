@@ -185,6 +185,13 @@ const rel = (title, q, sizeText, resolve) => { const [size, gb] = parseSize(size
 
 /* ------------------------------------------------------------ the sites */
 const SITES = {
+  // MovieBox + Movy (English): their APIs need signed headers, so /api/en asks them; only the JSON list comes back.
+  async english(ctx, r) {
+    if (!r.tmdb) return [];
+    const p = new URLSearchParams({ tmdb: r.tmdb, type: r.movie ? 'movie' : 'tv', title: r.title, year: r.year || '', s: r.season, e: r.episode });
+    const res = await fetch('/api/en?' + p);
+    return res.ok ? res.json() : [];
+  },
   async wing(ctx, r) {
     if (!r.tmdb) return [];
     const d = await getJson(ctx, `https://downloads2.wing.st/${r.movie ? 'movie/' + r.tmdb : `tv/${r.tmdb}/${r.season}/${r.episode}`}`);
