@@ -53,7 +53,7 @@ body.over #shade { opacity: 1; }
 .tab.on { background: #DFE4ED; color: #15171D; }
 .tab:focus { background: #fff; color: #15171D; }
 .acts { position: absolute; right: 1.8rem; display: flex; gap: 0.2rem; }
-.ia { padding: 1rem; border-radius: 50%; color: var(--text); }
+.ia { display: inline-block; padding: 1rem; border-radius: 50%; color: var(--text); }
 .ia.dim { color: var(--muted); }
 .ia.on { color: var(--focus); }
 .ia.gold { color: var(--gold); }
