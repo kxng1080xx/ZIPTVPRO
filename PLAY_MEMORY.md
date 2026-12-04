@@ -83,6 +83,9 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   now inline-block. Same in v10-native tv/app.css.
 - 2026-12-04: Player menus (Sources, Audio, Subtitles, Fit) had no way out without a Back key: each now starts with
   a Back button. Same in v10-native tv/app.js.
+- 2026-12-04: Owner: "Don't make the provider rank first" (app and browser). Auto now waits for the search and plays
+  the best found source; the provider's copy is tried last (or first only when nothing was found). In the app the
+  provider's untagged copies lost their language head start (langTier 2 -> 1) in Sources.kt.
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).

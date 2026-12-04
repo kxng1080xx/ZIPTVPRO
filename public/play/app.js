@@ -1161,10 +1161,9 @@ function playVod(item, fromMs, next) {
   live = null; vodItem = item; nextOf = next || null;
   open(item.title, sized(item.image, 'w780'));
   var s = srcs = { item: item, list: null, at: -1, from: fromMs || 0, playing: 0, auto: true, ext: isExt(item.id) };
-  // Asked now (the search takes ~10-30 s) so a fallback is ready if the provider's copy won't play.
+  // The search takes ~10-30 s; the loading screen shows meanwhile.
   s.ready = item.q ? sourcesFor(item.q).then(l => { s.list = l; return l; }) : Promise.resolve([]);
-  if (s.ext) s.ready.then(l => { if (srcs !== s) return; if (l.length) playSrc(0, fromMs); else { toast('No source found for this title'); closePlayer(true); } });
-  else playSrc(-1, fromMs);
+  playTop(s, fromMs);
   clearInterval(saveTimer); saveTimer = setInterval(saveProgress, 15000);
 }
 // i = -1: the provider's copy (the server 302s to the provider, so it streams straight to the TV).
@@ -1180,6 +1179,14 @@ function playSrc(i, fromMs) {
   else if (s.hls) startHls(s.url);
   else video.src = s.url;
 }
+// Auto: the best found source first, like the app; the provider's copy is just another source, tried last.
+function playTop(s, at) {
+  s.ready.then(l => {
+    if (srcs !== s) return;
+    if (l.length) playSrc(0, at); else if (!s.ext) playSrc(-1, at);
+    else { toast('No source found for this title'); closePlayer(true); }
+  });
+}
 function vodFailed() {
   if (!vodItem || !srcs) return;
   var my = ++attempt, s = srcs, at = Math.max(s.from, Math.round((video.currentTime || 0) * 1000));
@@ -1188,7 +1195,8 @@ function vodFailed() {
   toast(s.list ? 'Trying another source…' : 'Finding another source…');
   s.ready.then(l => {
     if (my !== attempt || srcs !== s) return;
-    if (s.at + 1 < l.length) return playSrc(s.at + 1, at);
+    if (s.at + 1 < l.length && !(s.at === -1 && s.last)) return playSrc(s.at + 1, at);
+    if (!s.ext && s.at !== -1) { s.last = true; return playSrc(-1, at); }
     toast(l.length ? 'None of the sources play on this TV' : 'No other source for this title');
     closePlayer(true);
   });
@@ -1265,8 +1273,7 @@ function showSources() {
       s.auto = auto;
       delete $('#osd').dataset.menu; hideOsd(); loading(vodItem.title, sized(vodItem.image, 'w780'));
       if (i === null) { // Auto: start over from the top of the list
-        if (s.ext) s.ready.then(l => { if (srcs === s && l.length) playSrc(0, at); });
-        else playSrc(-1, at);
+        s.last = false; playTop(s, at);
       } else playSrc(i, at);
       return false;
     };
