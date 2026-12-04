@@ -17,9 +17,15 @@ let creds = LS.get('creds', null);
 const YEAR = new Date().getFullYear();
 
 /* ------------------------------------------------------------ provider (Xtream Codes player_api) */
-// Straight from the provider, never through a proxy (owner's rule). It fails when the provider doesn't allow
-// browsers (no CORS) or is http-only while this page is https.
-const getJson = u => fetch(u).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+// The provider's lists: straight from the provider when it lets browsers read them (CORS, https), else through
+// /api/proxy (owner's choice: lists only, small JSON). Video never goes through the proxy.
+let direct = null; // null = not tried yet
+function getJson(u) {
+  const ok = r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
+  const proxied = () => fetch('/api/proxy?url=' + enc(u)).then(ok);
+  if (direct === false || (location.protocol === 'https:' && /^http:/i.test(u))) return proxied();
+  return fetch(u).then(ok).then(j => { direct = true; return j; }, e => { if (direct || /^HTTP/.test(e.message)) throw e; direct = false; return proxied(); });
+}
 const xt = (c, params) => getJson(`${c.host}/player_api.php?username=${enc(c.user)}&password=${enc(c.pass)}${params ? '&' + params : ''}`);
 const str = v => (v == null || v === '' ? null : String(v));
 const uniq = (list, id = x => x.id) => { const seen = new Set(); return list.filter(x => !seen.has(id(x)) && seen.add(id(x))); };
@@ -77,7 +83,7 @@ function blocked() {
   d.id = 'blocked';
   d.textContent = mixed
     ? `Your provider (${creds.host}) only works over http, and browsers block http on this secure page, so nothing can load here.`
-    : `Your provider (${creds.host}) doesn't let web browsers read its channel and movie lists, so nothing can load here.`;
+    : `Couldn't load your provider's lists (${creds.host}). Check the login, or try again later.`;
   document.body.appendChild(d);
 }
 
@@ -265,7 +271,9 @@ const R = {
     return { total: list.length, items: list.slice(off, off + lim).map(x => ({ ...x, fav: f.has(x.id) })) };
   },
   async nows(q) {
-    // ponytail: one short-guide request per channel shown (straight to the provider). A whole-guide (XMLTV) cache if it's slow.
+    // ponytail: one short-guide request per channel shown, so only when the provider answers this browser directly
+    // (never 60 calls through /api/proxy per page). A whole-guide (XMLTV) cache if it's missed.
+    if (!direct) return {};
     const now = Date.now() / 1000, ids = (q.get('ids') || '').split(',').filter(Boolean).slice(0, 200), o = {};
     await Promise.all(ids.map(id => epg(id).then(l => { const e = l.find(x => x.start <= now && x.end > now); if (e) o[id] = e.title; })));
     return o;

@@ -11,11 +11,12 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   Applies to live, movies and episodes. Don't add proxying for media, ever.
 - **Only show sources this browser can actually play.** Every candidate is test-played in a hidden muted
   `<video>` in the viewer's browser (needs decoded picture and sound). The test traffic goes from host to browser.
-- **No movie/TV/channel data passes through Cloudflare (owner: "all of them").** The browser itself fetches the
-  provider's lists, TMDB, Cinemeta and the source sites. A provider or site that blocks browsers (no CORS) or is
-  http-only (mixed content on https) simply can't be used. Never route these through `/api/proxy`.
-- Cloudflare serves only the static files, `/api/config` (the TMDB read token) and `/api/device` (code login, the
-  same endpoint the apps use).
+- **Video never passes through Cloudflare.** TMDB, Cinemeta and the source sites are asked by the browser itself.
+- **Exception (owner, 2026-12-04): the provider's lists** (player_api JSON: categories, channels, movies, series,
+  episodes, short EPG) go through `/api/proxy` when the provider blocks browsers (no CORS) or is http on this https
+  page. Direct is tried first. With "browser only" the owner's own provider showed empty screens.
+- Cloudflare serves the static files, `/api/config` (the TMDB read token), `/api/device` (code login, the same
+  endpoint the apps use) and `/api/proxy` (provider lists only).
 - Sign-in matches the apps: a 6-character device code (admin panel assigns the playlist; polled every 10 s), with
   "Enter playlist details instead" for manual login, which is also saved to the code with `add_playlist`.
 
@@ -44,7 +45,8 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   E-AC3/DTS), then 1080 > 720 > 4K > rest. The test then drops anything that doesn't play.
 
 ## Known limits
-- Providers must allow browsers (CORS) and be https; otherwise sign-in says so. Many Xtream panels don't.
+- http-only providers: lists load (via proxy), but their video can't play on the https page (mixed content).
+  Movies/episodes fall back to sources; live TV needs the provider to answer on https too.
 - Source sites mostly don't allow browsers (CORS). Ones that do (Stremio addons such as HdHub, likely Wing's
   JSON API) work; HubCloud-chain sites probably find nothing. Without a TMDB token, Cinemeta supplies the
   IMDb/TMDB ids the sources need.
@@ -64,6 +66,9 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   like the apps. Fixed the series source search getting raw provider names ("EN - Show"): cleaned first. Tested
   locally: code login, sign-in, home, series to episode playback (direct from provider). The only server call
   was `/api/config`.
+
+- 2026-12-04: Owner's provider blocks browsers, so /play was empty (code login doesn't touch the provider).
+  Brought back `/api/proxy` for provider lists only, and added a message when the lists can't load at all.
 
 ## Todo / ideas
 - Verify which scraper sites allow browsers once live (sandbox can't reach them).
