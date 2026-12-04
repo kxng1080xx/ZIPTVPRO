@@ -124,6 +124,7 @@ object Sources {
         listOf(
             MovyScraper(http), HdHubScraper(http), WingScraper(http), MovieBoxScraper(http),
             FourKHdHubScraper(http), HdHub4uScraper(http), Movies4uScraper(http),
+            VidlinkScraper(http), VidnestScraper(http),
         )
     }
 

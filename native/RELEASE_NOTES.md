@@ -1,3 +1,18 @@
+## ZIPTV Pro 11.5.3
+
+**Sources**
+- New English sources: Vidlink and Vidnest.
+- Hindmoviez and VegaMovies removed (mostly Indian films). MovieBox no longer offers Hindi, Tamil, Telugu and other Indian-language dubs.
+- Your provider's copy no longer jumps ahead of better sources: Auto picks the best source found, English first.
+- Movie and show pages show the proper poster (from TMDB) instead of a cropped image.
+
+**Smart TV page**
+- Hindi + English copies play the English soundtrack.
+- The player menus (Sources, Audio, Subtitles) have a Back button.
+- Fixed: the live preview could stay stuck as a small window over other pages.
+- Fixed: posters on detail pages (and Similar movies) were stretched and cropped.
+- Fixed: the loading title covered the player buttons, and round buttons had a squashed focus ring.
+
 ## ZIPTV Pro 11.5.2
 
 - Fixed: changing Picture size (Fit / Fill / Stretch) crashed the app on Fire TV and other Android devices.
