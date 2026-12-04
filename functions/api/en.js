@@ -52,9 +52,10 @@ async function getToken() {
   for (const host of hosts().slice(0, 3)) for (const alt of [false, true]) {
     const url = `${host}/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4516404531735022304&page=1&perPage=1`;
     const r = await get(url, await signed(url, 'GET', null, alt), 4000);
-    if (r && r.body) r.body.cancel();
+    const why = r && !r.ok ? (await r.text().catch(() => '')).slice(0, 160) : '';
+    if (r && r.body && !r.bodyUsed) r.body.cancel();
     const t = r && (/"token"\s*:\s*"([^"]+)"/.exec(r.headers.get('x-user') || '') || [])[1];
-    T('token', host, alt ? 'alt' : 'default', r ? r.status : 'no answer', t ? 'got token' : 'no token');
+    T('token', host, alt ? 'alt' : 'default', r ? r.status : 'no answer', t ? 'got token' : 'no token', why);
     if (t && jwtOk(t)) { token = t; goodHost = host; return; }
   }
 }
@@ -62,7 +63,7 @@ async function call(path, { method = 'GET', body = null, mode = null } = {}) {
   for (const host of hosts().slice(0, 3)) for (const alt of [false, true]) {
     const url = host + path, r = await get(url, await signed(url, method, method === 'POST' ? body || '' : null, alt, mode), 5000, method === 'POST' ? { method, body: body || '' } : {});
     const j = r && (await r.json().catch(() => null));
-    T('call', path.split('?')[0], host, r ? r.status : 'no answer', j ? 'code ' + j.code : 'not json');
+    T('call', path.split('?')[0], host, r ? r.status : 'no answer', j ? 'code ' + j.code + ' ' + String(j.message || j.msg || '').slice(0, 120) : 'not json');
     if (j && j.code === 0) { goodHost = host; return j.data || {}; }
   }
   return null;
@@ -141,8 +142,10 @@ export function movyDecrypt(enc, seed, tmdbId) {
   return new TextDecoder().decode(raw.slice(4));
 }
 async function movy(q, tv, imdb) {
-  const sr = await get(`${MOVY}/seed?mediaId=${q.tmdb}`, MOVY_H, 5000), seed = sr && sr.ok && ((await sr.json().catch(() => ({}))).seed);
-  T('movy seed', sr ? sr.status : 'no answer', seed ? 'ok' : 'none');
+  let sr = await get(`${MOVY}/seed?mediaId=${q.tmdb}`, MOVY_H, 5000);
+  if (sr && sr.status === 429) { await new Promise(r => setTimeout(r, 1200)); sr = await get(`${MOVY}/seed?mediaId=${q.tmdb}`, MOVY_H, 5000); } // the app retries once too
+  const seed = sr && sr.ok && ((await sr.json().catch(() => ({}))).seed);
+  T('movy seed', sr ? sr.status : 'no answer', seed ? 'ok' : 'none', 'colo ' + (globalThis.__colo || ''));
   if (!seed) return [];
   const p = new URLSearchParams({ title: q.title, mediaType: tv ? 'tv' : 'movie', year: q.year, tmdbId: String(q.tmdb), imdbId: imdb || '', seasonId: String(q.s), episodeId: String(q.e), enc: '2', seed });
   const seen = new Set(), out = [];
@@ -164,7 +167,7 @@ async function movy(q, tv, imdb) {
 const LANGS = { en: 'English', hi: 'Hindi', ta: 'Tamil', te: 'Telugu', ko: 'Korean', ja: 'Japanese', zh: 'Chinese', es: 'Spanish', fr: 'French', de: 'German', it: 'Italian', ru: 'Russian', tr: 'Turkish' };
 export async function onRequestGet({ request, env }) {
   const a = new URL(request.url).searchParams, tv = a.get('type') === 'tv';
-  trace = [];
+  trace = []; globalThis.__colo = (request.cf && request.cf.colo) + ' ' + (request.cf && request.cf.country);
   const q = { tmdb: a.get('tmdb') || '', title: a.get('title') || '', year: a.get('year') || '', s: +a.get('s') || 0, e: +a.get('e') || 0 };
   if (!/^\d+$/.test(q.tmdb) || !q.title) return new Response('[]', { headers: J });
   const t = env.TMDB_TOKEN && (await get(`https://api.themoviedb.org/3/${tv ? 'tv' : 'movie'}/${q.tmdb}?append_to_response=external_ids`, { Authorization: `Bearer ${env.TMDB_TOKEN}`, Accept: 'application/json' }, 5000));
