@@ -118,12 +118,10 @@ data class DeviceCaps(
 object Sources {
     private val http by lazy { CinemaHttp() }
 
-    /** CinemaOS's priority order: Movy > HdHub > Wing > MovieBox > Hindmoviez > 4KHDHub > VegaMovies > HDhub4u > Movies4u. */
+    /** English sources only: the Indian sites (HdHub, Hindmoviez, 4KHDHub, VegaMovies, HDhub4u, Movies4u) were removed at the owner's request. */
     private val scrapers: List<CinemaScraper> by lazy {
         listOf(
-            MovyScraper(http), HdHubScraper(http), WingScraper(http), MovieBoxScraper(http),
-            HindmoviezScraper(http), FourKHdHubScraper(http), VegaMoviesScraper(http),
-            HdHub4uScraper(http), Movies4uScraper(http),
+            MovyScraper(http), WingScraper(http), MovieBoxScraper(http),
         )
     }
 

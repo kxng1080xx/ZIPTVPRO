@@ -413,7 +413,8 @@ class MovieBoxScraper(private val http: CinemaHttp) : CinemaScraper {
         if (dubs != null) for (i in 0 until dubs.length()) {
             val dub = dubs.optJSONObject(i) ?: continue
             if (dub.anyStr("subjectId") == subjectId) originalLang = dub.str("lanName") ?: "Original"
-            else subjects += Subj(dub.anyStr("subjectId"), niceDubLabel(dub.str("lanName") ?: ""), dub.str("detailPath"))
+            // No Indian-language dubs (owner doesn't speak them).
+            else if (SourceLanguage.parse(dub.str("lanName") ?: "").primary !in INDIAN) subjects += Subj(dub.anyStr("subjectId"), niceDubLabel(dub.str("lanName") ?: ""), dub.str("detailPath"))
         }
         // "Original Audio" becomes "<title language> (Original Audio)" so the app can tell English originals from foreign ones.
         val tmdb = http.tmdbDetails(type, req.tmdbId)
@@ -668,6 +669,7 @@ class MovieBoxScraper(private val http: CinemaHttp) : CinemaScraper {
         const val KEY_DEFAULT = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
         const val KEY_ALT = "WHFuMm5uTzQxL0w5Mm8xaXVYaFNMSFRiWHZZNFo1Wlo2Mm04bVNMQQ=="
         const val APP_UA = "com.community.mbox.in/50020130 (Linux; U; Android 14; en_IN; SM-S918B; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
+        val INDIAN = setOf("hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "ur", "gu")
         const val REFERER = "https://moviebox.ph/"
         const val H5_BASE = "https://movie-box.co"
         const val H5_UA = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36"
