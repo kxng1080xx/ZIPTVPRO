@@ -7,17 +7,17 @@ The v11 app's TV page (`native/core/src/tv` on `v10-native`) served by Cloudflar
 Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), minus what a browser can't do.
 
 ## Hard rules (owner's decisions)
-- **Video never passes through Cloudflare.** The `<video>` element loads the provider's or the source's URL itself.
-  Applies to live, movies and episodes. Don't add proxying for media, ever.
-- **Only show sources this browser can actually play.** Every candidate is test-played in a hidden muted
-  `<video>` in the viewer's browser (needs decoded picture and sound). The test traffic goes from host to browser.
-- **Video never passes through Cloudflare.** TMDB, Cinemeta and the source sites are asked by the browser itself.
-- **Exception (owner, 2026-12-04): the provider's lists** (player_api JSON: categories, channels, movies, series,
-  episodes, short EPG) go through `/api/proxy` when the provider blocks browsers (no CORS) or is http on this https
-  page. Direct is tried first. With "browser only" the owner's own provider showed empty screens.
-- Cloudflare serves the static files, `/api/config` (the TMDB read token), `/api/device` (code login, the same
-  endpoint the apps use) and `/api/proxy` (provider lists only).
-- Sign-in matches the apps: a 6-character device code (admin panel assigns the playlist; polled every 10 s), with
+- **Only large files (video) must never pass through Cloudflare** (owner, 2026-12-04: "I just don't want the large
+  files to pass through cloudflare. Everything else can"). The `<video>` element loads the provider's or source's
+  URL itself, for live, movies and episodes. Never proxy media.
+- Everything else may use Cloudflare, but the browser goes direct first where it can:
+  - Provider lists (player_api JSON, short EPG): direct, else `/api/proxy`.
+  - Source sites: direct, else `/api/page` (text only: it refuses binaries and only reports a video's final URL).
+  - TMDB and Cinemeta: direct (they allow browsers). `/api/config` hands out the TMDB read token.
+  - Code login: `/api/device`, the same endpoint the apps use.
+- **Only show sources this browser can actually play.** Every candidate is test-played in a hidden muted `<video>`
+  (needs decoded picture and sound). The test traffic goes from host to browser.
+- Sign-in matches the apps: a 6-character device code (the admin panel assigns the playlist; polled every 10 s), with
   "Enter playlist details instead" for manual login, which is also saved to the code with `add_playlist`.
 
 ## Files (main branch)
@@ -29,6 +29,7 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
 | `public/play/backend.js` | Answers app.js's `/api/tv/*` routes in the browser, porting `lan.rs` `api()` route by route. Also code login and manual sign-in, localStorage user data and the playability test |
 | `public/play/scrapers.js` | Port of the Kotlin scrapers (`native/app/shared/kotlin/com/ziptv/sources`), running in the browser. Plain GETs (a browser can't send the app's UA/Referer/Cookie) |
 | `public/play/tmdb.js` | Port of tmdb.rs lookup/normalize/person, calling TMDB from the browser with the token from `/api/config` |
+| `functions/api/page.js` | Text-only page fetcher for source sites that block browsers (Safari UA + Referer/Cookie like the app) |
 | `functions/api/config.js` | Returns `{ tmdbToken }` from the Pages env `TMDB_TOKEN` |
 | `functions/api/device.js` | (shared with the apps) accepts platform `web` |
 | `public/play/titles.js` | Ports of `clean_title` (tmdb.rs), `match_key`/`fold` (lib.rs), `clean_channel_name` (names.rs) |
@@ -47,9 +48,7 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
 ## Known limits
 - http-only providers: lists load (via proxy), but their video can't play on the https page (mixed content).
   Movies/episodes fall back to sources; live TV needs the provider to answer on https too.
-- Source sites mostly don't allow browsers (CORS). Ones that do (Stremio addons such as HdHub, likely Wing's
-  JSON API) work; HubCloud-chain sites probably find nothing. Without a TMDB token, Cinemeta supplies the
-  IMDb/TMDB ids the sources need.
+- Without a TMDB token, Cinemeta supplies the IMDb/TMDB ids the sources need.
 - Layout is TV-sized: fine on desktop, small on phones.
 - No recordings.
 
@@ -70,6 +69,10 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
 - 2026-12-04: Owner's provider blocks browsers, so /play was empty (code login doesn't touch the provider).
   Brought back `/api/proxy` for provider lists only, and added a message when the lists can't load at all.
 
+- 2026-12-04: Scrapers fall back to the new `/api/page` (text only) when a site blocks browsers, so all 7 can work.
+  Owner clarified the rule: only large files stay off Cloudflare. The "now playing" line on channel lists works
+  through the proxy again.
+
 ## Todo / ideas
-- Verify which scraper sites allow browsers once live (sandbox can't reach them).
+- Check on the live site which scrapers return links (the sandbox can't reach the sites).
 - Phone layout for /play (bigger root font under ~800px).

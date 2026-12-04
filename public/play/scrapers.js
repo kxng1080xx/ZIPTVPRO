@@ -1,6 +1,6 @@
 /* The app's built-in sources, run in the viewer's browser (ported from native/app/shared/kotlin/com/ziptv/sources:
-   CinemaKit's HubCloud chain, Wing, HdHub, 4KHDHub, Hindmoviez, HDhub4u, Movies4u, VegaMovies). Nothing passes
-   through Cloudflare: each site is asked directly. A site that doesn't allow browsers (CORS) just finds nothing.
+   CinemaKit's HubCloud chain, Wing, HdHub, 4KHDHub, Hindmoviez, HDhub4u, Movies4u, VegaMovies). Each site is asked
+   by the browser first; one that blocks browsers is read through /api/page (text pages only).
    Only plain https links that need no special headers are kept; backend.js then test-plays them. */
 import { tm, search, details } from './tmdb.js';
 import { cleanTitle } from './titles.js';
@@ -11,14 +11,25 @@ const HTML = { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,applic
 const MAX_RELEASES = 4;
 
 /* ------------------------------------------------------------ http */
-// A browser can't send the app's User-Agent/Referer/Cookie headers, and extra headers would trigger CORS preflights:
-// plain GETs only (header arguments kept from the port, ignored).
+// The browser asks each site itself first. A site that blocks browsers (CORS) is fetched once through /api/page
+// instead, with the headers the app sends (UA, Referer, Cookie), and remembered for the rest of the visit.
+// /api/page returns text pages only; video never goes through it (owner's rule).
+const viaPage = new Set();
 async function get(ctx, url, headers, max = 3e6) {
+  const host = hostOf(url);
+  if (!viaPage.has(host)) {
+    try {
+      const r = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(9000) });
+      if (!r.ok) { r.body && r.body.cancel(); return null; }
+      const t = await r.text();
+      return { text: t.slice(0, max), url: r.url };
+    } catch (e) { viaPage.add(host); } // blocked (or down): try the server once
+  }
   try {
-    const r = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(9000) });
-    if (!r.ok) { r.body && r.body.cancel(); return null; }
+    const r = await fetch(`/api/page?url=${enc(url)}&h=${enc(JSON.stringify(headers || {}))}`, { signal: AbortSignal.timeout(12000) });
+    if (!r.ok) return null;
     const t = await r.text();
-    return { text: t.length > max ? t.slice(0, max) : t, url: r.url };
+    return { text: t.slice(0, max), url: r.headers.get('X-Final-Url') || url };
   } catch (e) { return null; }
 }
 const getJson = async (ctx, url, headers) => { const r = await get(ctx, url, { ...HTML, Accept: 'application/json', ...headers }); try { return r && JSON.parse(r.text); } catch (e) { return null; } };
@@ -143,12 +154,13 @@ async function hubCloud(ctx, pageUrl) {
 }
 /* The 10Gbps button redirects to a signed Google video url (often carried in a link= parameter). */
 async function followGoogle(ctx, url) {
+  // Only the final address matters: the server follows the redirects and drops the body (it's the video).
   try {
-    const r = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(8000) });
-    r.body && r.body.cancel();
-    const fin = r.url || '', at = fin.indexOf('link=');
+    const r = await fetch(`/api/page?final=1&url=${enc(url)}&h=${enc(JSON.stringify(HTML))}`, { signal: AbortSignal.timeout(12000) });
+    const j = await r.json();
+    const fin = (j && j.url) || '', at = fin.indexOf('link=');
     if (at >= 0) { let t = fin.slice(at + 5); if (/^http%/i.test(t)) t = decodeURIComponent(t); return /^http/.test(t) ? t : null; }
-    return r.ok && /googleusercontent/i.test(hostOf(fin)) ? fin : null;
+    return j.ok && /googleusercontent/i.test(hostOf(fin)) ? fin : null;
   } catch (e) { return null; }
 }
 

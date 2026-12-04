@@ -271,9 +271,8 @@ const R = {
     return { total: list.length, items: list.slice(off, off + lim).map(x => ({ ...x, fav: f.has(x.id) })) };
   },
   async nows(q) {
-    // ponytail: one short-guide request per channel shown, so only when the provider answers this browser directly
-    // (never 60 calls through /api/proxy per page). A whole-guide (XMLTV) cache if it's missed.
-    if (!direct) return {};
+    // ponytail: one short-guide request per channel shown (through /api/proxy when the provider blocks browsers).
+    // A whole-guide (XMLTV) cache if that's ever too many requests.
     const now = Date.now() / 1000, ids = (q.get('ids') || '').split(',').filter(Boolean).slice(0, 200), o = {};
     await Promise.all(ids.map(id => epg(id).then(l => { const e = l.find(x => x.start <= now && x.end > now); if (e) o[id] = e.title; })));
     return o;
