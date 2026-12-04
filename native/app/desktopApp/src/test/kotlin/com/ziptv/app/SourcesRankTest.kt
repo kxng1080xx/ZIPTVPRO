@@ -51,18 +51,18 @@ class SourcesRankTest {
         val scraper720 = l("Movy", 720, "en")
         val foreignProvider4k = Sources.providerLink("http://panel/movie/2.mkv", "FR: Dune (2021) 4K", label = "Provider FR")
 
-        // 4K screen: 4K scraper beats 1080p provider; 1080p provider beats 720p scraper; foreign 4K last.
+        // No head start for the provider: its untagged copy ranks below English-tagged scrapers; foreign 4K last.
         assertEquals(
-            listOf("4KHDHub", "Your provider", "Movy", "Provider FR"),
+            listOf("4KHDHub", "Movy", "Your provider", "Provider FR"),
             Sources.ranked(listOf(providerHd, scraper720, scraper4k, foreignProvider4k), screen4k = true, lang = "en").map { it.source },
         )
-        // HD screen: 1080p provider beats 720p and 4K scrapers.
+        // HD screen: same, the provider doesn't jump the queue.
         assertEquals(
-            listOf("Your provider", "Movy", "4KHDHub", "Provider FR"),
+            listOf("Movy", "4KHDHub", "Your provider", "Provider FR"),
             Sources.ranked(listOf(scraper4k, scraper720, providerHd, foreignProvider4k), screen4k = false, lang = "en").map { it.source },
         )
         // Plain movie title "IT (2017)" is NOT misclassified as Italian ("IT: ..." is).
-        assertEquals(2, Sources.providerLink("http://panel/movie/3.mkv", "IT (2017)").langTier("en"))
+        assertEquals(1, Sources.providerLink("http://panel/movie/3.mkv", "IT (2017)").langTier("en"))
         assertEquals(0, Sources.providerLink("http://panel/movie/4.mkv", "IT: Dune (2021)").langTier("en"))
     }
 

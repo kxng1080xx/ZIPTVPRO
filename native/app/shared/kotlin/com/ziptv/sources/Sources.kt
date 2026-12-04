@@ -66,10 +66,9 @@ data class SourceLink(
     val requiredBps: Long = 0L,
     val sustainable: Boolean = true,
 ) {
-    /** 2 = has [lang] (or untagged copy from the user's own IPTV provider), 1 = doesn't say, 0 = other languages only. */
+    /** 2 = has [lang], 1 = doesn't say (the provider's copies too: no head start), 0 = other languages only. */
     fun langTier(lang: String) = when {
         lang in langs -> 2
-        isProvider && langs.isEmpty() -> 2
         langs.isEmpty() -> 1
         else -> 0
     }
