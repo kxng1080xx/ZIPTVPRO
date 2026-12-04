@@ -118,10 +118,12 @@ data class DeviceCaps(
 object Sources {
     private val http by lazy { CinemaHttp() }
 
-    /** English sources only: the Indian sites (HdHub, Hindmoviez, 4KHDHub, VegaMovies, HDhub4u, Movies4u) were removed at the owner's request. */
+    /** Hindmoviez and VegaMovies were removed (mostly Indian films). HdHub, 4KHDHub, HDhub4u and Movies4u stay: their
+     *  Hollywood releases are English or dual audio, and the player picks the English track. */
     private val scrapers: List<CinemaScraper> by lazy {
         listOf(
-            MovyScraper(http), WingScraper(http), MovieBoxScraper(http),
+            MovyScraper(http), HdHubScraper(http), WingScraper(http), MovieBoxScraper(http),
+            FourKHdHubScraper(http), HdHub4uScraper(http), Movies4uScraper(http),
         )
     }
 
