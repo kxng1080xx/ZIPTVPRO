@@ -76,6 +76,9 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
 - 2026-12-04: Live channels that never start (provider blocks web players, or http on https) now stop after 20 s
   with a message instead of spinning. Fixed the loading title drawing over the player buttons (also fixed in v11's
   tv/app.css). Hooks in app.js now also include `PLAY.liveError()` and the 20 s live timer.
+- 2026-12-04: Player stuck at preview size over other pages: the preview's placement timer kept resizing it for
+  ~0.4 s after going full screen, and switching tabs only stopped an inline preview. Placement now checks `inline`;
+  a tab switch stops any live playback. Same fix in v10-native tv/app.js.
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).

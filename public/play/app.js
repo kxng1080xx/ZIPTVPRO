@@ -239,7 +239,7 @@ function keyOf(el) { return el && el.dataset ? el.dataset.k : null; }
 function go(tab, render, push) {
   if (push && cur.render) stack.push({ tab: cur.tab, render: cur.render, key: keyOf(document.activeElement) });
   var anim = tab !== cur.tab;
-  if (anim && inline) stopPlayer();
+  if (anim && (inline || live)) stopPlayer();
   cur = { tab: tab, render: render };
   setTab(tab);
   render(newView(anim));
@@ -248,7 +248,7 @@ function goTab(t) { stack = []; go(t, VIEWS[t], false); }
 function back() {
   if (stack.length) {
     var p = stack.pop(), anim = p.tab !== cur.tab;
-    if (anim && inline) stopPlayer();
+    if (anim && (inline || live)) stopPlayer();
     cur = { tab: p.tab, render: p.render };
     setTab(p.tab);
     pendingKey = p.key;
@@ -1073,6 +1073,7 @@ function open(title, image) {
 /* Live preview: the same video, laid over the Live page's preview box (keys stay with the page). */
 var placeTimer = null;
 function placeInline() {
+  if (!inline) return; // a late tick after going full screen must not shrink it again
   var box = $('.view:not(.leave) .pvid', main);
   if (!box) return;
   var r = box.getBoundingClientRect();
