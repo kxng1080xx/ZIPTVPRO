@@ -358,7 +358,7 @@ window.PLAY = {
     };
     const http = location.protocol === 'https:' && /^http:/i.test(creds.host);
     if (!(await ask('no-cors'))) return http
-      ? 'Live TV is blocked: your provider streams over http. In Chrome/Edge: padlock > Site settings > Insecure content > Allow, then reload'
+      ? 'Live TV is blocked: your provider streams over http. In Chrome/Edge: padlock > Site settings > Insecure content > Allow, then reload. Already "Not secure"? Then your provider is refusing browser connections'
       : 'Live TV can\'t reach your provider from this browser';
     if (!(await ask('cors'))) return 'Your provider doesn\'t allow web players to read its live streams (no CORS), so live TV only plays in the app';
     return 'This channel didn\'t start: it may be offline. Try another channel';

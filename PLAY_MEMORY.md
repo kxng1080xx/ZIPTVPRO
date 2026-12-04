@@ -117,6 +117,10 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   error is now tested, not guessed (PLAY.liveError(id) is async): no-cors fetch fails = http blocked; cors fetch fails
   = provider has no CORS (mpegts.js/hls.js can't read it; only the app or a native-HLS browser can play it).
   Browsers with their own HLS player (canPlayType m3u8) now play the .m3u8 natively first (no CORS needed).
+- 2026-12-04: Owner's console with Insecure content allowed: Chrome played the .m3u8 natively (canPlayType says yes)
+  and the provider answered ERR_CONNECTION_RESET. Mixed content was only a warning, so the provider itself drops
+  browser connections (likely blocks browser User-Agents, or a one-connection limit while another device plays).
+  Native HLS failure now falls back to mpegts.js/hls.js. No fix without proxying video (not allowed).
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).

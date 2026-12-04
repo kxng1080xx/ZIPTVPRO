@@ -1124,8 +1124,8 @@ function startLive(c) {
   clearTimeout(startLive.timer);
   startLive.timer = setTimeout(() => { if (live && live.list[live.i] === c && video.readyState < 3) { teardown(); PLAY.liveError(c.id).then(toast); } }, 20000);
   // A browser with its own HLS player plays the provider's stream without CORS, so it goes first (web).
-  if (!window.MediaSource || video.canPlayType('application/vnd.apple.mpegurl')) { if (video.canPlayType('application/vnd.apple.mpegurl')) { video.src = m3u8; video.play(); } else { video.src = ts; video.play(); } return; }
-  loadScript('/play/mpegts.js', err => {
+  // If that player fails (it can't read this stream), mpegts.js / hls.js get their turn.
+  var mse = () => loadScript('/play/mpegts.js', err => {
     if (err || !window.mpegts || !mpegts.isSupported()) return startHls(m3u8);
     engine = mpegts.createPlayer({ type: 'mpegts', isLive: true, url: ts },
       { enableStashBuffer: false, enableWorker: true, lazyLoad: false, liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 4, liveBufferLatencyMinRemain: 1, autoCleanupSourceBuffer: true });
@@ -1133,6 +1133,11 @@ function startLive(c) {
     engine.attachMediaElement(video); engine.load();
     var p = video.play(); if (p && p.catch) p.catch(() => {});
   });
+  var native = video.canPlayType('application/vnd.apple.mpegurl');
+  if (window.MediaSource && !native) return mse();
+  video.src = native ? m3u8 : ts;
+  var p = video.play();
+  if (p && p.catch) p.catch(() => { if (window.MediaSource && live && live.list[live.i] === c && !engine) { teardown(); mse(); } });
 }
 function playLive(list, i, preview) {
   vodItem = null; nextOf = null; srcs = null;
