@@ -478,7 +478,7 @@ private fun MovieDetail(model: AppModel, m: Movie, onBack: () -> Unit) {
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
     DetailBackdrop(model, ContentKind.MOVIE, m.name, m.year, m.poster)
     Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-        if (LocalWide.current) PosterImage(m.poster, m.name, m.rating, Modifier.width(260.dp))
+        if (LocalWide.current) PosterImage(tmdbPoster(model, ContentKind.MOVIE, m.name, m.year) ?: m.poster, m.name, m.rating, Modifier.width(260.dp))
         Column(Modifier.weight(1f).widthIn(max = 720.dp)) {
             IconAction(Icons.Rounded.ArrowBack, "Back", onClick = onBack)
             Text(m.name, style = MaterialTheme.typography.headlineMedium)
@@ -565,6 +565,13 @@ private fun AddToListDialog(model: AppModel, m: Movie, onDismiss: () -> Unit) {
  * Full-bleed artwork behind the title: TMDB backdrop, else a poster, fading into the page.
  * Same TMDB lookup as MetaSection (cached in the core, so no second request once loaded).
  */
+/** The TMDB poster: the provider's cover is often a cropped still or a wide banner. */
+@Composable
+private fun tmdbPoster(model: AppModel, kind: ContentKind, title: String, year: String?): String? =
+    produceState<String?>(null, kind, title) {
+        value = withContext(Dispatchers.IO) { runCatching { model.tmdb.lookup(kind, title, year)?.poster }.getOrNull() }
+    }.value
+
 @Composable
 private fun DetailBackdrop(model: AppModel, kind: ContentKind, title: String, year: String?, fallback: String?, modifier: Modifier = Modifier) {
     val meta by produceState<com.ziptv.core.Meta?>(null, kind, title) {
@@ -649,7 +656,7 @@ private fun EpisodesScreen(model: AppModel, series: Series, onBack: () -> Unit) 
                 })
           // Poster on the left like the movie page (wide screens).
           Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-          if (LocalWide.current) PosterImage(series.cover, series.name, series.rating, Modifier.padding(top = 4.dp).width(260.dp))
+          if (LocalWide.current) PosterImage(tmdbPoster(model, ContentKind.SERIES, series.name, series.year) ?: series.cover, series.name, series.rating, Modifier.padding(top = 4.dp).width(260.dp))
           Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconAction(Icons.Rounded.ArrowBack, "Back", onClick = onBack)
