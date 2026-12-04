@@ -1169,7 +1169,7 @@ function playSrc(i, fromMs) {
   var my = ++attempt, s = i >= 0 ? srcs.list[i] : null;
   srcs.at = i; srcs.from = fromMs || 0;
   teardown(); clearTimeout(stallTimer);
-  var seek = () => { video.removeEventListener('loadedmetadata', seek); if (my !== attempt) return; if (fromMs > 5000) video.currentTime = fromMs / 1000; var p = video.play(); if (p && p.catch) p.catch(() => {}); };
+  var seek = () => { video.removeEventListener('loadedmetadata', seek); if (my !== attempt) return; preferEnglish(); if (fromMs > 5000) video.currentTime = fromMs / 1000; var p = video.play(); if (p && p.catch) p.catch(() => {}); };
   video.addEventListener('loadedmetadata', seek);
   // No picture in 25 s counts as a failure too (a host that never answers).
   stallTimer = setTimeout(() => { if (my === attempt && srcs && srcs.playing !== my) vodFailed(); }, 25000);
@@ -1184,6 +1184,14 @@ function playTop(s, at) {
     if (l.length) playSrc(0, at); else if (!s.ext) playSrc(-1, at);
     else { toast('No source found for this title'); closePlayer(true); }
   });
+}
+// Dual-audio copies (Hindi + English): play the English track, like the app's default audio language.
+function preferEnglish() {
+  var en = t => /^en(g|glish)?\b/i.test(t.language || t.lang || '') || /english/i.test(t.label || t.name || '');
+  if (engine && engine.audioTracks && engine.audioTracks.length > 1) { var i = engine.audioTracks.findIndex(en); if (i >= 0 && i !== engine.audioTrack) engine.audioTrack = i; return; }
+  var at = video.audioTracks, hit = null;
+  for (var j = 0; at && at.length > 1 && j < at.length; j++) if (en(at[j])) { hit = at[j]; break; }
+  if (hit) for (var k = 0; k < at.length; k++) at[k].enabled = at[k] === hit;
 }
 function vodFailed() {
   if (!vodItem || !srcs) return;
