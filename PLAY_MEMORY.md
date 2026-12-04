@@ -108,6 +108,11 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   their own proxy for flashstream/lethe CDNs). /api/page now passes Origin; get() falls back to it on 401/403.
   Untested live (sites unreachable from the sandbox). Next candidates: UHDMovies, MoviesMod (driveseed chain needs
   POST forms -> /api/page would need POST), Cinevibe, YFlix. Skip DahmerMovies (a.111477.xyz, Wing filters it).
+- 2026-12-04: Owner doesn't speak Hindi. Removed Hindmoviez and VegaMovies (mostly Indian films) in app and /play.
+  HdHub, 4KHDHub, HDhub4u, Movies4u kept (Hollywood releases are English or Hindi+English). Dual audio plays the
+  English track by default (preferEnglish() on loadedmetadata: hls.js tracks or video.audioTracks). Browsers with no
+  audioTracks API (Chrome, Firefox) can't switch, so there Hindi/dual non-HLS copies are hidden (backend.js).
+  MovieBox (app) skips Indian-language dubs.
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).

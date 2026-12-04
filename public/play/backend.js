@@ -170,7 +170,11 @@ async function sources(q) {
     return lang(t) + (!hevc && /hevc|x265|h\.?265|10.?bit|\bhdr|dolby.?vision|\bdv\b|\bav1\b/.test(t) ? 40 : 0) +
       (/e-?ac-?3|\bddp|dd\+|atmos|truehd|\bdts/.test(t) ? 20 : 0) + rank(l.height) * 4 + (/\.mkv\b|\bmkv\b/.test(l.url + ' ' + t) ? 1 : 0);
   };
-  const ranked = uniq(found.flat().filter(l => l && /^https:/i.test(l.url)), l => l.url)
+  // A browser that can't switch soundtracks (Chrome, Firefox) would play a dual-audio file's first track, usually Hindi:
+  // there, only English-only copies (and HLS, whose tracks hls.js switches) are offered.
+  const canSwitch = 'audioTracks' in HTMLMediaElement.prototype;
+  const hindiFirst = l => !l.hls && /\b(hindi|dual|multi)\b/i.test(`${l.title || ''} ${l.label || ''}`);
+  const ranked = uniq(found.flat().filter(l => l && /^https:/i.test(l.url) && (canSwitch || !hindiFirst(l))), l => l.url)
     .map((l, i) => [score(l), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 20).map(x => x[2]);
   // Only what this browser really plays: each link is opened here (host -> browser, never through the server).
   // HLS plays through hls.js, which needs the playlist readable here (CORS); Safari plays it natively.
