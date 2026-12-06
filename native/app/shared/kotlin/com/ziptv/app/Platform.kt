@@ -29,6 +29,20 @@ enum class PictureSize { Fit, Fill, Stretch }
 /** An audio or subtitle track. id -1 = "off" (subtitles). */
 data class Track(val id: Int, val name: String)
 
+/**
+ * VLC's audio-language option only matches tracks tagged with a language; dual-audio rips often aren't, so the first
+ * track (Hindi, Russian…) plays. When the track on isn't in [lang] but another one's name says it is ("Track 2 -
+ * [English]", "ENG 5.1"), that one. null = keep the current track.
+ */
+internal fun preferredAudioTrack(tracks: List<Track>, current: Int, lang: String): Int? {
+    val locale = java.util.Locale(lang)
+    val words = setOf(lang, runCatching { locale.isO3Language }.getOrDefault(""), locale.getDisplayLanguage(java.util.Locale.ENGLISH))
+        .map { it.lowercase() }.filter { it.isNotBlank() }.toSet()
+    fun speaks(t: Track) = Regex("[a-z]+").findAll(t.name.lowercase()).any { it.value in words }
+    if (tracks.size < 2 || tracks.firstOrNull { it.id == current }?.let(::speaks) == true) return null
+    return tracks.firstOrNull(::speaks)?.id
+}
+
 /** A resume seek can jump from zero to the requested time before the decoder starts. */
 internal class SwitchProgress(resumeMs: Long) {
     private val earliest = (resumeMs - 2_000).coerceAtLeast(0)

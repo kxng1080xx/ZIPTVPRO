@@ -12,6 +12,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
@@ -37,10 +38,34 @@ object Extras {
     private val tmdbIds = ConcurrentHashMap<String, String>() // imdb -> tmdb (the sources search by TMDB id)
     private val top = ConcurrentHashMap<String, List<Item>>()  // "movie" / "series", once per run
 
-    private fun get(path: String): JSONObject? = runCatching {
-        val c = URL("$BASE/$path").openConnection().apply { connectTimeout = 10_000; readTimeout = 15_000 }
-        JSONObject(c.getInputStream().bufferedReader().use { it.readText() })
-    }.getOrNull()
+    /** Cinemeta answers are kept on disk for 12 h: the Movies / Series rows open from there instead of the network. */
+    private const val CACHE_MS = 12 * 3_600_000L
+    @Volatile private var cacheDir: File? = null
+
+    /** Called once at startup; clears answers more than two days old (searches pile up otherwise). */
+    fun useCacheDir(dir: File) {
+        cacheDir = dir.apply { mkdirs() }
+        Thread {
+            val old = System.currentTimeMillis() - 4 * CACHE_MS
+            dir.listFiles()?.filter { it.lastModified() < old }?.forEach { it.delete() }
+        }.apply { isDaemon = true }.start()
+    }
+
+    private fun get(path: String): JSONObject? {
+        val f = cacheDir?.let { dir ->
+            val name = path.replace(Regex("[^A-Za-z0-9._=-]"), "_")
+            File(dir, if (name.length > 120) name.take(100) + name.hashCode().toUInt() else name)
+        }
+        fun cached() = f?.takeIf { it.exists() }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
+        if (f != null && System.currentTimeMillis() - f.lastModified() < CACHE_MS) cached()?.let { return it }
+        val text = runCatching {
+            val c = URL(if (path.startsWith("https://")) path else "$BASE/$path").openConnection().apply { connectTimeout = 10_000; readTimeout = 15_000 }
+            c.getInputStream().bufferedReader().use { it.readText() }
+        }.getOrNull()
+        val json = text?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return cached() // offline: stale beats empty rows
+        f?.let { runCatching { it.writeText(text) } }
+        return json
+    }
 
     private fun items(json: JSONObject?): List<Item> {
         val metas = json?.optJSONArray("metas") ?: return emptyList()
@@ -99,15 +124,55 @@ object Extras {
         }.distinctBy { it.streamId }
     }
 
-    suspend fun seriesRow(lib: Provider, paths: List<String>, hidden: (String) -> Boolean): List<Series> = withContext(Dispatchers.IO) {
-        val items = catalog("series", paths)
+    suspend fun seriesRow(lib: Provider, paths: List<String>, hidden: (String) -> Boolean): List<Series> =
+        withContext(Dispatchers.IO) { seriesOf(lib, catalog("series", paths), hidden) }
+
+    private fun seriesOf(lib: Provider, items: List<Item>, hidden: (String) -> Boolean): List<Series> {
         val have = lib.matchTitles(ContentKind.SERIES, items.map { RelatedTitle(it.name, it.year) })
         val own = lib.seriesByIds(have.filterNotNull()).associateBy { it.seriesId }
-        items.mapIndexedNotNull { i, it ->
+        return items.mapIndexedNotNull { i, it ->
             val s = have.getOrNull(i)?.let(own::get) ?: return@mapIndexedNotNull it.series()
             if (hidden(s.categoryId)) null else s.copy(name = it.name, cover = it.poster ?: s.cover, year = it.year ?: s.year)
         }.distinctBy { it.seriesId }
     }
+
+    // ------------------------------------------------------------ Anime tab (Kitsu's Stremio catalog: its shows carry IMDb ids)
+
+    private const val KITSU = "https://anime-kitsu.strem.fun/catalog/anime"
+
+    /** One Kitsu page (20 a page), shows only, under their English name ("My Hero Academia", not "Boku no Hero Academia"). */
+    private fun kitsu(path: String): List<Item> {
+        val metas = get("$KITSU/$path.json")?.optJSONArray("metas") ?: return emptyList()
+        return (0 until metas.length()).mapNotNull { i ->
+            val m = metas.optJSONObject(i)?.takeIf { it.optString("type") == "series" } ?: return@mapNotNull null
+            val imdb = m.optString("imdb_id").takeIf { it.startsWith("tt") } ?: return@mapNotNull null
+            val name = m.optJSONArray("aliases")?.optString(0)?.ifBlank { null } ?: m.optString("name").ifBlank { return@mapNotNull null }
+            Item(imdb, name, Regex("""\d{4}""").find(m.optString("releaseInfo"))?.value, m.optString("poster").ifBlank { null },
+                m.optString("imdbRating").toFloatOrNull() ?: 0f)
+        }
+    }
+
+    /** Kitsu catalog paths ("kitsu-anime-popular/genre=Action"…) as one row. Kitsu lists each season on its own,
+     *  IMDb has one show: the seasons fold into the show, under its first season's name and poster. */
+    suspend fun animeRow(lib: Provider, paths: List<String>, hidden: (String) -> Boolean): List<Series> = withContext(Dispatchers.IO) {
+        val items = paths.map { p -> async { catalogs["anime/$p"] ?: kitsu(p).also { if (it.isNotEmpty()) catalogs["anime/$p"] = it } } }
+            .awaitAll().flatten().groupBy { it.imdb }.values.map { seasons -> seasons.minBy { it.year ?: "9999" } }
+        seriesOf(lib, items, hidden)
+    }
+
+    /** Anime matching a search, one entry per show. */
+    suspend fun searchAnime(lib: Provider, query: String, hidden: (String) -> Boolean): List<Series> =
+        animeRow(lib, listOf("kitsu-anime-list/search=" + URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")), hidden).take(20)
+
+    private val animeWord = Regex("""\banime\b""", RegexOption.IGNORE_CASE)
+
+    /** The playlist's own anime: series in categories named "Anime …". */
+    suspend fun playlistAnime(lib: Provider, hidden: (String) -> Boolean): List<Series> = withContext(Dispatchers.IO) {
+        animeCategories(lib).filter { !hidden(it) }.flatMap { lib.series(it) }
+    }
+
+    fun animeCategories(lib: Provider): Set<String> =
+        lib.categories(ContentKind.SERIES).filter { animeWord.containsMatchIn(it.name) }.mapTo(HashSet()) { it.id }
 
     // ------------------------------------------------------------ Discover filter (Movies / Series tabs)
 

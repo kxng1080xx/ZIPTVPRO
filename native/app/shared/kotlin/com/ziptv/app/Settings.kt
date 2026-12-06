@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -75,9 +76,20 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -97,9 +109,10 @@ private enum class Section(val title: String, val icon: ImageVector) {
     Application("Application", Icons.Rounded.Apps),
 }
 
-/** v9 layout: sections on the left, cards on the right. Phones: section list, tap to open. */
+/** v9 layout: sections on the left, cards on the right. Phones: section list, tap to open. TV: [TvSettings]. */
 @Composable
 fun SettingsScreen(model: AppModel) {
+    if (LocalDevice.current == DeviceClass.Tv) return TvSettings(model)
     val wide = LocalWide.current
     var section by remember { mutableStateOf<Section?>(if (wide) Section.Account else null) }
     if (wide && section == null) section = Section.Account
@@ -150,13 +163,60 @@ fun SettingsScreen(model: AppModel) {
     }
 }
 
+/** Inside a TV's overscan-safe area (5% of the 960dp-wide 10-foot canvas). */
+private val TV_SAFE = 48.dp
+
+/**
+ * TV: the sections are pills under the app's own pill bar, so the remote only ever goes up / down between bar,
+ * sections and page, and left / right along a row. Landing on a section opens it (no OK); coming back up from
+ * the page returns to the section it shows (focusRestorer), never a neighbour that would switch the page.
+ */
 @Composable
-private fun SectionPage(model: AppModel, s: Section, back: (() -> Unit)?) {
+private fun TvSettings(model: AppModel) {
+    var section by remember { mutableStateOf(Section.Account) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(start = TV_SAFE, end = TV_SAFE, top = 6.dp, bottom = 4.dp).focusRestorer().focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Section.entries.forEach { s ->
+                val on = s == section
+                Row(
+                    Modifier.focusRing(RoundedCornerShape(50)).onFocusChanged { if (it.isFocused) section = s }
+                        .clip(RoundedCornerShape(50)).background(if (on) Z.accentGradient else SolidColor(Z.surfaceHigh))
+                        .clickable { section = s }.padding(start = 16.dp, end = 20.dp, top = 11.dp, bottom = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(s.icon, null, tint = if (on) Color.White else Z.textMuted, modifier = Modifier.size(20.dp))
+                    Text(s.title, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleMedium,
+                        color = if (on) Color.White else Z.textMuted)
+                }
+            }
+        }
+        AnimatedContent(section, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(90)) },
+            modifier = Modifier.weight(1f)) { s -> SectionPage(model, s, back = null, tv = true) }
+    }
+}
+
+@Composable
+private fun SectionPage(model: AppModel, s: Section, back: (() -> Unit)?, tv: Boolean = false) {
+    val scroll = rememberScrollState()
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val scope = rememberCoroutineScope()
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = if (back == null) 28.dp else 14.dp).padding(bottom = 32.dp).widthIn(max = 760.dp),
+        Modifier.fillMaxSize()
+            // TV: text after the last button (notes, the QR code) can't take focus, so Down past it scrolls instead.
+            .then(if (!tv) Modifier else Modifier.onKeyEvent { e ->
+                val down = when (e.key) { Key.DirectionDown -> true; Key.DirectionUp -> false; else -> return@onKeyEvent false }
+                if (e.type == KeyEventType.KeyDown &&
+                    !focusManager.moveFocus(if (down) FocusDirection.Down else FocusDirection.Up))
+                    scope.launch { scroll.animateScrollBy(if (down) 260f else -260f) }
+                true
+            })
+            .verticalScroll(scroll)
+            .padding(horizontal = if (tv) TV_SAFE else if (back == null) 28.dp else 14.dp).padding(bottom = 32.dp)
+            .widthIn(max = if (tv) 860.dp else 760.dp),
     ) {
-        Row(Modifier.padding(top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // TV: the selected pill already names the page.
+        if (!tv) Row(Modifier.padding(top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             back?.let { IconAction(Icons.Rounded.ArrowBack, "Back", onClick = it) }
             Text(s.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         }
@@ -186,7 +246,7 @@ private fun AccountSection(model: AppModel) {
             // The provider's own account expiry, checked when this page opens.
             val exp = model.accounts[p.id]?.expiresAt?.let { "Expires " + shortDate(it) }
             SettingRow(Icons.Rounded.PlaylistPlay, p.name,
-                listOfNotNull(if (isActive) "Playing from this playlist" else "Tap to switch", exp).joinToString(" · "),
+                listOfNotNull(if (isActive) "Playing from this playlist" else null, exp).joinToString(" · ").ifEmpty { null },
                 onClick = { if (!isActive) model.open(p) }) {
                 if (isActive) Icon(Icons.Rounded.CheckCircle, "Active", tint = Z.focus, modifier = Modifier.size(22.dp))
                 IconAction(Icons.Rounded.Edit, "Edit ${p.name}", Z.textMuted) { editing = if (editing == p.id) null else p.id }
@@ -299,20 +359,20 @@ private fun PlaybackSection(model: AppModel) {
         val deint = model.userVersion.let { model.user?.setting("deinterlace") == "1" }
         SettingRow(Icons.Rounded.Bolt, "Deinterlace (60fps)", "Smoother sports and news on interlaced channels",
             onClick = { model.toggleDeinterlace() }) {
-            Switch(checked = deint, onCheckedChange = { model.toggleDeinterlace() },
+            Switch(checked = deint, onCheckedChange = null,
                 colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
         }
         Divider()
         val up = model.userVersion.let { model.user?.setting("upscale") == "1" }
         SettingRow(Icons.Rounded.HighQuality, "Upscaler", "Sharper picture on SD and 720p channels. Uses more processing power",
             onClick = { model.toggleUpscale() }) {
-            Switch(checked = up, onCheckedChange = { model.toggleUpscale() },
+            Switch(checked = up, onCheckedChange = null,
                 colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
         }
         if (model.webTabs.isNotEmpty()) {
             Divider()
             SettingRow(Icons.Rounded.Block, "Ad blocker", "Web tabs", onClick = { model.toggleAdblock() }) {
-                Switch(checked = model.adblockOn, onCheckedChange = { model.toggleAdblock() },
+                Switch(checked = model.adblockOn, onCheckedChange = null,
                     colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
             }
         }
@@ -369,7 +429,7 @@ private fun AwayFromHome(model: AppModel, t: ShareTunnel) {
         SettingRow(Icons.Rounded.Public, "Private internet link",
             note ?: when { link != null -> "On"; on -> "Connecting…"; else -> "Watch this library from anywhere, in any browser" },
             onClick = { if (on) t.stop() else t.start(model.lan.port().toInt()) }) {
-            Switch(checked = on, onCheckedChange = { if (it) t.start(model.lan.port().toInt()) else t.stop() },
+            Switch(checked = on, onCheckedChange = null,
                 colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
         }
         if (link != null) {
@@ -412,13 +472,13 @@ private fun ApplicationSection(model: AppModel) {
         Group("Startup") {
             SettingRow(Icons.Rounded.PowerSettingsNew, "Run at startup", "Open ZIPTV Pro when Windows starts",
                 onClick = { set(!auto.first, auto.second) }) {
-                Switch(checked = auto.first, onCheckedChange = { set(it, auto.second) },
+                Switch(checked = auto.first, onCheckedChange = null,
                     colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
             }
             Divider()
             SettingRow(Icons.Rounded.Minimize, "Start minimized", "When opened at startup",
                 onClick = { if (auto.first) set(true, !auto.second) }) {
-                Switch(checked = auto.second, enabled = auto.first, onCheckedChange = { set(true, it) },
+                Switch(checked = auto.second, enabled = auto.first, onCheckedChange = null,
                     colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
             }
         }
@@ -441,6 +501,18 @@ private fun ApplicationSection(model: AppModel) {
             })
         Divider()
         SettingRow(Icons.Rounded.Info, "ZIPTV Pro ${model.platform.appVersion}", "${model.platform.device.name} layout")
+        var crash by remember { mutableStateOf(CrashLog.read()) }
+        crash?.let { report ->
+            val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+            var copied by remember { mutableStateOf(false) }
+            Divider()
+            SettingRow(Icons.Rounded.BugReport, "Crash report", report.lineSequence().drop(1).firstOrNull { it.isNotBlank() },
+                tint = Z.live, onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(report)); copied = true }) {
+                Text(if (copied) "Copied" else "Copy", color = Z.focus, style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.width(6.dp))
+                androidx.compose.material3.TextButton(onClick = { CrashLog.clear(); crash = null }) { Text("Clear", color = Z.textMuted) }
+            }
+        }
     }
 }
 

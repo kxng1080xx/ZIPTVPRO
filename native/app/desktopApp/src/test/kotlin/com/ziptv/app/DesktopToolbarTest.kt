@@ -27,7 +27,7 @@ class DesktopToolbarTest {
                     scene.sendPointerEvent(PointerEventType.Release, point)
                     scene.render().close()
                 }
-                assertEquals(listOf("Home", "Live", "Movies", "Series", "video", "Search", "Settings"), hits.distinct())
+                assertEquals(listOf("Home", "Live", "Movies", "Series", "Anime", "video", "Search", "Settings"), hits.distinct())
             } finally {
                 scene.close()
             }

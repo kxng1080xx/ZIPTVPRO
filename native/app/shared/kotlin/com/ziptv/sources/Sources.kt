@@ -65,6 +65,8 @@ data class SourceLink(
     val probeState: Int = 0,
     val requiredBps: Long = 0L,
     val sustainable: Boolean = true,
+    /** The release / file name the source gave ("Show.S01E03.1080p.WEB-DL-GRP"); next episode looks for its sibling. */
+    val release: String? = null,
 ) {
     /** 2 = has [lang], 1 = doesn't say (the provider's copies too: no head start), 0 = other languages only. */
     fun langTier(lang: String) = when {
@@ -118,13 +120,13 @@ data class DeviceCaps(
 object Sources {
     private val http by lazy { CinemaHttp() }
 
-    /** Hindmoviez and VegaMovies were removed (mostly Indian films). HdHub, 4KHDHub, HDhub4u and Movies4u stay: their
+    /** Hindmoviez, VegaMovies and DesiFlix left out (mostly Indian films). HdHub, 4KHDHub, HDhub4u and Movies4u stay: their
      *  Hollywood releases are English or dual audio, and the player picks the English track. */
     private val scrapers: List<CinemaScraper> by lazy {
         listOf(
             MovyScraper(http), HdHubScraper(http), WingScraper(http), MovieBoxScraper(http),
             FourKHdHubScraper(http), HdHub4uScraper(http), Movies4uScraper(http),
-            VidlinkScraper(http), VidnestScraper(http),
+            VidlinkScraper(http), VidnestScraper(http), NetMovieScraper(http),
         )
     }
 
@@ -165,6 +167,7 @@ object Sources {
                 langs = SourceLanguage.parse(listOfNotNull(r.language, r.name, r.title).joinToString(" ")).codes,
                 heightAdvertised = h > 0,
                 sizeBytes = if (gb > 0.0) (gb * 1_073_741_824.0).toLong() else 0L,
+                release = r.title?.trim()?.takeIf { it.isNotEmpty() },
             )
         }
 

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.OndemandVideo
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Groups
@@ -113,6 +114,7 @@ private val allTabs = listOf(
     TabItem(Tab.Live, "Live TV", Icons.Rounded.LiveTv),
     TabItem(Tab.Movies, "Movies", Icons.Rounded.Movie),
     TabItem(Tab.Series, "Series", Icons.Rounded.OndemandVideo),
+    TabItem(Tab.Anime, "Anime", Icons.Rounded.AutoAwesome),
     TabItem(Tab.Search, "Search", Icons.Rounded.Search),
     TabItem(Tab.Settings, "Settings", Icons.Rounded.Settings),
 )
@@ -123,7 +125,13 @@ private const val IMAGE_UA = "ZIPTVPro/10 (+https://github.com/kxng1080xx/ZIPTVP
 @Composable
 fun App(model: AppModel) {
     coil3.compose.setSingletonImageLoaderFactory { ctx ->
-        coil3.ImageLoader.Builder(ctx).crossfade(true).components { // images fade in
+        coil3.ImageLoader.Builder(ctx).crossfade(true)
+            // Posters kept in the app's own folder (Coil's default on PC is %TEMP%, which Windows cleanup empties).
+            .diskCache {
+                coil3.disk.DiskCache.Builder().directory(okio.Path.Companion.run { java.io.File(model.platform.dataDir, "images").toOkioPath() })
+                    .maxSizeBytes(512L * 1024 * 1024).build()
+            }
+            .components { // images fade in
             add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = {
                 okhttp3.OkHttpClient.Builder()
                     .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", IMAGE_UA).build()) }
@@ -554,7 +562,7 @@ private fun HeaderSearch(model: AppModel, modifier: Modifier) {
                 Icon(Icons.Rounded.Search, null, tint = Z.textMuted)
                 Spacer(Modifier.width(10.dp))
                 Box(Modifier.weight(1f)) {
-                    if (model.searchQuery.isEmpty()) Text("Search live, movies & series…", color = Z.textMuted)
+                    if (model.searchQuery.isEmpty()) Text("Search live, movies, series & anime…", color = Z.textMuted)
                     inner()
                 }
             }
@@ -585,6 +593,7 @@ private fun TabContent(model: AppModel) {
         Tab.Live -> LiveScreen(model)
         Tab.Movies -> MoviesScreen(model)
         Tab.Series -> SeriesScreen(model)
+        Tab.Anime -> AnimeScreen(model)
         Tab.Search -> SearchScreen(model)
         Tab.Settings -> SettingsScreen(model)
         Tab.Web -> WebScreen(model)

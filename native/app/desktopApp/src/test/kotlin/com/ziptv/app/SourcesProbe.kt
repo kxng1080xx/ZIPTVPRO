@@ -23,6 +23,52 @@ class SourcesProbe {
             "no anime source answered")
     }
 
+    /** ZIPTV_PROBE=1: the Popular row is saved to disk and the same row is read back from there. */
+    @Test fun cinemetaRowsCachedOnDisk() {
+        if (System.getenv("ZIPTV_PROBE") != "1") return
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        Extras.useCacheDir(dir)
+        val lib = com.ziptv.core.Provider("http://127.0.0.1:9", "x", "y")
+        val t0 = System.nanoTime()
+        val row = runBlocking { Extras.movieRow(lib, listOf("top/genre=Western"), { false }) }
+        val file = java.io.File(dir, "catalog_movie_top_genre=Western.json")
+        println("PROBE network ${(System.nanoTime() - t0) / 1_000_000} ms, ${row.size} titles, cached=${file.exists()} ${file.length()} B")
+        assertTrue(row.isNotEmpty() && file.exists(), "row not cached")
+    }
+
+    /** ZIPTV_PROBE=1: the Anime tab's Kitsu rows come back as one IMDb show each, under English names. */
+    @Test fun animeRows() {
+        if (System.getenv("ZIPTV_PROBE") != "1") return
+        val lib = com.ziptv.core.Provider("http://127.0.0.1:9", "x", "y")
+        val popular = runBlocking { Extras.animeRow(lib, listOf("kitsu-anime-popular", "kitsu-anime-popular/skip=20"), { false }) }
+        val scifi = runBlocking { Extras.animeRow(lib, listOf("kitsu-anime-popular/genre=Sci-Fi"), { false }) }
+        println("PROBE popular ${popular.size}: ${popular.take(8).map { "${it.name} (${it.year}) ${it.seriesId}" }}")
+        println("PROBE sci-fi ${scifi.size}: ${scifi.take(5).map { it.name }}")
+        assertTrue(popular.size >= 20 && popular.all { Extras.isExt(it.seriesId) } && popular.distinctBy { it.seriesId }.size == popular.size)
+        assertTrue(popular.none { it.name == "Boku no Hero Academia" }, "romaji name instead of English")
+        val found = runBlocking { Extras.searchAnime(lib, "one punch", { false }) }
+        println("PROBE search one punch: ${found.map { it.name }}")
+        assertTrue(found.firstOrNull()?.seriesId == "ext:tt4508902" && found.count { it.seriesId == "ext:tt4508902" } == 1,
+            "seasons/specials not folded into one show")
+        val eps = Extras.episodes(popular.first().seriesId)
+        println("PROBE ${popular.first().name} episodes=${eps.size}")
+        assertTrue(eps.isNotEmpty())
+    }
+
+    /** ZIPTV_PROBE=1: the Dec 2026 CinemaOS additions answer (NetMovie: Inception, Breaking Bad S1E2). */
+    @Test fun netMovie() {
+        if (System.getenv("ZIPTV_PROBE") != "1") return
+        fun run(label: String, id: String, movie: Boolean, s: Int = 0, e: Int = 0): List<com.ziptv.sources.SourceLink> {
+            val links = runBlocking { com.ziptv.sources.Sources.lookup(id, movie = movie, season = s, episode = e).result.await() }
+                .filter { it.source.contains("NetMovie") }
+            links.forEach { println("PROBE $label ${it.height}p ${it.source} langs=${it.langs} release=${it.release} ${it.url.take(60)}") }
+            if (links.isEmpty()) println("PROBE $label: none")
+            return links
+        }
+        val all = run("Inception", "27205", true) + run("BreakingBad S1E2", "1396", false, 1, 2)
+        assertTrue(all.isNotEmpty(), "NetMovie didn't answer")
+    }
+
     /** ZIPTV_PROBE=1: audio labels + subtitle files on the anime links, and one subtitle file through the proxy. */
     @Test fun animeAudioAndSubs() {
         if (System.getenv("ZIPTV_PROBE") != "1") return

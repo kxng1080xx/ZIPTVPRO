@@ -483,7 +483,7 @@ private fun ProgressRow(title: String, items: List<WatchProgress>, model: AppMod
 }
 
 @Composable
-private fun ChannelRow(title: String, channels: List<Channel>, model: AppModel) {
+internal fun ChannelRow(title: String, channels: List<Channel>, model: AppModel) {
     RowTitle(title)
     ScrollRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         items(channels, key = { it.streamId }) { ch ->

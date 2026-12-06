@@ -70,7 +70,7 @@ class PlaylistStore(dir: String) {
     }
 }
 
-enum class Tab { Home, Live, Movies, Series, Search, Settings, Web }
+enum class Tab { Home, Live, Movies, Series, Anime, Search, Settings, Web }
 
 sealed interface Screen {
     data object Welcome : Screen
@@ -146,6 +146,9 @@ data class SourceQuery(
 
 class AppModel(val platform: Platform, val scope: CoroutineScope) {
     private val store = PlaylistStore(platform.dataDir).also {
+        CrashLog.install(platform.dataDir, platform.appVersion)
+        Extras.useCacheDir(File(platform.dataDir, "cinemeta"))
+        useRowStore(File(platform.dataDir, "rows"))
         com.ziptv.sources.AnimeSources.dir = File(platform.dataDir) // anime source scripts are kept here
         if (platform.device == DeviceClass.Desktop) com.ziptv.plugins.configureDesktopQuickJs(File(platform.dataDir))
     }
@@ -293,9 +296,11 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     /** A series' episodes, labelled as on IMDb/TMDB: the provider's (relabelled, gaps filled from Cinemeta), or Cinemeta's for an extra series. */
     fun episodes(lib: Provider, seriesId: String, name: String, year: String?): List<com.ziptv.core.Episode> {
         if (Extras.isExt(seriesId)) return Extras.episodes(seriesId)
-        val own = lib.episodes(seriesId)
-        val imdb = runCatching { Extras.imdbByTitle(name, year, series = true) }.getOrNull() ?: return own
-        return Extras.relabel(own, runCatching { Extras.episodes(Extras.extId(imdb)) }.getOrDefault(emptyList()))
+        // Provider down or blocking this network: IMDb's episodes still list, and play through the built-in sources.
+        val own = runCatching { lib.episodes(seriesId) }
+        val imdb = runCatching { Extras.imdbByTitle(name, year, series = true) }.getOrNull() ?: return own.getOrThrow()
+        return Extras.relabel(own.getOrDefault(emptyList()), runCatching { Extras.episodes(Extras.extId(imdb)) }.getOrDefault(emptyList()))
+            .ifEmpty { own.getOrThrow() }
     }
 
     fun episodePlayable(lib: Provider, show: String, seriesId: String, year: String?, cover: String?, e: com.ziptv.core.Episode, subtitle: String): Playable {
@@ -803,6 +808,50 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         return "${active?.id.orEmpty()}:${q.series}:${q.imdb ?: q.title.lowercase().trim()}:${q.year.orEmpty()}:${q.season ?: 0}:${q.episode ?: 0}:${audioLanguage}"
     }
 
+    private val linkMemory = LinkMemory(platform.dataDir)
+
+    /** One key per series (any episode), for picking the next episode from the same release. */
+    private fun seriesKey(item: Playable): String? {
+        val q = item.source?.takeIf { it.series && it.episode != null } ?: return null
+        return "${active?.id.orEmpty()}:${q.imdb ?: q.title.lowercase().trim()}:${q.year.orEmpty()}:${audioLanguage}"
+    }
+
+    /** The link [item] last played on (< 24 h ago): tried first, so reopening starts at once. True = it plays. */
+    private suspend fun tryRememberedLink(item: Playable): Boolean {
+        val key = lineupKey(item)
+        val cached = linkMemory.get(key)?.takeIf { it.url !in deadUrls } ?: return false
+        link = cached
+        startStream(item)
+        val s = withTimeoutOrNull(15_000L) { player.state.first { it == PlayerState.Playing || it is PlayerState.Failed } }
+        if (nowPlaying !== item) return false
+        if (s == PlayerState.Playing) return true
+        deadUrls += cached.url
+        withContext(Dispatchers.IO) { linkMemory.remove(key) }
+        link = null
+        player.stop()
+        return false
+    }
+
+    /** The next episode's sibling of the series' last link (same release file, else same source/quality/audio),
+     *  only among links in the best audio-language tier on offer. */
+    private fun bingeLink(item: Playable, pool: List<com.ziptv.sources.SourceLink>): com.ziptv.sources.SourceLink? {
+        val q = item.source ?: return null
+        val (prev, ps, pe) = seriesKey(item)?.let { linkMemory.binge(it) } ?: return null
+        val alive = pool.filter { it.url !in deadUrls && it.probeState >= 0 }
+        val tier = alive.maxOfOrNull { it.langTier(audioLanguage) } ?: return null
+        return LinkMemory.bingeMatch(alive.filter { it.langTier(audioLanguage) == tier }, prev, ps, pe, q.season, q.episode ?: return null)
+    }
+
+    private fun rememberLink(item: Playable, l: com.ziptv.sources.SourceLink) {
+        val key = lineupKey(item)
+        val series = seriesKey(item)
+        val q = item.source
+        scope.launch(Dispatchers.IO) {
+            linkMemory.put(key, l)
+            if (series != null && q?.episode != null) linkMemory.putBinge(series, l, q.season, q.episode)
+        }
+    }
+
     @Volatile private var cachedMaxCons: Int = -1
     @Volatile private var cachedMaxConsFor: String? = null
 
@@ -995,18 +1044,23 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     private fun applyManualSwitch(item: Playable, target: com.ziptv.sources.SourceLink) {
         saveProgress()
-        retry = 0; playError = null; finding = null
+        retry = 0; playError = null
+        // Picked by hand: say so at once (the old source keeps playing underneath until the new one has a frame).
+        finding = "Switching…"
         val cur = link
         val isPlaying = player.state.value == PlayerState.Playing || player.state.value == PlayerState.Paused
         scope.launch {
             val conflict = cur != null && cur.isProvider && target.isProvider && isSingleConnectionPlan()
             if (cur != null && isPlaying && !conflict) {
-                val ok = swapSeamlessTo(item, target, urgent = false, maxDurationDiffMs = 600_000L)
+                // urgent: take over on the first decoded frame, not after the 4 s run-ahead Auto's smooth swaps use.
+                val ok = swapSeamlessTo(item, target, urgent = true, maxDurationDiffMs = 600_000L)
+                if (nowPlaying === item) finding = null
                 if (!ok && nowPlaying === item) {
                     link = target
                     startStream(item, player.positionMs().takeIf { it > 0L })
                 }
             } else {
+                finding = null
                 link = target
                 startStream(item, player.positionMs().takeIf { it > 0L })
                 watchPlayback(item, item.source?.let { prepareLineup(item) })
@@ -1120,9 +1174,10 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
         watchJob = scope.launch {
             val playStartedAt = System.nanoTime() / 1_000_000
-            if (session != null && link == null) {
+            if (session != null && link == null && !tryRememberedLink(item) && nowPlaying === item) {
                 val what = if (item.kind == PlayKind.Episode) "episode" else "movie"
-                val hasTopAlready = session.ranked.value.any { it.probeState >= 0 && it.langTier(audioLanguage) > 0 && isTopRung(it) && it.hasKnownSize }
+                val hasTopAlready = session.ranked.value.any { it.probeState >= 0 && it.langTier(audioLanguage) > 0 && isTopRung(it) && it.hasKnownSize } ||
+                    bingeLink(item, session.ranked.value) != null
                 if (!hasTopAlready && !session.finished.value) {
                     finding = if (session.ranked.value.isEmpty()) "Finding your $what…" else "Lining up best quality…"
                     val waitMs = if (session.ranked.value.isNotEmpty()) INITIAL_LINEUP_MS else 28_000L
@@ -1130,14 +1185,15 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                         withTimeoutOrNull(waitMs) {
                             session.ranked.first { list ->
                                 val haveTop = list.any { it.probeState >= 0 && it.langTier(audioLanguage) > 0 && isTopRung(it) && it.hasKnownSize }
-                                haveTop || (session.finished.value && list.isNotEmpty()) || (waitMs > INITIAL_LINEUP_MS && list.isNotEmpty())
+                                haveTop || bingeLink(item, list) != null ||
+                                    (session.finished.value && list.isNotEmpty()) || (waitMs > INITIAL_LINEUP_MS && list.isNotEmpty())
                             }
                         }
                     }
                     if (!isActive || nowPlaying !== item) return@launch
                     finding = null
                 }
-                val initial = bestPlayable(session.ranked.value)
+                val initial = bingeLink(item, session.ranked.value) ?: bestPlayable(session.ranked.value)
                 if (initial == null) {
                     // Wait until search finishes completely before declaring nothing found.
                     if (!session.finished.value) {
@@ -1166,6 +1222,8 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             var bufferingSince = 0L
             var lowSpeedSince = 0L
             var lastSwitchAt = playStartedAt
+            var rememberedUrl: String? = null
+            var audioCheckedFor: String? = null
             val recentStalls = ArrayDeque<Long>()
 
             var upgradeProbe: kotlinx.coroutines.Deferred<com.ziptv.core.SourceProbe?>? = null
@@ -1189,6 +1247,16 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 val s = player.state.value
                 val t = System.nanoTime() / 1_000_000
                 val nowWall = System.currentTimeMillis()
+                // Untagged dual-audio files start on track 1: switch to the preferred language's track once per stream
+                // (anime links pick Sub/Dub on purpose; a later pick in the Audio menu is the user's).
+                val streamUrl = link?.url ?: item.url
+                if (s == PlayerState.Playing && audioCheckedFor != streamUrl && link?.audio == null) {
+                    val tracks = player.audioTracks()
+                    if (tracks.isNotEmpty()) {
+                        audioCheckedFor = streamUrl
+                        preferredAudioTrack(tracks, player.audioTrack(), audioLanguage)?.let(player::selectAudio)
+                    }
+                }
                 val limit = if (item.source != null) VOD_TIMEOUT_MS else LOAD_TIMEOUT_MS
                 val stuck = timeout.expired(s, if (item.seekable) player.positionMs() else 0L, t, limit)
 
@@ -1324,7 +1392,11 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
                 if (!stuck && (s == PlayerState.Playing || s == PlayerState.Paused)) {
                     if (playingSince == 0L) playingSince = t
-                    if (timeout.lastProgress - playingSince > 10_000) retry = 0
+                    if (timeout.lastProgress - playingSince > 10_000) {
+                        retry = 0
+                        // Played cleanly for 10 s: reopen on it next time, and the next episode follows it.
+                        link?.takeIf { session != null && it.url != rememberedUrl }?.let { rememberedUrl = it.url; rememberLink(item, it) }
+                    }
                     continue
                 }
                 playingSince = 0
@@ -1332,7 +1404,11 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 if (s !is PlayerState.Failed && !(item.live && s == PlayerState.Ended) && !stuck) continue
                 if (session != null) {
                     saveProgress()
-                    link?.url?.let { deadUrls += it }
+                    link?.url?.let { failed ->
+                        deadUrls += failed
+                        val key = lineupKey(item)
+                        launch(Dispatchers.IO) { if (linkMemory.get(key)?.url == failed) linkMemory.remove(key) }
+                    }
                     var next = bestPlayable(session.ranked.value)
                     // The provider's copy can fail before the other sources are found: wait for them instead of
                     // showing "Try again" while the search is still running.

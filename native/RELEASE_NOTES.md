@@ -1,3 +1,22 @@
+## ZIPTV Pro 11.6.0
+
+**New**
+- Anime tab: trending, airing now, popular and top-rated anime, genre rows, and the anime in your playlist.
+- Search shows results in rows (Channels, Movies, Series, Anime), so you can jump straight to the kind you want.
+- Settings redesigned for the TV remote.
+
+**Faster**
+- Movies, Series and Anime rows open straight away: they're saved for 12 hours, posters included.
+- Switching sources responds at once.
+- A source that worked is remembered, and the next episode plays from the same release.
+
+**Fixes**
+- Dual-audio movies start in English on PC.
+- Shows list their episodes even when your provider can't be reached (they play from the other sources).
+- Update check no longer says "up to date" when GitHub is busy.
+- Crash report in Settings > About, to send us when something goes wrong.
+- New source: NetMovie.
+
 ## ZIPTV Pro 11.5.3
 
 **Sources**

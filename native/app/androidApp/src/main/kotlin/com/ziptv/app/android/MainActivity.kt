@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.lifecycle.lifecycleScope
 import com.ziptv.app.App
+import com.ziptv.app.CrashLog
 import com.ziptv.app.AppModel
 import com.ziptv.app.DeviceClass
 import kotlinx.coroutines.launch
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
         }
         hideSystemBars()
         model = AppModel(AndroidPlatform(this), lifecycleScope)
+        recordNativeCrash()
         model.start()
         // A TV browser on the /tv page (or a cast receiver) is using us: put up the ongoing
         // "ZIPTV is on your TV" notification so it keeps working with the phone locked.
@@ -85,6 +87,30 @@ class MainActivity : ComponentActivity() {
                         .setAspectRatio(android.util.Rational(16, 9)).setAutoEnterEnabled(playing).setSeamlessResizeEnabled(true).build())
                 }
             }
+        }
+    }
+
+    /** A native crash (libVLC, Rust core) or a freeze kills the app without a Kotlin exception: Android 11+ keeps
+     *  why the last run ended, so save it as the crash report. */
+    private fun recordNativeCrash() {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        runCatching {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val info = am.getHistoricalProcessExitReasons(null, 0, 1).firstOrNull() ?: return
+            val prefs = getPreferences(Context.MODE_PRIVATE)
+            if (info.timestamp <= prefs.getLong("exit_seen", 0)) return
+            prefs.edit().putLong("exit_seen", info.timestamp).apply()
+            val what = when (info.reason) {
+                android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native crash"
+                android.app.ApplicationExitInfo.REASON_ANR -> "Not responding (ANR)"
+                else -> return
+            }
+            // ANR traces are text; a native tombstone is protobuf, so keep its readable runs (frames, libraries, abort message).
+            val trace = info.traceInputStream?.use { it.readBytes() }?.let { b ->
+                if (info.reason == android.app.ApplicationExitInfo.REASON_ANR) String(b)
+                else Regex("[\\x20-\\x7E]{6,}").findAll(String(b, Charsets.ISO_8859_1)).joinToString("\n") { it.value }
+            }.orEmpty()
+            CrashLog.write("$what at ${java.util.Date(info.timestamp)}: ${info.description.orEmpty()}\n$trace")
         }
     }
 
@@ -133,7 +159,9 @@ class MainActivity : ComponentActivity() {
 fun detectDevice(ctx: Context): DeviceClass {
     val ui = ctx.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
     val pm = ctx.packageManager
-    val tv = ui.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+    // Testing the TV layout on a touch device (WSA, a phone): adb shell am start ... --ez ziptv_tv true
+    val forced = (ctx as? android.app.Activity)?.intent?.getBooleanExtra("ziptv_tv", false) == true
+    val tv = forced || ui.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
         pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
         !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
     return if (tv) DeviceClass.Tv else DeviceClass.Touch

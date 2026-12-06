@@ -163,6 +163,62 @@ fun SeriesScreen(model: AppModel) {
         })
 }
 
+private fun Series.poster() = Poster(seriesId, name, cover, rating, year, this)
+
+/** Series, anime only: the playlist's anime categories plus Kitsu's catalog (played like any extra series). */
+@Composable
+fun AnimeScreen(model: AppModel) {
+    model.openSeries?.let { s ->
+        model.platform.BackHandler(enabled = !model.fullscreen) { model.openSeries = null }
+        EpisodesScreen(model, s) { model.openSeries = null }
+        return
+    }
+    var genre by rememberSaveable { mutableStateOf(0) } // 0 = all, else ANIME_GENRES[genre - 1]
+    CatalogScreen(model, ContentKind.SERIES, CAT_ALL, {}, key = "anime" to genre, newestFirst = false,
+        load = {
+            val lib = model.library ?: return@CatalogScreen emptyList()
+            val g = ANIME_GENRES.getOrNull(genre - 1)
+            val kitsu = Extras.animeRow(lib, kitsuPages(if (g == null) "kitsu-anime-popular" else "kitsu-anime-popular/genre=$g", 10), model::isHiddenCategory)
+            (if (g == null) Extras.playlistAnime(lib, model::isHiddenCategory) + kitsu else kitsu).map { it.poster() }
+        },
+        onOpen = { model.openSeries = it.item as Series },
+        header = {
+            Column {
+                Row(Modifier.padding(start = 8.dp, top = 4.dp, bottom = 10.dp)) {
+                    FilterDropdown(listOf("All genres") + ANIME_GENRES, genre) { genre = it }
+                }
+                if (genre == 0) { AnimeRows(model); AllTitle("All anime") }
+            }
+        })
+}
+
+/** Kitsu's genres that filter (its multi-word ones, e.g. "Slice of Life", come back unfiltered). */
+private val ANIME_GENRES = listOf("Action", "Adventure", "Comedy", "Drama", "Fantasy", "Horror", "Mecha", "Mystery", "Psychological",
+    "Romance", "School", "Sci-Fi", "Sports", "Supernatural", "Thriller")
+
+private fun kitsuPages(base: String, n: Int) = (0 until n).map { if (it == 0) base else if ('=' in base) "$base&skip=${it * 20}" else "$base/skip=${it * 20}" }
+
+private val ANIME_ROWS = listOf("Trending" to listOf("kitsu-anime-trending"), "Airing now" to kitsuPages("kitsu-anime-airing", 2),
+    "Popular" to kitsuPages("kitsu-anime-popular", 2), "Top rated" to kitsuPages("kitsu-anime-rating", 2)) +
+    listOf("Action", "Comedy", "Fantasy", "Romance", "Sci-Fi", "Sports", "Mystery", "Horror").map { it to listOf("kitsu-anime-popular/genre=$it") }
+
+@Composable
+private fun AnimeRows(model: AppModel) {
+    val lib = model.library ?: return
+    Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val mine = rememberPosters(lib, model.catalogVersion, "anime-own", disk = "${model.active?.id}-anime-own") {
+            Extras.playlistAnime(lib, model::isHiddenCategory).map { it.poster() }
+        }.orEmpty()
+        PosterRowOf(model, "In your playlist", mine)
+        ANIME_ROWS.forEach { (title, paths) ->
+            val items = rememberPosters(lib, model.catalogVersion, "anime", title, disk = "${model.active?.id}-anime-$title") {
+                Extras.animeRow(lib, paths, model::isHiddenCategory).map { it.poster() }
+            }.orEmpty()
+            PosterRowOf(model, title, items)
+        }
+    }
+}
+
 private val YEAR = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
 
 /** The Movies / Series filter: what to show, then a genre (Cinemeta's genre names). */
@@ -229,27 +285,78 @@ private fun CategoryRows(model: AppModel, kind: ContentKind) {
 
 // Movies/Series lists (grid, extra titles, rows) kept across tab switches: reopening a tab shows it at once instead of
 // rows popping in one by one. Keyed by playlist + catalog version, so a sync or another playlist starts fresh.
-// ponytail: in memory only; the first open after launch still loads.
+// Rows also go to disk (RowStore), so the first open after launch shows them at once too.
 private val posterCache = java.util.concurrent.ConcurrentHashMap<List<Any?>, List<Poster>>()
 @Volatile private var posterCacheOwner: List<Any?> = emptyList()
 
-/** [keys] start with the library and catalog version. null = loading (nothing cached yet). */
+/**
+ * Finished rows on disk (rows/<playlist>-<row>.json): a launch shows them straight away instead of rebuilding
+ * every row (catalog + playlist matching) first. Older than 12 h: shown, then rebuilt in the background.
+ */
+private object RowStore {
+    const val TTL_MS = 12 * 3_600_000L
+    @Volatile var dir: java.io.File? = null
+
+    private fun file(key: String) = dir?.let { java.io.File(it, key.replace(Regex("[^A-Za-z0-9._=-]"), "_") + ".json") }
+
+    /** (items, still fresh) or null. */
+    fun read(key: String): Pair<List<Poster>, Boolean>? = runCatching {
+        val f = file(key)?.takeIf { it.exists() } ?: return null
+        val a = org.json.JSONArray(f.readText())
+        val items = (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            val id = o.getString("id"); val name = o.getString("name"); val img = o.optString("img").ifEmpty { null }
+            val rating = o.optDouble("rating", 0.0).toFloat(); val year = o.optString("year").ifEmpty { null }
+            val cat = o.optString("cat"); val added = o.optLong("added")
+            val item: Any = if (o.optString("k") == "m") Movie(id, name, cat, img, rating, year, o.optString("ext").ifEmpty { null }, added)
+                else Series(id, name, cat, img, rating, year, added)
+            Poster(id, name, img, rating, year, item)
+        }
+        items to (System.currentTimeMillis() - f.lastModified() < TTL_MS)
+    }.getOrNull()
+
+    fun write(key: String, items: List<Poster>) {
+        val f = file(key) ?: return
+        val a = org.json.JSONArray()
+        items.forEach { p ->
+            val o = org.json.JSONObject().put("id", p.id).put("name", p.title).put("img", p.image ?: "")
+                .put("rating", p.rating.toDouble()).put("year", p.year ?: "")
+            when (val it = p.item) {
+                is Movie -> o.put("k", "m").put("cat", it.categoryId).put("ext", it.extension ?: "").put("added", it.added)
+                is Series -> o.put("k", "s").put("cat", it.categoryId).put("added", it.added)
+            }
+            a.put(o)
+        }
+        runCatching { f.parentFile?.mkdirs(); f.writeText(a.toString()) }
+    }
+}
+
+/** Called once at startup with the app's data folder. */
+internal fun useRowStore(dir: java.io.File) { RowStore.dir = dir }
+
+/** [keys] start with the library and catalog version. [disk] = also kept on disk under this name. null = loading. */
 @Composable
-private fun rememberPosters(vararg keys: Any?, load: suspend () -> List<Poster>): List<Poster>? {
+private fun rememberPosters(vararg keys: Any?, disk: String? = null, load: suspend () -> List<Poster>): List<Poster>? {
     val k = keys.toList()
-    return produceState(posterCache[k], k) {
-        posterCache[k]?.let { value = it; return@produceState }
-        value = null
-        val r = withContext(Dispatchers.IO) { runCatching { load() }.getOrDefault(emptyList()) }
+    val saved = remember(disk) { disk?.let(RowStore::read) } // a few KB: fine on the first frame
+    fun keep(r: List<Poster>) {
         if (posterCacheOwner != k.take(2)) { posterCache.clear(); posterCacheOwner = k.take(2) }
         if (r.isNotEmpty()) posterCache[k] = r
-        value = r
+    }
+    return produceState(posterCache[k] ?: saved?.first, k) {
+        posterCache[k]?.let { value = it; return@produceState }
+        if (saved != null && saved.second) { keep(saved.first); value = saved.first; return@produceState }
+        if (saved == null) value = null
+        val r = withContext(Dispatchers.IO) { runCatching { load() }.getOrDefault(emptyList()) }
+        keep(r)
+        if (r.isNotEmpty() && disk != null) withContext(Dispatchers.IO) { RowStore.write(disk, r) }
+        if (r.isNotEmpty() || saved == null) value = r // offline: the old row beats an empty one
     }.value
 }
 
 @Composable
 private fun CategoryRow(model: AppModel, lib: com.ziptv.core.Provider, movie: Boolean, title: String, paths: List<String>) {
-    val items = rememberPosters(lib, model.catalogVersion, "row", movie, title) {
+    val items = rememberPosters(lib, model.catalogVersion, "row", movie, title, disk = "${model.active?.id}-${if (movie) "movie" else "series"}-$title") {
         if (movie) Extras.movieRow(lib, paths, model::isHiddenCategory).map { Poster(it.streamId, it.name, it.poster, it.rating, it.year, it) }
         else Extras.seriesRow(lib, paths, model::isHiddenCategory).map { Poster(it.seriesId, it.name, it.cover, it.rating, it.year, it) }
     }.orEmpty()
@@ -258,7 +365,7 @@ private fun CategoryRow(model: AppModel, lib: com.ziptv.core.Provider, movie: Bo
 
 @Composable
 private fun RecentlyAddedRow(model: AppModel, lib: com.ziptv.core.Provider, movie: Boolean) {
-    val items = rememberPosters(lib, model.catalogVersion, "recent", movie) {
+    val items = rememberPosters(lib, model.catalogVersion, "recent", movie, disk = "${model.active?.id}-${if (movie) "movie" else "series"}-recent") {
         if (movie) lib.recentlyAddedMovies(40u).filter { !model.isHiddenCategory(it.categoryId) }.map { Poster(it.streamId, it.name, it.poster, it.rating, it.year, it) }
         else lib.recentlyAddedSeries(40u).filter { !model.isHiddenCategory(it.categoryId) }.map { Poster(it.seriesId, it.name, it.cover, it.rating, it.year, it) }
     }.orEmpty()
@@ -325,6 +432,8 @@ private fun CatalogScreen(model: AppModel, kind: ContentKind, selected: String, 
 @Composable
 private fun PosterGrid(items: List<Poster>?, modifier: Modifier, onOpen: (Poster) -> Unit, header: (@Composable () -> Unit)? = null) {
     val min = if (LocalDevice.current == DeviceClass.Touch && !LocalWide.current) 110.dp else 150.dp
+    // With a header (the rows), it shows at once: only the grid under it waits for the full catalog.
+    if (header != null) return Box(modifier) { PosterGridLoaded(items, min, onOpen, header) }
     androidx.compose.animation.Crossfade(items == null, modifier, label = "posters") { loading ->
         if (loading) PosterSkeleton(min) else PosterGridLoaded(items.orEmpty(), min, onOpen, header)
     }
@@ -359,8 +468,8 @@ fun shimmerBrush(): androidx.compose.ui.graphics.Brush {
 }
 
 @Composable
-private fun PosterGridLoaded(items: List<Poster>, min: androidx.compose.ui.unit.Dp, onOpen: (Poster) -> Unit, header: (@Composable () -> Unit)? = null) {
-    if (items.isEmpty()) {
+private fun PosterGridLoaded(items: List<Poster>?, min: androidx.compose.ui.unit.Dp, onOpen: (Poster) -> Unit, header: (@Composable () -> Unit)? = null) {
+    if (items != null && items.isEmpty() && header == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Nothing here yet", color = Z.textMuted) }
         return
     }
@@ -371,7 +480,13 @@ private fun PosterGridLoaded(items: List<Poster>, min: androidx.compose.ui.unit.
     ) {
         // Full-width block above the posters that scrolls away with them (Movies: your playlists).
         if (header != null) item(key = "header", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { header() }
-        items(items, key = { it.id }) { p -> PosterCard(p.title, p.image, p.rating, p.year) { onOpen(p) } }
+        if (items == null) items(12) { // still loading: shapes under the rows
+            val shine = shimmerBrush()
+            Column {
+                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(shine))
+                Box(Modifier.padding(top = 10.dp).fillMaxWidth(0.8f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(shine))
+            }
+        } else items(items, key = { it.id }) { p -> PosterCard(p.title, p.image, p.rating, p.year) { onOpen(p) } }
     }
 }
 
@@ -828,61 +943,50 @@ fun SearchScreen(model: AppModel) {
         delay(500) // network: wait for typing to settle
         value = runCatching { Extras.search(lib, query) }.getOrDefault(emptyList<Movie>() to emptyList())
     }
-    val movies = results.movies + extra.first
-    val series = results.series + extra.second
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        if (!LocalWide.current || LocalShort.current || LocalDevice.current != DeviceClass.Touch) {
-            val fieldFocus = remember { FocusRequester() }
-            if (LocalDevice.current == DeviceClass.Desktop) LaunchedEffect(Unit) { fieldFocus.requestFocus() }
-            OutlinedTextField(
-                query, { model.searchQuery = it }, singleLine = true, placeholder = { Text("Search live, movies & series…") },
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Z.focus, unfocusedBorderColor = Z.surfaceHigh),
-                keyboardOptions = tvKeyboard(),
-                modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus).okOpensKeyboard(),
-            )
-            Spacer(Modifier.height(16.dp))
-        }
-        if (query.isEmpty()) Text("Type to search channels, movies and series", color = Z.textMuted)
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (results.channels.isNotEmpty()) item { Section("Channels") }
-            items(results.channels, key = { "c" + it.streamId }) { ch ->
-                ResultRow(ch.name, "Live", ch.logo) { model.playChannel(ch, results.channels, full = true) }
-            }
-            if (movies.isNotEmpty() && !model.isHiddenTab(Tab.Movies)) {
-                item { Section("Movies") }
-                items(movies, key = { "m" + it.streamId }) { m ->
-                    ResultRow(m.name, m.year ?: "Movie", m.poster) { model.openMovie = m; model.tab = Tab.Movies }
-                }
-            }
-            if (series.isNotEmpty() && !model.isHiddenTab(Tab.Series)) {
-                item { Section("Series") }
-                items(series, key = { "s" + it.seriesId }) { s ->
-                    ResultRow(s.name, s.year ?: "Series", s.cover) { model.openSeries = s; model.tab = Tab.Series }
-                }
-            }
-            if (query.length >= 2 && results.channels.isEmpty() && movies.isEmpty() && series.isEmpty()) {
-                item { Text("No results for “$query”", color = Z.textMuted) }
-            }
-        }
+    val anime by produceState(emptyList<Series>(), query, model.catalogVersion) {
+        value = emptyList()
+        if (query.trim().length < 2 || model.isHiddenTab(Tab.Anime)) return@produceState
+        delay(500)
+        value = runCatching { Extras.searchAnime(lib, query, model::isHiddenCategory) }.getOrDefault(emptyList())
     }
-}
-
-@Composable
-private fun Section(title: String) =
-    Text(title, Modifier.padding(top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.titleLarge)
-
-@Composable
-private fun ResultRow(title: String, subtitle: String, image: String?, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().focusRing(RoundedCornerShape(12.dp), lift = 1.01f).clip(RoundedCornerShape(12.dp))
-            .background(Z.surface).clickable(onClick = onClick).padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ChannelLogo(image, Modifier.size(48.dp))
-        Spacer(Modifier.width(14.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, color = Z.textMuted, style = MaterialTheme.typography.bodyMedium)
+    val animeCats = remember(lib, model.catalogVersion) { runCatching { Extras.animeCategories(lib) }.getOrDefault(emptySet()) }
+    val movies = (results.movies + extra.first).takeUnless { model.isHiddenTab(Tab.Movies) }.orEmpty()
+    // A show is listed once: anime (Kitsu's or the playlist's anime categories) under Anime, the rest under Series.
+    val allSeries = (results.series + extra.second).takeUnless { model.isHiddenTab(Tab.Series) }.orEmpty()
+    val animeIds = anime.mapTo(HashSet()) { it.seriesId }
+    val animeRow = anime + allSeries.filter { it.categoryId in animeCats && it.seriesId !in animeIds }
+    val series = allSeries.filter { it.seriesId !in animeIds && it.categoryId !in animeCats }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            if (!LocalWide.current || LocalShort.current || LocalDevice.current != DeviceClass.Touch) {
+                val fieldFocus = remember { FocusRequester() }
+                if (LocalDevice.current == DeviceClass.Desktop) LaunchedEffect(Unit) { fieldFocus.requestFocus() }
+                OutlinedTextField(
+                    query, { model.searchQuery = it }, singleLine = true, placeholder = { Text("Search live, movies, series & anime…") },
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Z.focus, unfocusedBorderColor = Z.surfaceHigh),
+                    keyboardOptions = tvKeyboard(),
+                    modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus).okOpensKeyboard(),
+                )
+                Spacer(Modifier.height(16.dp))
+            }
+            if (query.isEmpty()) Text("Type to search channels, movies, series and anime", color = Z.textMuted)
+            if (query.length >= 2 && results.channels.isEmpty() && movies.isEmpty() && series.isEmpty() && animeRow.isEmpty())
+                Text("No results for “$query”", color = Z.textMuted)
+        }
+        // One row per kind, across: Down goes straight from Movies to Series to Anime.
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (results.channels.isNotEmpty() && !model.isHiddenTab(Tab.Live)) item(key = "channels") { ChannelRow("Channels", results.channels, model) }
+            fun row(key: String, title: String, list: List<Poster>, tab: Tab) {
+                if (list.isNotEmpty()) item(key = key) {
+                    PosterRow(title, list.map { Triple(it.title, it.image, it.item) }, ratings = list.map { it.rating }) { item ->
+                        when (item) { is Movie -> model.openMovie = item; is Series -> model.openSeries = item }
+                        model.tab = tab
+                    }
+                }
+            }
+            row("movies", "Movies", movies.map { Poster(it.streamId, it.name, it.poster, it.rating, it.year, it) }, Tab.Movies)
+            row("series", "Series", series.map { it.poster() }, Tab.Series)
+            row("anime", "Anime", animeRow.map { it.poster() }, Tab.Anime)
         }
     }
 }
