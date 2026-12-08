@@ -16,7 +16,7 @@ var ID = {
   ContentCompression: 0x5034, ContentCompAlgo: 0x4254, ContentCompSettings: 0x4255,
   BlockAdditionMapping: 0x41E4, BlockAddIDType: 0x41E7, BlockAddIDExtraData: 0x41ED,
   Cues: 0x1C53BB6B, CuePoint: 0xBB, CueTime: 0xB3, CueTrackPositions: 0xB7, CueClusterPosition: 0xF1,
-  Cluster: 0x1F43B675, Timecode: 0xE7, SimpleBlock: 0xA3, BlockGroup: 0xA0, Block: 0xA1, ReferenceBlock: 0xFB,
+  Cluster: 0x1F43B675, Timecode: 0xE7, SimpleBlock: 0xA3, BlockGroup: 0xA0, Block: 0xA1, ReferenceBlock: 0xFB, BlockDuration: 0x9B,
 };
 // Element header at p: { id, size (-1 = unknown), len (header bytes) } or null if it runs past the end.
 function header(b, p, end) {
@@ -260,7 +260,7 @@ window.MkvPlayer = function (video, url, onFail, opts) {
     v.kind = 'video'; v.mp4id = 1; v.scale = 90000;
     v.codecStr = v.codec === 'V_MPEG4/ISO/AVC' ? 'avc1.' + [1, 2, 3].map(i => ('0' + hex(v.priv[i])).slice(-2)).join('') : hvcCodec(v.priv);
     v.entry = v.codec === 'V_MPEG4/ISO/AVC' ? visualEntry('avc1', v.width, v.height, 'avcC', v.priv) : visualEntry('hvc1', v.width, v.height, 'hvcC', v.priv);
-    if (!a) { byNum[v.num] = v; return [v]; }
+    if (!a) { byNum[v.num] = v; textTracks(); return [v]; }
     a.kind = 'audio'; a.mp4id = 2; a.rate = Math.round(a.rate || 48000); a.scale = a.rate; a.channels = a.channels || 2;
     if (/^A_AAC/.test(a.codec)) {
       var asc = a.priv;
@@ -268,9 +268,29 @@ window.MkvPlayer = function (video, url, onFail, opts) {
       a.codecStr = 'mp4a.40.' + (asc[0] >> 3); a.entry = audioEntry('mp4a', a.channels, a.rate, esds(asc)); a.frame = 1024;
     } else a.pending = true; // AC-3/E-AC-3: the sample entry comes from the first frame
     byNum[v.num] = v; byNum[a.num] = a;
+    textTracks();
     return [v, a];
   }
 
+  // Text subtitles (SRT, ASS) become the video's subtitle tracks, off until picked in the Subtitles menu; their cues
+  // arrive with the clusters as they're read.
+  var LANG = { eng: 'English', spa: 'Spanish', fre: 'French', fra: 'French', ger: 'German', deu: 'German', ita: 'Italian', por: 'Portuguese', hin: 'Hindi', ara: 'Arabic' };
+  function textTracks() {
+    tracks.filter(t => t.type === 0x11 && !t.compressed && /^S_TEXT\/(UTF8|ASS|SSA|WEBVTT)/.test(t.codec)).forEach(t => {
+      var el = document.createElement('track');
+      el.kind = 'subtitles'; el.label = t.name || LANG[t.lang] || t.lang; el.srclang = t.lang;
+      video.appendChild(el); el.track.mode = 'disabled';
+      t.kind = 'sub'; t.el = el; t.seen = new Set(); byNum[t.num] = t;
+    });
+  }
+  function subtitle(t, start, dur, data) {
+    var text = new TextDecoder().decode(t.strip ? cat([t.strip, data]) : data);
+    if (/ASS|SSA/.test(t.codec)) text = text.split(',').slice(8).join(',').replace(/\{[^}]*\}/g, '').replace(/\\N/gi, '\n');
+    text = text.trim(); var key = start.toFixed(2) + text;
+    if (!text || t.seen.has(key)) return; // read again after a seek
+    t.seen.add(key);
+    try { t.el.track.addCue(new VTTCue(start, start + dur, text)); } catch (e) {}
+  }
   // Frames of one Block / SimpleBlock (with lacing).
   function blockFrames(b, p, end) {
     var x = b[p], n = 1; while (n <= 8 && !(x & (0x80 >> (n - 1)))) n++;
@@ -303,16 +323,17 @@ window.MkvPlayer = function (video, url, onFail, opts) {
       if (id === ID.Timecode) tc = uint(b, s, n);
       else if (id === ID.SimpleBlock) blocks.push(blockFrames(b, s, s + n));
       else if (id === ID.BlockGroup) {
-        var blk = null, ref = false;
-        each(b, s, s + n, (i2, s2, n2) => { if (i2 === ID.Block) blk = blockFrames(b, s2, s2 + n2); if (i2 === ID.ReferenceBlock) ref = true; });
-        if (blk) { blk.key = !ref; blocks.push(blk); }
+        var blk = null, ref = false, dur = 0;
+        each(b, s, s + n, (i2, s2, n2) => { if (i2 === ID.Block) blk = blockFrames(b, s2, s2 + n2); if (i2 === ID.ReferenceBlock) ref = true; if (i2 === ID.BlockDuration) dur = uint(b, s2, n2); });
+        if (blk) { blk.key = !ref; blk.dur = dur; blocks.push(blk); }
       }
     });
     var msOf = r => (tc + r) * scale / 1e6;
-    tracks.forEach(t => { if (t.kind) t.out = []; });
+    tracks.forEach(t => { if (t.mp4id) t.out = []; });
     var v = tracks.find(t => t.kind === 'video'), a = tracks.find(t => t.kind === 'audio');
     blocks.forEach(bl => {
       var t = byNum[bl.num]; if (!t) return;
+      if (t.kind === 'sub') return subtitle(t, msOf(bl.rel) / 1000, bl.dur ? bl.dur * scale / 1e9 : 3, bl.frames[0]);
       var data = bl.frames.map(f => t.strip ? cat([t.strip, f]) : f.slice());
       if (t.kind === 'video') data.forEach(d => t.out.push({ pts: msOf(bl.rel), key: bl.key, data: d }));
       else data.forEach((d, i) => t.out.push({ t: msOf(bl.rel), i: i, data: d }));
@@ -381,7 +402,7 @@ window.MkvPlayer = function (video, url, onFail, opts) {
         if (h.id === ID.Cluster) {
           cluster(buf, p + h.len, p + h.len + h.size);
           if (my !== gen) return;
-          var frag = fragment(seq++, tracks.filter(t => t.kind));
+          var frag = fragment(seq++, tracks.filter(t => t.mp4id));
           await trim();
           try { await append(frag); }
           catch (e) { if (e && e.name === 'QuotaExceededError') { await idle(); sb.remove(0, Math.max(0, video.currentTime - 2)); await idle(); await append(frag); } else throw e; }
@@ -459,6 +480,7 @@ window.MkvPlayer = function (video, url, onFail, opts) {
   }
   function destroy() {
     dead = true; gen++;
+    tracks.forEach(t => { if (t.el) t.el.remove(); });
     if (ctrl) try { ctrl.abort(); } catch (e) {}
     clearTimeout(waitTimer);
     video.removeEventListener('seeking', onSeeking);
