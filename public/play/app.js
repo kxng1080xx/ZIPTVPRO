@@ -13,6 +13,9 @@ var h = html => { var d = document.createElement('div'); d.innerHTML = html.trim
 var mins = ms => Math.max(1, Math.round(ms / 60000));
 var dot = a => a.filter(Boolean).join(' · ');
 var YEAR = new Date().getFullYear();
+// Touch screens (iPad, phones): lists scroll natively with momentum instead of sliding to the focused item.
+var TOUCH = !/Tizen|Web0S|webOS|SMART-TV|SmartTV|NetCast|BRAVIA|AFT/i.test(navigator.userAgent) && matchMedia('(pointer: coarse)').matches;
+if (TOUCH) document.documentElement.classList.add('touch');
 // The app's clock format ("h:mm a").
 function clock(sec) { var d = new Date(sec * 1000), hr = d.getHours(); return (hr % 12 || 12) + ':' + ('0' + d.getMinutes()).slice(-2) + (hr < 12 ? ' AM' : ' PM'); }
 function hms(ms) { var s = Math.floor(ms / 1000), hr = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = ('0' + s % 60).slice(-2); return hr ? hr + ':' + ('0' + m).slice(-2) + ':' + ss : m + ':' + ss; }
@@ -124,6 +127,7 @@ function focus(el) {
 // Lists move by transform on their .track (animated). Like the app on Android TV, the focused item is
 // brought to 30% of the list (rows sideways, pages down); the hero scrolls the page back to the top.
 function reveal(el) {
+  if (TOUCH) return el.scrollIntoView && el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // a keyboard on a tablet
   for (var t = el.parentElement; t && t !== document.body; t = t.parentElement) {
     if (t.classList.contains('track') && t.parentElement.classList.contains('vp')) slide(t, el);
   }
@@ -142,6 +146,7 @@ function slide(track, el) {
   setTrack(track, Math.min(0, Math.max(o, Math.min(0, view - full))), horiz);
 }
 function setTrack(track, o, horiz) {
+  if (TOUCH) { if (!o) { track.parentElement.scrollTop = 0; track.parentElement.scrollLeft = 0; } return; }
   if (o === (track._o || 0)) return;
   track._o = o;
   track.style.transform = horiz ? `translate3d(${o}px,0,0)` : `translate3d(0,${o}px,0)`;
@@ -160,11 +165,11 @@ function nudge(el, dx, dy) {
     return true;
   }
 }
-document.addEventListener('wheel', e => { if (!playerFull() && nudge(e.target, e.deltaX || (e.shiftKey ? e.deltaY : 0), e.shiftKey ? 0 : e.deltaY)) e.preventDefault(); }, { passive: false });
+document.addEventListener('wheel', e => { if (!TOUCH && !playerFull() && nudge(e.target, e.deltaX || (e.shiftKey ? e.deltaY : 0), e.shiftKey ? 0 : e.deltaY)) e.preventDefault(); }, { passive: false });
 var touch = null;
 document.addEventListener('touchstart', e => { touch = e.touches[0]; }, { passive: true });
 document.addEventListener('touchmove', e => {
-  var t = e.touches[0]; if (!touch || playerFull()) return;
+  var t = e.touches[0]; if (TOUCH || !touch || playerFull()) return;
   if (nudge(e.target, touch.clientX - t.clientX, touch.clientY - t.clientY)) e.preventDefault();
   touch = t;
 }, { passive: false });
@@ -174,6 +179,13 @@ document.addEventListener('mouseover', e => {
   try { f.focus({ preventScroll: true }); } catch (x) { f.focus(); }
   if (f._onfocus) f._onfocus(f);
 });
+// Native scrolling: load the next page of a grid or channel list when it nears the end.
+if (TOUCH) document.addEventListener('scroll', e => {
+  var vp = e.target;
+  if (!vp.classList || !vp.classList.contains('vp')) return;
+  var h = vp.classList.contains('h'), left = h ? vp.scrollWidth - vp.scrollLeft - vp.clientWidth : vp.scrollHeight - vp.scrollTop - vp.clientHeight;
+  if (left < (h ? vp.clientWidth : vp.clientHeight)) $$('.f', vp.firstElementChild).slice(-20).forEach(f => { if (f._onfocus) f._onfocus(f); });
+}, true);
 var drag = null;
 document.addEventListener('mousedown', e => { if (e.button === 0) drag = { x: e.clientX, y: e.clientY, el: e.target, moved: 0 }; });
 document.addEventListener('mousemove', e => {

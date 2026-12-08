@@ -343,7 +343,13 @@ async function matchMovies(titles, exclude) {
 }
 
 /* ------------------------------------------------------------ what app.js calls (window.PLAY) */
-const path = (kind, id, ext) => `${creds.host}/${kind}/${enc(creds.user)}/${enc(creds.pass)}/${id}.${ext}`;
+// An http provider on this https page: browsers (Safari always) refuse its video, so it streams through /api/proxy
+// (HLS playlists are rewritten there so every segment follows). https providers still stream straight here.
+const mixed = () => location.protocol === 'https:' && /^http:/i.test(creds.host);
+const path = (kind, id, ext) => {
+  const u = `${creds.host}/${kind}/${enc(creds.user)}/${enc(creds.pass)}/${id}.${ext}`;
+  return mixed() ? '/api/proxy?url=' + enc(u) : u;
+};
 window.PLAY = {
   api(p, body) {
     const i = p.indexOf('?'), route = i < 0 ? p : p.slice(0, i), q = new URLSearchParams(i < 0 ? '' : p.slice(i + 1));
@@ -359,10 +365,8 @@ window.PLAY = {
       const c = new AbortController(), t = setTimeout(() => c.abort(), 8000);
       try { await fetch(u, { mode, signal: c.signal }); return true; } catch (e) { return false; } finally { c.abort(); clearTimeout(t); }
     };
-    const http = location.protocol === 'https:' && /^http:/i.test(creds.host);
-    if (!(await ask('no-cors'))) return http
-      ? 'Live TV is blocked: your provider streams over http. In Chrome/Edge: padlock > Site settings > Insecure content > Allow, then reload. Already "Not secure"? Then your provider is refusing browser connections'
-      : 'Live TV can\'t reach your provider from this browser';
+    if (mixed()) return (await ask('cors')) ? 'This channel didn\'t start: it may be offline. Try another channel' : 'Your provider didn\'t answer for this channel';
+    if (!(await ask('no-cors'))) return 'Live TV can\'t reach your provider from this browser';
     if (!(await ask('cors'))) return 'Your provider doesn\'t allow web players to read its live streams (no CORS), so live TV only plays in the app';
     return 'This channel didn\'t start: it may be offline. Try another channel';
   },

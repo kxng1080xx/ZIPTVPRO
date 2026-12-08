@@ -25,7 +25,7 @@
 #blocked a { padding: 6px 12px; border-radius: 999px; color: var(--focus); font-weight: 600; cursor: pointer; }
 
 /* Settings (Settings.kt AccountSection): grouped rows, like the app on a tablet. */
-.set { max-width: 86rem; margin: 0 auto; padding: calc(var(--nav) + 1rem) 2.4rem 6rem; }
+.set { max-width: 86rem; margin: 0 auto; padding: 1rem 2.4rem 6rem; }
 .set > .hl { padding-bottom: 1.6rem; }
 .set .lbl { padding: 2rem 0.4rem 0.8rem; }
 .grp { border-radius: 1.6rem; background: var(--surface); padding: 0.4rem; display: flex; flex-direction: column; gap: 0.2rem; }
@@ -45,3 +45,14 @@
 body { height: 100dvh; touch-action: manipulation; }
 .f, .tab, a { -webkit-tap-highlight-color: transparent; }
 .field { font-size: max(16px, 1.6rem); }
+
+/* Touch (html.touch, app.js): real scrolling with momentum; a tapped card doesn't stay lifted and ringed. */
+.touch .vp.h { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+.touch .vp.v, .touch .vp.min { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.touch .vp::-webkit-scrollbar { display: none; }
+.touch .track { transform: none !important; transition: none; will-change: auto; }
+.touch .f:focus:not(:focus-visible) { transform: none; }
+.touch .f:focus:not(:focus-visible)::after { opacity: 0; }
+.touch .f:active { transform: scale(0.97); }
+/* Portrait tablet: the TV canvas (1rem = 0.94vw) gets too small; a third bigger still fits every screen. */
+@media (orientation: portrait) { html.touch { font-size: 1.25vw; } }
