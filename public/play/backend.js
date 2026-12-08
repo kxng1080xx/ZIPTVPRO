@@ -220,10 +220,11 @@ async function sources(q) {
   // there, only English-only copies (and HLS, whose tracks hls.js switches) are offered.
   const canSwitch = 'audioTracks' in HTMLMediaElement.prototype;
   const hindiFirst = l => !l.hls && /\b(hindi|dual|multi)\b/i.test(`${l.title || ''} ${l.label || ''}`);
-  // DASH (.mpd) plays nowhere here. Safari (iPad/iPhone/Mac) never plays MKV, so those are dropped up front there.
-  const apple = /Apple/.test(navigator.vendor || '');
+  // DASH (.mpd) plays nowhere here. Safari (iPad/iPhone/Mac) can't open MKV itself: mkv.js repackages it there
+  // (MediaSource), and without MediaSource those are dropped up front.
+  const apple = /Apple/.test(navigator.vendor || ''), remux = !!(window.ManagedMediaSource || window.MediaSource);
   const mkv = l => /\.(mkv|avi)(\?|$)|\bmkv\b/i.test(`${l.url} ${l.title || ''} ${l.label || ''}`);
-  const ranked = uniq(found.flat().filter(l => l && /^https:/i.test(l.url) && !/\.mpd(\?|$)/i.test(l.url) && !(apple && mkv(l)) &&
+  const ranked = uniq(found.flat().filter(l => l && /^https:/i.test(l.url) && !/\.mpd(\?|$)/i.test(l.url) && !(apple && mkv(l) && !remux) &&
     (canSwitch || !hindiFirst(l))), l => l.url)
     .map((l, i) => [score(l), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 20).map(x => x[2]);
   // Only what this browser really plays: each link is opened here (host -> browser, never through the server).
@@ -232,7 +233,7 @@ async function sources(q) {
   // Safari won't load a video that isn't on screen, so it can't be test-played there: Auto tries each in turn instead
   // (a copy that errors or stalls moves on to the next). Its own HLS player needs no CORS.
   const ok = apple ? ranked.map(() => true) : await pool(ranked, 5, l => (l.hls ? hlsOk(l.url) : canPlay(l.url)));
-  return ranked.filter((l, i) => ok[i]).slice(0, 15).map(l => ({ url: l.url, label: l.label, height: l.height || 0, hls: !!l.hls }));
+  return ranked.filter((l, i) => ok[i]).slice(0, 15).map(l => ({ url: l.url, label: l.label, height: l.height || 0, hls: !!l.hls, mkv: apple && !l.hls && mkv(l) }));
 }
 /* A link counts when a muted, hidden <video> decodes picture AND sound from it within 15 s (H.264/AAC yes;
    HEVC on most PCs, E-AC3/DTS audio in Chrome/Firefox, dead or HTML-challenge links: no). */

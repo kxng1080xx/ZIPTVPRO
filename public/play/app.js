@@ -1354,6 +1354,12 @@ function playSrc(i, fromMs) {
   stallTimer = setTimeout(() => { if (my === attempt && srcs && srcs.playing !== my) vodFailed(); }, 25000);
   if (!s) video.src = PLAY.vod(vodItem.kind, vodItem.id, vodItem.ext);
   else if (s.hls) startHls(s.url);
+  // Safari can't open MKV: mkv.js repackages it in the page (no re-encoding) and feeds it to the video.
+  else if (s.mkv) loadScript('/play/mkv.js', err => {
+    if (my !== attempt) return;
+    if (err || !window.MkvPlayer) return vodFailed();
+    engine = MkvPlayer(video, s.url, () => { if (my === attempt) vodFailed(); });
+  });
   else video.src = s.url;
 }
 // Auto: the best found source first, like the app; the provider's copy is just another source, tried last.
