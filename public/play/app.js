@@ -51,6 +51,8 @@ var ICONS = {
   playlist_play: 'M19 9H2v2h17V9zm0-4H2v2h17V5zM2 15h13v-2H2v2zm15-2v6l5-3-5-3z',
   refresh: 'M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z',
   logout: 'M10.09 15.59 11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5a2 2 0 0 0-2 2v4h2V5h14v14H5v-4H3v4a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z',
+  guide: 'M17 10H7v2h10v-2zm2-7h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zm-5-5H7v2h7v-2z',
+  link: 'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z',
   bell: 'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z',
 };
 function ic(n, cls) { return `<svg class="ic ${cls || ''}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`; }
@@ -237,7 +239,7 @@ function move(dir) {
 
 /* ------------------------------------------------------------ screens + back stack */
 var cur = { tab: null, render: null }, stack = [], pendingKey = null;
-var VIEWS = { home: viewHome, live: viewLive, movies: v => viewCatalog(v, 'movies'), series: v => viewCatalog(v, 'series'), search: viewSearch, settings: viewSettings };
+var VIEWS = { home: viewHome, live: viewLive, movies: v => viewCatalog(v, 'movies'), series: v => viewCatalog(v, 'series'), search: viewSearch, settings: viewSettings, anime: viewAnime };
 function newView(anim) {
   $$('.view', main).forEach(o => {
     if (anim && !o.classList.contains('leave')) { o.classList.add('leave'); setTimeout(() => o.remove(), 80); } else if (!anim) o.remove();
@@ -531,6 +533,41 @@ function discoverPaths(show, genre) {
   return [pages('top', show === 'Popular' ? 3 : 6), false];
 }
 function rowApi(movie, paths, recent) { return api(`row?kind=${movie ? 'movie' : 'series'}&paths=${enc(paths.join('|'))}${recent ? '&recent=1' : ''}`).catch(() => []); }
+
+/* ------------------------------------------------------------ Anime (VodScreens.kt AnimeScreen): the playlist's "Anime"
+   categories plus Kitsu's catalog, played like any extra series. */
+var ANIME_GENRES = ['Action', 'Adventure', 'Comedy', 'Drama', 'Fantasy', 'Horror', 'Mecha', 'Mystery', 'Psychological', 'Romance', 'School', 'Sci-Fi', 'Sports', 'Supernatural', 'Thriller'];
+function kitsuPages(base, n) { var a = []; for (var i = 0; i < n; i++) a.push(i === 0 ? base : base.indexOf('=') >= 0 ? base + '&skip=' + i * 20 : base + '/skip=' + i * 20); return a; }
+var ANIME_ROWS = [['Trending', ['kitsu-anime-trending']], ['Airing now', kitsuPages('kitsu-anime-airing', 2)], ['Popular', kitsuPages('kitsu-anime-popular', 2)],
+  ['Top rated', kitsuPages('kitsu-anime-rating', 2)]].concat(['Action', 'Comedy', 'Fantasy', 'Romance', 'Sci-Fi', 'Sports', 'Mystery', 'Horror'].map(g => [g, ['kitsu-anime-popular/genre=' + g]]));
+var animeGenre = 0;
+function openAnime(s) { go('anime', v => viewSeries(v, s), true); }
+function viewAnime(v) {
+  var t = scroller(v), wrap = h('<div class="cat"><div class="pgrid"></div></div>'), grid = $('.pgrid', wrap), g = ANIME_GENRES[animeGenre - 1];
+  t.appendChild(wrap);
+  var head = grid.appendChild(h('<div class="span"></div>')), bar = head.appendChild(h('<div class="fbar"></div>'));
+  bar.appendChild(dropdown(['All genres'].concat(ANIME_GENRES), animeGenre, n => { animeGenre = n; go('anime', VIEWS.anime, false); focus($('.fbar .dd', main)); }));
+  var own = g ? Promise.resolve([]) : api('anime-own').catch(() => []);
+  if (!g) {
+    var col = head.appendChild(h('<div class="crows"></div>'));
+    [['In your playlist', null]].concat(ANIME_ROWS).forEach(d => {
+      var slot = col.appendChild(h('<div></div>'));
+      (d[1] ? api('anime?paths=' + enc(d[1].join('|'))).catch(() => []) : own).then(items => { if (items.length && slot.isConnected) { slot.replaceWith(posterRow(d[0], items, openAnime)); restore(); } else slot.remove(); });
+    });
+    head.appendChild(h('<div class="alltitle tl">All anime</div>'));
+  }
+  var skel = [];
+  for (var i = 0; i < 24; i++) skel.push(grid.appendChild(skeletonCard()));
+  var all = api('anime?paths=' + enc(kitsuPages(g ? 'kitsu-anime-popular/genre=' + g : 'kitsu-anime-popular', 10).join('|'))).catch(() => []);
+  Promise.all([own, all]).then(r => {
+    if (!alive(v)) return;
+    skel.forEach(s => s.remove());
+    var seen = {}, items = r[0].concat(r[1]).filter(m => !seen[m.id] && (seen[m.id] = 1));
+    items.forEach((m, k) => grid.appendChild(posterCard(m, () => openAnime(m), 'a' + k + ':' + m.id)));
+    if (!items.length) grid.appendChild(h('<div class="span center empty" style="position:relative;height:30rem">Nothing here yet</div>'));
+    restore();
+  });
+}
 
 function viewCatalog(v, kind) {
   var movie = kind === 'movies', f = filt[kind], filtered = !!(f.show || f.genre);
@@ -946,6 +983,7 @@ function channelsMode(v, mode) {
   input.addEventListener('focus', () => $('.csearch', mode).classList.add('focus'));
   input.addEventListener('blur', () => $('.csearch', mode).classList.remove('focus'));
   $('.chead', mode).insertBefore(iconAction('back', 'Back to categories', '', () => { live$.channels = false; renderPanel(v, -1); }), $('.csearch', mode));
+  $('.chead', mode).appendChild(iconAction('guide', 'Guide', 'dim', () => { if (inline) stopPlayer(); go('live', vv => viewGuide(vv, live$.cat, catName), true); }));
   var track = $('.track', mode), list = [], gen = 0, timer;
   var load = (q, focusFirst) => {
     var my = ++gen;
@@ -1021,6 +1059,43 @@ function renderPreview(v, c) {
   }).catch(() => {});
 }
 
+/* ------------------------------------------------------------ Guide (GuideScreen.kt): the category's channels against
+   the next 3 hours; 30 channels at a time, more near the end. Tap a show or a channel to watch it. */
+function viewGuide(v, catId, catName) {
+  var t = scroller(v), box = t.appendChild(h('<div class="guidev"><div class="ghead"></div><div class="gtimes"></div><div class="grows"></div></div>'));
+  var span = 3 * 3600, start = Math.floor(Date.now() / 1000 / 1800) * 1800, pct = s => Math.max(0, Math.min(100, (s - start) / span * 100));
+  $('.ghead', box).appendChild(iconAction('back', 'Back', '', back));
+  $('.ghead', box).appendChild(Object.assign(h('<div class="hl one"></div>'), { textContent: catName || 'Guide' }));
+  for (var k = 0; k < 6; k++) $('.gtimes', box).appendChild(Object.assign(h(`<span class="ll muted" style="left:${k * 100 / 6}%"></span>`), { textContent: clock(start + k * 1800) }));
+  var rows = $('.grows', box), list = [];
+  var page = offset => api(`channels?cat=${enc(catId || '')}&offset=${offset}&limit=30`).then(d => {
+    if (!alive(v)) return;
+    d.items.forEach(c => {
+      var i = list.length; list.push(c);
+      var r = rows.appendChild(h(`<div class="grow"><div class="gch f l1" tabindex="0" data-k="g${esc(c.id)}"><div class="ll two"></div></div><div class="gline"><div class="gnow"></div></div></div>`));
+      var ch = $('.gch', r), line = $('.gline', r);
+      ch.insertBefore(logo(c.logo, '', c.alt), ch.firstChild);
+      $('.ll', ch).textContent = c.name;
+      act(ch, () => playLive(list, i));
+      $('.gnow', r).style.left = pct(Date.now() / 1000) + '%';
+      api('epg?id=' + enc(c.id)).then(e => {
+        var shown = e.filter(p => p.end > start && p.start < start + span);
+        if (!shown.length) { line.appendChild(Object.assign(h('<div class="gp none bm muted">No guide information</div>'), { style: 'left:0;width:100%' })); return; }
+        shown.forEach(p => {
+          var now = Date.now() / 1000, on = p.start <= now && p.end > now;
+          var b = line.appendChild(h(`<div class="gp f l1 ${on ? 'now' : ''}" tabindex="0"><div class="tm one"></div><div class="lm muted one"></div></div>`));
+          b.style.left = pct(p.start) + '%'; b.style.width = (pct(p.end) - pct(p.start)) + '%';
+          $('.tm', b).textContent = p.title; $('.lm', b).textContent = clock(p.start) + ' – ' + clock(p.end);
+          act(b, () => playLive(list, i));
+        });
+      }).catch(() => {});
+      if (i === offset + d.items.length - 1 && list.length < d.total) ch._onfocus = () => { ch._onfocus = null; page(list.length); };
+    });
+    if (!offset) { if (!list.length) rows.appendChild(h('<div class="muted" style="padding:2rem">No channels here</div>')); if (!pendingKey) focus($('.gch', rows) || $('.ia', box)); restore(); }
+  });
+  page(0);
+}
+
 /* ------------------------------------------------------------ Settings (Settings.kt AccountSection, web) */
 function viewSettings(v) {
   var A = window.ACCOUNT, t = scroller(v), box = h('<div class="set"><div class="hl">Settings</div></div>');
@@ -1058,7 +1133,7 @@ function viewSettings(v) {
     });
   });
   var form = h(`<form class="sform hidden" autocomplete="on">
-    <input class="field f nr" name="host" placeholder="Server URL (http://example.com:8080)" autocapitalize="off" spellcheck="false" inputmode="url">
+    <input class="field f nr" name="host" placeholder="Server URL or M3U link" autocapitalize="off" spellcheck="false" inputmode="url">
     <input class="field f nr" name="user" placeholder="Username" autocomplete="username" autocapitalize="off" spellcheck="false">
     <input class="field f nr" name="pass" placeholder="Password" type="password" autocomplete="current-password">
     <div class="btnrow"><a class="pb primary f" tabindex="0">${ic('add')}<span>Add playlist</span></a><span class="err bm muted" aria-live="polite"></span></div></form>`);
@@ -1068,6 +1143,23 @@ function viewSettings(v) {
   form.onsubmit = e => { e.preventDefault(); submit(); };
   row(g, 'add', 'Add playlist', '', () => { form.classList.toggle('hidden'); if (!form.classList.contains('hidden')) focus(form.host); });
   g.appendChild(form);
+
+  // Companion: one Continue Watching with the app on a PC or phone (the app shows its code in Settings > Companion).
+  var cg = group('COMPANION'), pr = A.paired();
+  if (pr) {
+    var un = row(cg, 'link', 'Paired with ' + (pr.label || pr.device_id), 'Continue Watching is shared', null);
+    var unb = h('<a class="ia f dim" tabindex="0" aria-label="Unpair">' + ic('close') + '</a>');
+    act(unb, twice(unb, x => { if (x) toast(x); }, 'Press again to unpair', () => A.unpair().then(() => goTab('settings'))));
+    un.parentNode.appendChild(unb);
+  } else {
+    var pf = h(`<div class="sform"><div class="btnrow"><input class="field f nr" placeholder="The app's device code" autocapitalize="characters" spellcheck="false" maxlength="12">
+      <a class="pb f" tabindex="0">${ic('link')}<span>Pair</span></a></div><span class="err bm muted" aria-live="polite"></span></div>`);
+    var pair = () => { $('.err', pf).textContent = 'Pairing…'; A.pair($('input', pf).value).then(r => { if (!r.companion) $('.err', pf).textContent = r.error || "Couldn't pair"; else { toast('Paired'); goTab('settings'); } }); };
+    act($('.pb', pf), pair);
+    $('input', pf).addEventListener('keydown', e => { if (e.keyCode === 13) { e.preventDefault(); pair(); } });
+    row(cg, 'link', 'Pair with the app', 'Continue Watching on both', null);
+    cg.appendChild(pf);
+  }
 
   var d = A.device(), dg = group('THIS BROWSER');
   var code = row(dg, 'live_tv', A.code(), d && d.expires_at ? 'Activation expires ' + day(Date.parse(d.expires_at) / 1000) : 'Device code');
@@ -1112,7 +1204,9 @@ function viewSearch(v) {
     if (r.channels.length) { sec('Channels'); r.channels.forEach((c, i) => row(c.name, 'Live', c.logo, () => playLive(r.channels, i), 'sc' + c.id)); }
     if (movies.length) { sec('Movies'); movies.forEach(m => row(m.name, m.year || 'Movie', m.poster, () => openMovie(m), 'sm' + m.id)); }
     if (series.length) { sec('Series'); series.forEach(s => row(s.name, s.year || 'Series', s.poster, () => openSeries(s), 'ss' + s.id)); }
-    if (q.length >= 2 && !r.channels.length && !movies.length && !series.length) res.appendChild(Object.assign(h('<div class="muted"></div>'), { textContent: `No results for “${q}”` }));
+    var anime = x.anime || [];
+    if (anime.length) { sec('Anime'); anime.forEach(s => row(s.name, s.year || 'Anime', s.poster, () => openAnime(s), 'sa' + s.id)); }
+    if (q.length >= 2 && !r.channels.length && !movies.length && !series.length && !anime.length) res.appendChild(Object.assign(h('<div class="muted"></div>'), { textContent: `No results for “${q}”` }));
     restore();
   };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 200); });
@@ -1183,7 +1277,8 @@ function fsButton() { return act(h(`<a class="btn f fsbtn" tabindex="0">${isFull
 video.addEventListener('playing', () => { $('#loading').classList.add('out'); });
 
 function startHls(url) {
-  if (video.canPlayType('application/vnd.apple.mpegurl') && !window.MediaSource) { video.src = url; video.play(); return; }
+  // Safari's own HLS player first (needs no CORS, plays HEVC/Dolby audio); hls.js elsewhere.
+  if (video.canPlayType('application/vnd.apple.mpegurl') && (!window.MediaSource || /Apple/.test(navigator.vendor || ''))) { video.src = url; var p0 = video.play(); if (p0 && p0.catch) p0.catch(() => {}); return; }
   loadScript('/play/hls.js', err => {
     if (err || !window.Hls || !Hls.isSupported()) { video.src = url; video.play(); return; }
     engine = new Hls({ maxBufferLength: 12, backBufferLength: 10 });

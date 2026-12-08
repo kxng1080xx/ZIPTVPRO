@@ -44,7 +44,7 @@
    the real visible height (100vh runs under Safari's toolbar). */
 body { height: 100dvh; touch-action: manipulation; }
 .f, .tab, a { -webkit-tap-highlight-color: transparent; }
-.field { font-size: max(16px, 1.6rem); }
+.field, .csearch input { font-size: max(16px, 1.6rem); }
 
 /* Touch (html.touch, app.js): real scrolling with momentum; a tapped card doesn't stay lifted and ringed. */
 .touch .vp.h { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
@@ -56,3 +56,18 @@ body { height: 100dvh; touch-action: manipulation; }
 .touch .f:active { transform: scale(0.97); }
 /* Portrait tablet: the TV canvas (1rem = 0.94vw) gets too small; a third bigger still fits every screen. */
 @media (orientation: portrait) { html.touch { font-size: 1.25vw; } }
+
+/* Guide (GuideScreen.kt): channels down the left, the next 3 hours across. */
+.guidev { padding: 0 2.4rem 4rem; }
+.ghead { display: flex; align-items: center; gap: 1rem; padding-bottom: 1rem; }
+.gtimes { position: relative; height: 2.4rem; margin-left: 25rem; }
+.gtimes span { position: absolute; top: 0; padding-left: 0.6rem; border-left: 1px solid var(--high); }
+.grows { display: flex; flex-direction: column; gap: 0.6rem; }
+.grow { display: flex; gap: 1rem; height: 6.4rem; }
+.gch { width: 24rem; flex: none; display: flex; align-items: center; gap: 1rem; padding: 0 1rem; border-radius: 1.2rem; background: var(--surface); }
+.gch .logo { width: 4.4rem; height: 4.4rem; flex: none; }
+.gline { position: relative; flex: 1; min-width: 0; }
+.gp { position: absolute; top: 0; bottom: 0; padding: 0.8rem 1.2rem; border-radius: 1rem; background: var(--surface); box-shadow: inset -0.3rem 0 0 var(--bg); min-width: 0; }
+.gp.now { background: var(--high); }
+.gp.none { display: flex; align-items: center; }
+.gnow { position: absolute; top: -0.3rem; bottom: -0.3rem; width: 0.2rem; background: var(--live); z-index: 5; pointer-events: none; }
