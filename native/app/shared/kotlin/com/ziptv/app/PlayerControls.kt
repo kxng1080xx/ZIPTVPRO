@@ -134,11 +134,14 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
         }
         ControlIcon(Icons.Rounded.AspectRatio, "Picture size: ${model.player.pictureSize.name}", size) { model.nextPictureSize(); onInteract() }
         if (item.source != null) {
-            // The Sources button shows the quality playing (4K / FHD / HD / SD); the cloud until the picture size is known.
-            val tier by produceState<String?>(null, model.player) {
+            // The Sources button shows the quality playing (4K / FHD / HD / SD, HDR under it when the source's release
+            // says HDR10 / HDR10+ / Dolby Vision / HLG); the cloud until the picture size is known.
+            val size0 by produceState<String?>(null, model.player) {
                 while (true) { value = qualityTier(model.player.videoSize()); kotlinx.coroutines.delay(1000) }
             }
-            ControlIcon(Icons.Rounded.Cloud, if (tier != null) "Sources · $tier" else "Sources", size, selected = pop == Pop.Sources, badge = tier) { open(Pop.Sources) }
+            val hdr = model.link?.let { com.ziptv.sources.SourceFormat.hasHdr(it.formats) } == true
+            val tier = size0?.let { if (hdr) "$it\nHDR" else it }
+            ControlIcon(Icons.Rounded.Cloud, if (tier != null) "Sources · ${tier.replace('\n', ' ')}" else "Sources", size, selected = pop == Pop.Sources, badge = tier) { open(Pop.Sources) }
         }
         ControlIcon(Icons.Rounded.Info, "Stream info", size, selected = pop == Pop.Info) { open(Pop.Info) }
         ControlIcon(if (model.player.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Volume", size) { open(Pop.Volume) }
@@ -419,9 +422,13 @@ private fun ControlIcon(icon: ImageVector, label: String, size: Dp, selected: Bo
         contentAlignment = Alignment.Center,
     ) {
         if (badge == null) Icon(icon, label, tint = Color.White, modifier = Modifier.size(size * 0.55f))
-        else Text(badge, color = Color.White, fontWeight = FontWeight.ExtraBold, maxLines = 1,
-            fontSize = with(androidx.compose.ui.platform.LocalDensity.current) { (size * if (badge.length > 2) 0.27f else 0.33f).toSp() },
-            modifier = Modifier.border(1.5.dp, Color.White, RoundedCornerShape(4.dp)).padding(horizontal = 3.dp, vertical = 1.dp))
+        else {
+            val two = '\n' in badge // "4K\nHDR": the tier over HDR
+            val fs = with(androidx.compose.ui.platform.LocalDensity.current) { (size * if (two) 0.2f else if (badge.length > 2) 0.27f else 0.33f).toSp() }
+            Text(badge, color = Color.White, fontWeight = FontWeight.ExtraBold, maxLines = 2, fontSize = fs, lineHeight = fs * 1.05f,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.border(1.5.dp, Color.White, RoundedCornerShape(4.dp)).padding(horizontal = 3.dp, vertical = 1.dp))
+        }
         // What the button does, above it: on mouse hover, and on D-pad focus (TV). Hidden while its menu is open.
         if ((hovered || focused) && !selected) {
             androidx.compose.ui.window.Popup(popupPositionProvider = AboveAnchor,
