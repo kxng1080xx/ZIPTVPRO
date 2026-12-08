@@ -1222,9 +1222,27 @@ function playSrc(i, fromMs) {
   video.addEventListener('loadedmetadata', seek);
   // No picture in 25 s counts as a failure too (a host that never answers).
   stallTimer = setTimeout(() => { if (my === attempt && srcs && srcs.playing !== my) vodFailed(); }, 25000);
-  if (!s) video.src = `/cast/${vodItem.kind}/${enc(vodItem.id)}.${vodItem.ext}?direct=1`;
+  if (!s) {
+    // Safari can't open MKV: the provider's .mkv streams through this PC (a page can't read the provider's server) into mkv.js.
+    var own = `/cast/${vodItem.kind}/${enc(vodItem.id)}.${vodItem.ext}`;
+    if (REMUX && /^mkv$/i.test(vodItem.ext || '')) remuxMkv(own, my); else video.src = own + '?direct=1';
+  }
   else if (s.hls) startHls(s.url);
+  // Safari: a file whose first bytes say Matroska is repackaged in the page (mkv.js), read through this PC.
+  else if (REMUX) isMkv(s.url).then(m => { if (my !== attempt) return; if (m) remuxMkv(s.url, my); else video.src = s.url; });
   else video.src = s.url;
+}
+var REMUX = /Apple/.test(navigator.vendor || '') && !!(window.ManagedMediaSource || window.MediaSource);
+function isMkv(url) {
+  return fetch(url, { headers: { Range: 'bytes=0-3' } }).then(r => r.arrayBuffer())
+    .then(b => { var a = new Uint8Array(b); return a[0] === 0x1A && a[1] === 0x45 && a[2] === 0xDF && a[3] === 0xA3; }).catch(() => false);
+}
+function remuxMkv(url, my) {
+  loadScript('/tv/mkv.js', err => {
+    if (my !== attempt) return;
+    if (err || !window.MkvPlayer) return vodFailed();
+    engine = MkvPlayer(video, url, () => { if (my === attempt) vodFailed(); });
+  });
 }
 // Auto: the best found source first, like the app; the provider's copy is just another source, tried last.
 function playTop(s, at) {

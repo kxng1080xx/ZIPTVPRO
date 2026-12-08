@@ -48,7 +48,9 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.border
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -131,7 +133,13 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
             ControlIcon(Icons.Rounded.Sensors, if (item.live) "Go to live" else "Back to live", size) { model.goLive(); onInteract() }
         }
         ControlIcon(Icons.Rounded.AspectRatio, "Picture size: ${model.player.pictureSize.name}", size) { model.nextPictureSize(); onInteract() }
-        if (item.source != null) ControlIcon(Icons.Rounded.Cloud, "Sources", size, selected = pop == Pop.Sources) { open(Pop.Sources) }
+        if (item.source != null) {
+            // The Sources button shows the quality playing (4K / FHD / HD / SD); the cloud until the picture size is known.
+            val tier by produceState<String?>(null, model.player) {
+                while (true) { value = qualityTier(model.player.videoSize()); kotlinx.coroutines.delay(1000) }
+            }
+            ControlIcon(Icons.Rounded.Cloud, if (tier != null) "Sources · $tier" else "Sources", size, selected = pop == Pop.Sources, badge = tier) { open(Pop.Sources) }
+        }
         ControlIcon(Icons.Rounded.Info, "Stream info", size, selected = pop == Pop.Info) { open(Pop.Info) }
         ControlIcon(if (model.player.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Volume", size) { open(Pop.Volume) }
         ControlIcon(Icons.Rounded.MoreHoriz, "More options", size, selected = pop == Pop.More) { open(Pop.More) }
@@ -388,8 +396,19 @@ private fun InfoRow(label: String, value: String) {
 private fun Label(text: String) =
     Text(text, color = Z.textMuted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 2.dp))
 
+/** 4K / FHD / HD / SD from the decoded picture. Width counts too: a 1920x800 widescreen film is still FHD. */
+internal fun qualityTier(size: Pair<Int, Int>?): String? {
+    val (w, h) = size ?: return null
+    return when {
+        w >= 3200 || h >= 1800 -> "4K"
+        w >= 1800 || h >= 1000 -> "FHD"
+        w >= 1200 || h >= 700 -> "HD"
+        else -> "SD"
+    }
+}
+
 @Composable
-private fun ControlIcon(icon: ImageVector, label: String, size: Dp, selected: Boolean = false, onClick: () -> Unit) {
+private fun ControlIcon(icon: ImageVector, label: String, size: Dp, selected: Boolean = false, badge: String? = null, onClick: () -> Unit) {
     val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
     var focused by remember { mutableStateOf(false) }
@@ -399,7 +418,10 @@ private fun ControlIcon(icon: ImageVector, label: String, size: Dp, selected: Bo
             .hoverable(source).clickable(source, androidx.compose.material3.ripple(), onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, label, tint = Color.White, modifier = Modifier.size(size * 0.55f))
+        if (badge == null) Icon(icon, label, tint = Color.White, modifier = Modifier.size(size * 0.55f))
+        else Text(badge, color = Color.White, fontWeight = FontWeight.ExtraBold, maxLines = 1,
+            fontSize = with(androidx.compose.ui.platform.LocalDensity.current) { (size * if (badge.length > 2) 0.27f else 0.33f).toSp() },
+            modifier = Modifier.border(1.5.dp, Color.White, RoundedCornerShape(4.dp)).padding(horizontal = 3.dp, vertical = 1.dp))
         // What the button does, above it: on mouse hover, and on D-pad focus (TV). Hidden while its menu is open.
         if ((hovered || focused) && !selected) {
             androidx.compose.ui.window.Popup(popupPositionProvider = AboveAnchor,
