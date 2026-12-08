@@ -214,7 +214,8 @@ async function sources(q) {
   const score = l => {
     const t = ((l.title || '') + ' ' + (l.label || '')).toLowerCase();
     return lang(t) + (!hevc && /hevc|x265|h\.?265|10.?bit|\bhdr|dolby.?vision|\bdv\b|\bav1\b/.test(t) ? 40 : 0) +
-      (/e-?ac-?3|\bddp|dd\+|atmos|truehd|\bdts/.test(t) ? 20 : 0) + rank(l.height) * 4 + (/\.mkv\b|\bmkv\b/.test(l.url + ' ' + t) ? 1 : 0);
+      // Safari plays Dolby Digital (Plus) itself: there only DTS/TrueHD-labelled copies go down the list.
+      ((apple ? /truehd|\bdts/ : /e-?ac-?3|\bddp|dd\+|atmos|truehd|\bdts/).test(t) ? 20 : 0) + rank(l.height) * 4 + (/\.mkv\b|\bmkv\b/.test(l.url + ' ' + t) ? 1 : 0);
   };
   // A browser that can't switch soundtracks (Chrome, Firefox) would play a dual-audio file's first track, usually Hindi:
   // there, only English-only copies (and HLS, whose tracks hls.js switches) are offered.
@@ -224,7 +225,10 @@ async function sources(q) {
   // (MediaSource), and without MediaSource those are dropped up front.
   const apple = /Apple/.test(navigator.vendor || ''), remux = !!(window.ManagedMediaSource || window.MediaSource);
   const mkv = l => /\.(mkv|avi)(\?|$)|\bmkv\b/i.test(`${l.url} ${l.title || ''} ${l.label || ''}`);
+  // PixelDrain refuses any download a web page makes (its hotlink check reads the browser's Sec-Fetch headers, and it
+  // refuses Cloudflare too): only the apps play those.
   const ranked = uniq(found.flat().filter(l => l && /^https:/i.test(l.url) && !/\.mpd(\?|$)/i.test(l.url) && !(apple && mkv(l) && !remux) &&
+    !/pixeldrain\./i.test(l.url) &&
     (canSwitch || !hindiFirst(l))), l => l.url)
     .map((l, i) => [score(l), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 20).map(x => x[2]);
   // Only what this browser really plays: each link is opened here (host -> browser, never through the server).

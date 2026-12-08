@@ -126,10 +126,20 @@ function dec3(f, rate) {
   if (fscod === 3) r(2); else blocks = [1, 2, 3, 6][r(2)];
   var acmod = r(3), lfe = r(1), bsid = r(5);
   var kbps = Math.round((frmsiz + 1) * 2 * 8 * rate / (blocks * 256) / 1000);
-  var out = [0, 0, 0, 0, 0], pos = 0;
+  // 7.1: the extra channels come as a dependent substream right after the independent one in each frame.
+  var dep = 0, chanLoc = 0, at = (frmsiz + 1) * 2;
+  if (f.length > at + 8 && f[at] === 0x0B && f[at + 1] === 0x77) {
+    var d = bits(f, at + 2), strmtyp = d(2); d(3); d(11);
+    var dfs = d(2); if (dfs === 3) d(2); else d(2);
+    var dacmod = d(3); d(1); d(5); d(5); if (d(1)) d(8);
+    if (dacmod === 0) { d(5); if (d(1)) d(8); }
+    if (strmtyp === 1) { dep = 1; if (d(1)) chanLoc = (d(16) >> 5) & 0x1FF; }
+  }
+  var out = [0, 0, 0, 0, 0, 0], pos = 0;
   var put = (v, n) => { while (n--) { var bit = (v >> n) & 1; out[pos >> 3] |= bit << (7 - (pos & 7)); pos++; } };
-  put(kbps, 13); put(0, 3); put(fscod === 3 ? 0 : fscod, 2); put(bsid, 5); put(0, 1); put(0, 1); put(0, 3); put(acmod, 3); put(lfe, 1); put(0, 3); put(0, 4); put(0, 1);
-  return { box: box('dec3', out), blocks: blocks };
+  put(kbps, 13); put(0, 3); put(fscod === 3 ? 0 : fscod, 2); put(bsid, 5); put(0, 1); put(0, 1); put(0, 3); put(acmod, 3); put(lfe, 1); put(0, 3);
+  put(dep, 4); if (dep) put(chanLoc, 9); else put(0, 1);
+  return { box: box('dec3', out.slice(0, Math.ceil(pos / 8))), blocks: blocks };
 }
 function esds(asc) {
   var dsi = [5, asc.length].concat([].slice.call(asc));
@@ -139,7 +149,8 @@ function esds(asc) {
 }
 
 /* ------------------------------------------------------------ the player */
-window.MkvPlayer = function (video, url, onFail) {
+window.MkvPlayer = function (video, url, onFail, opts) {
+  opts = opts || {};
   var dead = false, ctrl = null, ms = null, sb = null, seq = 1, fail = e => { if (dead) return; console.warn('mkv:', e); destroy(); onFail(e); };
   var fileSize = 0, seg = 0, scale = 1e6, duration = 0, cues = [], firstCluster = 0, tracks = [], byNum = {}, readAt = 0, gen = 0;
 
@@ -244,10 +255,12 @@ window.MkvPlayer = function (video, url, onFail) {
     var en = t => /^en/i.test(t.lang) || /english/i.test(t.name);
     var auds = tracks.filter(okA);
     var a = auds.find(t => en(t) && !/commentary/i.test(t.name)) || auds.find(t => t.lang === 'und' && !/commentary/i.test(t.name)) || auds.find(t => t.def) || auds[0];
-    if (!a) throw new Error('audio format not playable here');
+    if (opts.noAudio) a = null; // tests: the picture alone
+    else if (!a) throw new Error('audio format not playable here');
     v.kind = 'video'; v.mp4id = 1; v.scale = 90000;
     v.codecStr = v.codec === 'V_MPEG4/ISO/AVC' ? 'avc1.' + [1, 2, 3].map(i => ('0' + hex(v.priv[i])).slice(-2)).join('') : hvcCodec(v.priv);
     v.entry = v.codec === 'V_MPEG4/ISO/AVC' ? visualEntry('avc1', v.width, v.height, 'avcC', v.priv) : visualEntry('hvc1', v.width, v.height, 'hvcC', v.priv);
+    if (!a) { byNum[v.num] = v; return [v]; }
     a.kind = 'audio'; a.mp4id = 2; a.rate = Math.round(a.rate || 48000); a.scale = a.rate; a.channels = a.channels || 2;
     if (/^A_AAC/.test(a.codec)) {
       var asc = a.priv;
@@ -310,7 +323,7 @@ window.MkvPlayer = function (video, url, onFail) {
       v.out.forEach((x, i) => { x.dts = Math.max(0, Math.round(sorted[i] * 90)); x.cts = Math.round(x.pts * 90) - x.dts; });
       v.out.forEach((x, i) => { x.dur = i + 1 < v.out.length ? v.out[i + 1].dts - x.dts : Math.round(step * 90); if (x.dur <= 0) x.dur = Math.round(step * 90); });
     }
-    if (a.out.length) {
+    if (a && a.out.length) {
       if (a.pending) {
         var f = a.out[0].data;
         if (a.codec === 'A_AC3') { a.entry = audioEntry('ac-3', a.channels, a.rate, dac3(f)); a.codecStr = 'ac-3'; a.frame = 1536; }
@@ -319,7 +332,7 @@ window.MkvPlayer = function (video, url, onFail) {
       }
       a.out.forEach(x => { x.dts = Math.max(0, Math.round(x.t * a.rate / 1000) + x.i * a.frame); x.dur = a.frame; });
     }
-    return { start: v.out.length ? v.out[0].pts / 1000 : a.out.length ? a.out[0].t / 1000 : 0 };
+    return { start: v.out.length ? v.out[0].pts / 1000 : a && a.out.length ? a.out[0].t / 1000 : 0 };
   }
 
   /* ---- MediaSource */
@@ -399,7 +412,7 @@ window.MkvPlayer = function (video, url, onFail) {
     await head();
     var picked = pickTracks();
     // AC-3/E-AC-3 need a frame for their sample entry: read the first cluster once.
-    if (picked[1].pending) {
+    if (picked[1] && picked[1].pending) {
       var first = await get(firstCluster, 262144), h = header(first, 0, first.length);
       if (!h || h.id !== ID.Cluster) throw new Error('no cluster');
       var end = Math.min(first.length, h.len + (h.size < 0 ? first.length : h.size));
@@ -422,7 +435,7 @@ window.MkvPlayer = function (video, url, onFail) {
       }
       if (picked[1].pending) throw new Error('no audio in the first cluster');
     }
-    var mime = `video/mp4; codecs="${picked[0].codecStr},${picked[1].codecStr}"`;
+    var mime = `video/mp4; codecs="${picked.map(t => t.codecStr).join(',')}"`;
     if (!MS.isTypeSupported(mime)) throw new Error('not playable here: ' + mime);
     ms = new MS();
     if (window.ManagedMediaSource && MS === window.ManagedMediaSource) video.disableRemotePlayback = true;
