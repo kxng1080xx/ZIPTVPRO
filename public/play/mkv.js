@@ -152,7 +152,7 @@ function esds(asc) {
 window.MkvPlayer = function (video, url, onFail, opts) {
   opts = opts || {};
   var dead = false, ctrl = null, ms = null, sb = null, seq = 1, fail = e => { if (dead) return; console.warn('mkv:', e); destroy(); onFail(e); };
-  var fileSize = 0, seg = 0, scale = 1e6, duration = 0, cues = [], firstCluster = 0, tracks = [], byNum = {}, readAt = 0, gen = 0;
+  var vClock = null, fileSize = 0, seg = 0, scale = 1e6, duration = 0, cues = [], firstCluster = 0, tracks = [], byNum = {}, readAt = 0, gen = 0;
 
   function get(from, len) {
     return fetch(url, { headers: { Range: `bytes=${from}-${from + len - 1}` } }).then(r => {
@@ -317,11 +317,17 @@ window.MkvPlayer = function (video, url, onFail, opts) {
       if (t.kind === 'video') data.forEach(d => t.out.push({ pts: msOf(bl.rel), key: bl.key, data: d }));
       else data.forEach((d, i) => t.out.push({ t: msOf(bl.rel), i: i, data: d }));
     });
-    // Video: Matroska stores presentation times in decode order; decode times = those times sorted.
+    // Video: Matroska keeps presentation times only. Decode times advance one frame at a time from where reading
+    // started: per-cluster sorting went backwards where B-frames cross a cluster edge, and the browser then dropped
+    // frames to the next keyframe (gaps playback stopped at).
     if (v.out.length) {
-      var sorted = v.out.map(x => x.pts).sort((x, y) => x - y), step = v.defDur || 1000 / 24;
-      v.out.forEach((x, i) => { x.dts = Math.max(0, Math.round(sorted[i] * 90)); x.cts = Math.round(x.pts * 90) - x.dts; });
-      v.out.forEach((x, i) => { x.dur = i + 1 < v.out.length ? v.out[i + 1].dts - x.dts : Math.round(step * 90); if (x.dur <= 0) x.dur = Math.round(step * 90); });
+      if (!vClock) {
+        var pts = v.out.map(x => x.pts).sort((x, y) => x - y);
+        var step = v.defDur || (pts.length > 1 ? (pts[pts.length - 1] - pts[0]) / (pts.length - 1) : 1000 / 24);
+        vClock = { step: step * 90, at: Math.max(0, pts[0] * 90 - 3 * step * 90), n: 0 };
+      }
+      var tick = n => Math.round(vClock.at + n * vClock.step);
+      v.out.forEach(x => { x.dts = tick(vClock.n++); x.cts = Math.round(x.pts * 90) - x.dts; x.dur = tick(vClock.n) - x.dts; });
     }
     if (a && a.out.length) {
       if (a.pending) {
@@ -352,6 +358,7 @@ window.MkvPlayer = function (video, url, onFail, opts) {
 
   // Read clusters from byte `from` on, appending each; waits while 30 s are buffered ahead.
   async function pump(from, my) {
+    vClock = null; // decode times restart where this read starts
     var buf = new Uint8Array(0), base = from, synced = cues.some(c => c.pos === from) || from === firstCluster;
     ctrl = new AbortController();
     var r = await fetch(url, { headers: { Range: `bytes=${from}-` }, signal: ctrl.signal });
