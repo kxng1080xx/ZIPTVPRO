@@ -82,6 +82,9 @@ class VlcPlayer(context: Context) : VideoPlayer {
                 MediaPlayer.Event.Opening -> { awaitingOpen = false }
                 MediaPlayer.Event.Playing -> { awaitingOpen = false; recordState(PlayerState.Playing) }
                 MediaPlayer.Event.Paused -> recordState(PlayerState.Paused)
+                MediaPlayer.Event.TimeChanged -> fixAudioAt.let { at ->
+                    if (at >= 0 && e.timeChanged in at + 500..at + 5_000) { fixAudioAt = -1; worker.execute { reapplyAudio() } }
+                }
                 // Ignored while the next media hasn't opened yet: they belong to the stream being replaced.
                 MediaPlayer.Event.EncounteredError -> if (!awaitingOpen) recordState(PlayerState.Failed("The provider refused or dropped the stream."))
                 MediaPlayer.Event.EndReached -> if (!awaitingOpen) recordState(PlayerState.Ended)
@@ -97,9 +100,19 @@ class VlcPlayer(context: Context) : VideoPlayer {
     override var volume: Int
         get() = mp.volume.coerceIn(0, 100)
         set(v) { mp.volume = v.coerceIn(0, 100); if (v > 0) lastVolume = v }
+    private val mutedState = androidx.compose.runtime.mutableStateOf(false) // state, so the volume icon follows it
     override var muted: Boolean
-        get() = mp.volume == 0
-        set(m) { mp.volume = if (m) 0 else lastVolume }
+        get() = mutedState.value
+        set(m) { mutedState.value = m; mp.volume = if (m) 0 else lastVolume }
+
+    /** VLC can restart its audio output after a seek and come back silent (mute + unmute fixed it). So once playback
+     *  has run half a second past the seek point, set the volume again. -1 = nothing pending. */
+    @Volatile private var fixAudioAt = -1L
+    private fun reapplyAudio() {
+        val v = if (muted) 0 else lastVolume
+        mp.volume = if (v == 0) 1 else 0
+        mp.volume = v
+    }
 
     private fun buildMedia(url: String, startMs: Long): Media = Media(vlc, Uri.parse(url)).apply {
         setHWDecoderEnabled(true, false)
@@ -230,6 +243,7 @@ class VlcPlayer(context: Context) : VideoPlayer {
     override fun videoSize(): Pair<Int, Int>? = runCatching { mp.currentVideoTrack?.let { it.width to it.height } }.getOrNull()?.takeIf { it.first > 0 }
     override fun seekTo(ms: Long) {
         switchGen.incrementAndGet()
+        fixAudioAt = ms.coerceAtLeast(0)
         worker.execute { mp.time = ms.coerceAtLeast(0) }
     }
     override fun audioTracks(): List<Track> = mp.audioTracks?.filter { it.id >= 0 }?.map { Track(it.id, it.name) } ?: emptyList()

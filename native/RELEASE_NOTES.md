@@ -1,3 +1,15 @@
+## ZIPTV Pro 11.7.0
+
+**New**
+- The TV page your PC serves (open it on a TV or iPad browser) has the Anime tab too, and anime in search.
+- On an iPad that page scrolls like an app: swipe through rows and grids, more titles load as you go.
+
+**Fixes**
+- The mute button shows when sound is off.
+- Sound no longer drops out after skipping forward or back.
+- A source that fails to open no longer jumps to the next episode: the next source is tried instead.
+- The iPad keyboard opens for search on the TV page.
+
 ## ZIPTV Pro 11.6.0
 
 **New**

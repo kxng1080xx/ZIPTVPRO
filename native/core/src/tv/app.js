@@ -14,6 +14,9 @@ var h = html => { var d = document.createElement('div'); d.innerHTML = html.trim
 var mins = ms => Math.max(1, Math.round(ms / 60000));
 var dot = a => a.filter(Boolean).join(' · ');
 var YEAR = new Date().getFullYear();
+// Touch screens (iPad, phones): lists scroll natively with momentum instead of sliding to the focused item.
+var TOUCH = !/Tizen|Web0S|webOS|SMART-TV|SmartTV|NetCast|BRAVIA|AFT/i.test(navigator.userAgent) && matchMedia('(pointer: coarse)').matches;
+if (TOUCH) document.documentElement.classList.add('touch');
 // The app's clock format ("h:mm a").
 function clock(sec) { var d = new Date(sec * 1000), hr = d.getHours(); return (hr % 12 || 12) + ':' + ('0' + d.getMinutes()).slice(-2) + (hr < 12 ? ' AM' : ' PM'); }
 function hms(ms) { var s = Math.floor(ms / 1000), hr = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = ('0' + s % 60).slice(-2); return hr ? hr + ':' + ('0' + m).slice(-2) + ':' + ss : m + ':' + ss; }
@@ -121,6 +124,7 @@ function focus(el) {
 // Lists move by transform on their .track (animated). Like the app on Android TV, the focused item is
 // brought to 30% of the list (rows sideways, pages down); the hero scrolls the page back to the top.
 function reveal(el) {
+  if (TOUCH) return el.scrollIntoView && el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // a keyboard on a tablet
   for (var t = el.parentElement; t && t !== document.body; t = t.parentElement) {
     if (t.classList.contains('track') && t.parentElement.classList.contains('vp')) slide(t, el);
   }
@@ -139,6 +143,7 @@ function slide(track, el) {
   setTrack(track, Math.min(0, Math.max(o, Math.min(0, view - full))), horiz);
 }
 function setTrack(track, o, horiz) {
+  if (TOUCH) { if (!o) { track.parentElement.scrollTop = 0; track.parentElement.scrollLeft = 0; } return; }
   if (o === (track._o || 0)) return;
   track._o = o;
   track.style.transform = horiz ? `translate3d(${o}px,0,0)` : `translate3d(0,${o}px,0)`;
@@ -157,11 +162,11 @@ function nudge(el, dx, dy) {
     return true;
   }
 }
-document.addEventListener('wheel', e => { if (!playerFull() && nudge(e.target, e.deltaX || (e.shiftKey ? e.deltaY : 0), e.shiftKey ? 0 : e.deltaY)) e.preventDefault(); }, { passive: false });
+document.addEventListener('wheel', e => { if (!TOUCH && !playerFull() && nudge(e.target, e.deltaX || (e.shiftKey ? e.deltaY : 0), e.shiftKey ? 0 : e.deltaY)) e.preventDefault(); }, { passive: false });
 var touch = null;
 document.addEventListener('touchstart', e => { touch = e.touches[0]; }, { passive: true });
 document.addEventListener('touchmove', e => {
-  var t = e.touches[0]; if (!touch || playerFull()) return;
+  var t = e.touches[0]; if (TOUCH || !touch || playerFull()) return;
   if (nudge(e.target, touch.clientX - t.clientX, touch.clientY - t.clientY)) e.preventDefault();
   touch = t;
 }, { passive: false });
@@ -171,6 +176,13 @@ document.addEventListener('mouseover', e => {
   try { f.focus({ preventScroll: true }); } catch (x) { f.focus(); }
   if (f._onfocus) f._onfocus(f);
 });
+// Native scrolling: load the next page of a grid or channel list when it nears the end.
+if (TOUCH) document.addEventListener('scroll', e => {
+  var vp = e.target;
+  if (!vp.classList || !vp.classList.contains('vp')) return;
+  var h = vp.classList.contains('h'), left = h ? vp.scrollWidth - vp.scrollLeft - vp.clientWidth : vp.scrollHeight - vp.scrollTop - vp.clientHeight;
+  if (left < (h ? vp.clientWidth : vp.clientHeight)) $$('.f', vp.firstElementChild).slice(-20).forEach(f => { if (f._onfocus) f._onfocus(f); });
+}, true);
 var drag = null;
 document.addEventListener('mousedown', e => { if (e.button === 0) drag = { x: e.clientX, y: e.clientY, el: e.target, moved: 0 }; });
 document.addEventListener('mousemove', e => {
@@ -222,7 +234,7 @@ function move(dir) {
 
 /* ------------------------------------------------------------ screens + back stack */
 var cur = { tab: null, render: null }, stack = [], pendingKey = null;
-var VIEWS = { home: viewHome, live: viewLive, movies: v => viewCatalog(v, 'movies'), series: v => viewCatalog(v, 'series'), search: viewSearch };
+var VIEWS = { home: viewHome, live: viewLive, movies: v => viewCatalog(v, 'movies'), series: v => viewCatalog(v, 'series'), search: viewSearch, anime: viewAnime };
 function newView(anim) {
   $$('.view', main).forEach(o => {
     if (anim && !o.classList.contains('leave')) { o.classList.add('leave'); setTimeout(() => o.remove(), 80); } else if (!anim) o.remove();
@@ -1004,6 +1016,41 @@ function renderPreview(v, c) {
   }).catch(() => {});
 }
 
+/* ------------------------------------------------------------ Anime (VodScreens.kt AnimeScreen): the playlist's "Anime"
+   categories plus Kitsu's catalog, played like any extra series. */
+var ANIME_GENRES = ['Action', 'Adventure', 'Comedy', 'Drama', 'Fantasy', 'Horror', 'Mecha', 'Mystery', 'Psychological', 'Romance', 'School', 'Sci-Fi', 'Sports', 'Supernatural', 'Thriller'];
+function kitsuPages(base, n) { var a = []; for (var i = 0; i < n; i++) a.push(i === 0 ? base : base.indexOf('=') >= 0 ? base + '&skip=' + i * 20 : base + '/skip=' + i * 20); return a; }
+var ANIME_ROWS = [['Trending', ['kitsu-anime-trending']], ['Airing now', kitsuPages('kitsu-anime-airing', 2)], ['Popular', kitsuPages('kitsu-anime-popular', 2)],
+  ['Top rated', kitsuPages('kitsu-anime-rating', 2)]].concat(['Action', 'Comedy', 'Fantasy', 'Romance', 'Sci-Fi', 'Sports', 'Mystery', 'Horror'].map(g => [g, ['kitsu-anime-popular/genre=' + g]]));
+var animeGenre = 0;
+function openAnime(s) { go('anime', v => viewSeries(v, s), true); }
+function viewAnime(v) {
+  var t = scroller(v), wrap = h('<div class="cat"><div class="pgrid"></div></div>'), grid = $('.pgrid', wrap), g = ANIME_GENRES[animeGenre - 1];
+  t.appendChild(wrap);
+  var head = grid.appendChild(h('<div class="span"></div>')), bar = head.appendChild(h('<div class="fbar"></div>'));
+  bar.appendChild(dropdown(['All genres'].concat(ANIME_GENRES), animeGenre, n => { animeGenre = n; go('anime', VIEWS.anime, false); focus($('.fbar .dd', main)); }));
+  var own = g ? Promise.resolve([]) : api('anime-own').catch(() => []);
+  if (!g) {
+    var col = head.appendChild(h('<div class="crows"></div>'));
+    [['In your playlist', null]].concat(ANIME_ROWS).forEach(d => {
+      var slot = col.appendChild(h('<div></div>'));
+      (d[1] ? api('anime?paths=' + enc(d[1].join('|'))).catch(() => []) : own).then(items => { if (items.length && slot.isConnected) { slot.replaceWith(posterRow(d[0], items, openAnime)); restore(); } else slot.remove(); });
+    });
+    head.appendChild(h('<div class="alltitle tl">All anime</div>'));
+  }
+  var skel = [];
+  for (var i = 0; i < 24; i++) skel.push(grid.appendChild(skeletonCard()));
+  var all = api('anime?paths=' + enc(kitsuPages(g ? 'kitsu-anime-popular/genre=' + g : 'kitsu-anime-popular', 10).join('|'))).catch(() => []);
+  Promise.all([own, all]).then(r => {
+    if (!alive(v)) return;
+    skel.forEach(s => s.remove());
+    var seen = {}, items = r[0].concat(r[1]).filter(m => !seen[m.id] && (seen[m.id] = 1));
+    items.forEach((m, k) => grid.appendChild(posterCard(m, () => openAnime(m), 'a' + k + ':' + m.id)));
+    if (!items.length) grid.appendChild(h('<div class="span center empty" style="position:relative;height:30rem">Nothing here yet</div>'));
+    restore();
+  });
+}
+
 /* ------------------------------------------------------------ Search (VodScreens.kt SearchScreen) */
 var lastQuery = '';
 function viewSearch(v) {
@@ -1037,7 +1084,9 @@ function viewSearch(v) {
     if (r.channels.length) { sec('Channels'); r.channels.forEach((c, i) => row(c.name, 'Live', c.logo, () => playLive(r.channels, i), 'sc' + c.id)); }
     if (movies.length) { sec('Movies'); movies.forEach(m => row(m.name, m.year || 'Movie', m.poster, () => openMovie(m), 'sm' + m.id)); }
     if (series.length) { sec('Series'); series.forEach(s => row(s.name, s.year || 'Series', s.poster, () => openSeries(s), 'ss' + s.id)); }
-    if (q.length >= 2 && !r.channels.length && !movies.length && !series.length) res.appendChild(Object.assign(h('<div class="muted"></div>'), { textContent: `No results for “${q}”` }));
+    var anime = x.anime || [];
+    if (anime.length) { sec('Anime'); anime.forEach(s => row(s.name, s.year || 'Anime', s.poster, () => openAnime(s), 'sa' + s.id)); }
+    if (q.length >= 2 && !r.channels.length && !movies.length && !series.length && !anime.length) res.appendChild(Object.assign(h('<div class="muted"></div>'), { textContent: `No results for “${q}”` }));
     restore();
   };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 200); });
@@ -1091,7 +1140,7 @@ function toInline() {
 }
 function toFull() { inline = false; player.classList.remove('inline'); player.removeAttribute('style'); replay(player); goFull(); showOsd(); focus($('#osd .f')); }
 
-var fsAuto = true;
+var fsAuto = true, isTvBrowser = /Tizen|Web0S|webOS|SMART-TV|SmartTV|NetCast|BRAVIA|AFT/i.test(navigator.userAgent);
 function isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
 function goFull() {
   if (!fsAuto || isFull()) return;
@@ -1450,15 +1499,16 @@ document.addEventListener('keydown', e => {
 $$('#nav .tab').forEach(n => act(n, () => { if (cur.tab !== n.dataset.view || stack.length) goTab(n.dataset.view); }));
 var searchBtn = $('#nav [data-view="search"]');
 searchBtn.innerHTML = ic('search');
-act(searchBtn, () => { if (cur.tab !== 'search') goTab('search'); setTimeout(() => focus($('.view:not(.leave) input', main)), 60); });
+// Focus the box inside the tap itself: Safari opens the keyboard only then (not from a timer).
+act(searchBtn, () => { if (cur.tab !== 'search') goTab('search'); focus($('.view:not(.leave) input', main)); });
 var fsnav = $('#fsnav');
 var paintFs = () => { fsnav.innerHTML = ic(isFull() ? 'fullscreen_exit' : 'fullscreen'); fsnav.setAttribute('aria-label', isFull() ? 'Exit full screen' : 'Full screen'); };
 paintFs();
 act(fsnav, toggleFull);
 // TV browsers keep their address bar until the page asks for full screen, which they only allow from a
-// key press or click: ask on the first one (and when playback starts) unless it was turned off here.
-document.addEventListener('keydown', goFull, true);
-document.addEventListener('click', goFull, true);
+// key press or click: ask on the first one (and when playback starts) unless it was turned off here. TV browsers only:
+// on an iPad the request uses up the tap, and Safari then won't open the keyboard for a text box.
+if (isTvBrowser) { document.addEventListener('keydown', goFull, true); document.addEventListener('click', goFull, true); }
 ['fullscreenchange', 'webkitfullscreenchange'].forEach(e => document.addEventListener(e, () => {
   paintFs();
   var b = $('#osd .fsbtn'); if (b) b.textContent = isFull() ? 'Exit full screen' : 'Full screen';

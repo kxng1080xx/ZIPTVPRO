@@ -113,7 +113,11 @@ class VlcjPlayer : VideoPlayer {
             }
             mp.videoSurface().set(factory.videoSurfaces().newVideoSurface(formatCb, renderCb, true))
             mp.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
-                override fun timeChanged(mediaPlayer: MediaPlayer, newTime: Long) { position = newTime.coerceAtLeast(0) }
+                override fun timeChanged(mediaPlayer: MediaPlayer, newTime: Long) {
+                    position = newTime.coerceAtLeast(0)
+                    val at = fixAudioAt
+                    if (isActive && at >= 0 && newTime in at + 500..at + 5_000) { fixAudioAt = -1; runCatching { worker.execute { reapplyAudio() } } }
+                }
                 override fun lengthChanged(mediaPlayer: MediaPlayer, newLength: Long) { if (newLength > 0) duration = newLength }
                 override fun buffering(mediaPlayer: MediaPlayer, newCache: Float) {
                     val s = if (newCache < 100f) PlayerState.Buffering(newCache.toInt()) else PlayerState.Playing
@@ -175,8 +179,19 @@ class VlcjPlayer : VideoPlayer {
     override var audioLanguage = "en"
     override var volume: Int = 100
         set(v) { field = v.coerceIn(0, 100); active.mp.audio().setVolume(field) }
-    override var muted: Boolean = false
-        set(m) { field = m; active.mp.audio().isMute = m }
+    private val mutedState = mutableStateOf(false) // state, so the volume icon follows it
+    override var muted: Boolean
+        get() = mutedState.value
+        set(m) { mutedState.value = m; active.mp.audio().isMute = m }
+
+    /** VLC can restart its audio output after a seek and come back silent (mute + unmute fixed it). So once playback
+     *  has run half a second past the seek point, send mute and volume again. -1 = nothing pending. */
+    @Volatile private var fixAudioAt = -1L
+    private fun reapplyAudio() {
+        val a = active.mp.audio()
+        a.isMute = !muted; a.isMute = muted
+        a.setVolume(volume)
+    }
 
     private fun mediaOpts(startMs: Long): Array<String> = buildList {
         if (startMs > 0) add(":start-time=${"%.2f".format(Locale.US, startMs / 1000.0)}")
@@ -309,6 +324,7 @@ class VlcjPlayer : VideoPlayer {
         cancelStandby()
         val clamped = ms.coerceAtLeast(0)
         active.position = clamped
+        fixAudioAt = clamped
         worker.execute { active.mp.controls().setTime(clamped) }
     }
     override fun audioTracks(): List<Track> = active.mp.audio().trackDescriptions().filter { it.id() >= 0 }.map { Track(it.id(), it.description()) }

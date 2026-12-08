@@ -257,6 +257,11 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     private var upNextJob: Job? = null
     private var upNextCancelled = false
 
+    /** Time left when this item last played (the watchdog updates it). VLC reports a source that fails to open as
+     *  Ended, which played the next episode: Ended only means finished when playback really got near the end. */
+    private var lastLeftMs = Long.MAX_VALUE
+    private fun endedForReal() = player.state.value == PlayerState.Ended && lastLeftMs <= 60_000
+
     private fun watchForNext(item: Playable) {
         upNextJob?.cancel(); upNext = null; upNextCancelled = false
         if (!(item.kind == PlayKind.Episode && item.seriesId != null) && !(item.kind == PlayKind.Movie && queue.isNotEmpty())) return
@@ -266,7 +271,9 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             while (isActive && nowPlaying === item) {
                 delay(1000)
                 val dur = player.durationMs(); val left = dur - player.positionMs()
-                val ended = player.state.value == PlayerState.Ended
+                val ended = endedForReal()
+                // Position and length can come from two different streams while a source changes.
+                val playing = player.state.value == PlayerState.Playing && !switching
                 // Credits marked (IntroDB / AniSkip): "Up next" comes up when they start, like Nuvio; else the last 25 s.
                 val credits = segments.firstOrNull { it.kind == Segment.Kind.Credits }?.startMs
                 val inCredits = credits != null && dur > 0 && player.positionMs() >= credits && credits < dur
@@ -279,7 +286,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 if (left > 26_000 && !ended && !inCredits) { upNext = null; continue } // seeked back: hide until the end again
                 upNext = n
                 upNextIn = (left / 1000).toInt().coerceAtLeast(0)
-                if (ended || left <= 800) { playUpNext(); break }
+                if (ended || (playing && left <= 800)) { playUpNext(); break }
             }
         }
     }
@@ -629,7 +636,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         nowPlaying = item
         fullscreen = full
         retry = 0; playError = null; link = null; finding = null; sourceOptions = null
-        autoQuality = true; switching = false
+        autoQuality = true; switching = false; lastLeftMs = Long.MAX_VALUE
         deadUrls.clear(); throttledUntil.clear(); incompatibleUpgradeUrls.clear()
         loadSegments(item)
         val session = if (item.source != null) prepareLineup(item) else null
@@ -1391,6 +1398,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 }
 
                 if (!stuck && (s == PlayerState.Playing || s == PlayerState.Paused)) {
+                    if (s == PlayerState.Playing) player.durationMs().takeIf { it > 0 }?.let { lastLeftMs = it - player.positionMs() }
                     if (playingSince == 0L) playingSince = t
                     if (timeout.lastProgress - playingSince > 10_000) {
                         retry = 0
@@ -1400,8 +1408,11 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                     continue
                 }
                 playingSince = 0
-                // A live stream never "ends": Ended there is the provider dropping the connection.
-                if (s !is PlayerState.Failed && !(item.live && s == PlayerState.Ended) && !stuck) continue
+                // A live stream never "ends": Ended there is the provider dropping the connection. A movie/episode that
+                // "ends" far from its end (or before it ever played) is a source that failed to open: try the next one.
+                // ponytail: a VOD whose length VLC never reports counts as failed too; none seen so far.
+                val earlyEnd = s == PlayerState.Ended && (item.live || lastLeftMs > 60_000)
+                if (s !is PlayerState.Failed && !earlyEnd && !stuck) continue
                 if (session != null) {
                     saveProgress()
                     link?.url?.let { failed ->

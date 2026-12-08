@@ -544,6 +544,17 @@ impl LanServer {
                 let items = items.into_iter().filter(|c| !recent || c.year.as_deref().and_then(|y| y.get(..4)).and_then(|y| y.parse::<i64>().ok()).unwrap_or(0) >= year - 1).collect();
                 json!(cine_row(&p, series, items, false))
             }
+            // The app's Anime tab: Kitsu catalog rows (paths like "kitsu-anime-popular/genre=Action"), and the series
+            // in the playlist's own "Anime" categories.
+            "anime" => {
+                let paths: Vec<String> = arg("paths").split('|').filter(|s| !s.is_empty()).map(String::from).collect();
+                json!(cine_row(&p, true, cine_catalog("anime", &paths), false))
+            }
+            "anime-own" => {
+                let anime = |n: &str| n.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == "anime");
+                json!(p.categories(ContentKind::Series).into_iter().filter(|c| anime(&c.name))
+                    .flat_map(|c| p.series(Some(c.id))).map(|s| series(&s)).collect::<Vec<_>>())
+            }
             "lists" => {
                 if let Some(u) = &user {
                     let mut l = movie_lists(u);
@@ -679,7 +690,9 @@ impl LanServer {
                 let path = vec![format!("top/search={q}")];
                 let pick = |series: bool| cine_row(&p, series, cine_catalog(if series { "series" } else { "movie" }, &path), true)
                     .into_iter().take(20).collect::<Vec<_>>();
-                json!({ "movies": pick(false), "series": pick(true) })
+                let anime = cine_row(&p, true, cine_catalog("anime", &[format!("kitsu-anime-list/search={q}")]), false)
+                    .into_iter().take(20).collect::<Vec<_>>();
+                json!({ "movies": pick(false), "series": pick(true), "anime": anime })
             }
             "save-progress" => {
                 if let (Some(u), Ok(w)) = (&user, serde_json::from_value::<WatchProgress>(body)) { u.set_progress(w); }
@@ -731,9 +744,12 @@ fn movie_lists_json(p: &Provider, u: Option<&Arc<UserStore>>) -> Value {
 struct Cine { imdb: String, name: String, year: Option<String>, poster: Option<String>, rating: f32 }
 
 const CINEMETA: &str = "https://v3-cinemeta.strem.io";
+/// Kitsu's Stremio catalog (the app's Anime tab): its shows carry IMDb ids, so they play like any extra series.
+const KITSU: &str = "https://anime-kitsu.strem.fun";
 
 fn cine_get(path: &str) -> Option<Value> {
-    ureq::get(&format!("{CINEMETA}/{path}")).timeout(std::time::Duration::from_secs(15)).call().ok()?.into_json().ok()
+    let base = if path.starts_with("catalog/anime/") { KITSU } else { CINEMETA };
+    ureq::get(&format!("{base}/{path}")).timeout(std::time::Duration::from_secs(15)).call().ok()?.into_json().ok()
 }
 
 fn year_in(s: &str) -> Option<String> {
@@ -744,9 +760,12 @@ fn cine_items(v: Option<Value>) -> Vec<Cine> {
     let metas = v.and_then(|v| v.get("metas").and_then(Value::as_array).cloned()).unwrap_or_default();
     metas.iter().filter_map(|m| {
         let s = |k: &str| m.get(k).and_then(Value::as_str).filter(|x| !x.is_empty());
+        if s("id").is_some_and(|i| i.starts_with("kitsu:")) && s("type") != Some("series") { return None; }
         let imdb = s("imdb_id").or(s("id")).filter(|x| x.starts_with("tt"))?.to_string();
+        // Kitsu: the English name ("My Hero Academia", not "Boku no Hero Academia").
+        let alias = m.get("aliases").and_then(|a| a.get(0)).and_then(Value::as_str).filter(|x| !x.is_empty());
         Some(Cine {
-            imdb, name: s("name")?.to_string(), year: s("releaseInfo").and_then(year_in),
+            imdb, name: alias.or(s("name"))?.to_string(), year: s("releaseInfo").and_then(year_in),
             poster: s("poster").map(|p| p.replace("/poster/small/", "/poster/medium/")),
             rating: s("imdbRating").and_then(|r| r.parse().ok()).unwrap_or(0.0),
         })
@@ -769,8 +788,17 @@ fn cine_catalog(kind: &str, paths: &[String]) -> Vec<Cine> {
         }).collect();
         jobs.into_iter().map(|j| j.join().unwrap_or_default()).collect()
     });
-    let mut seen = std::collections::HashSet::new();
-    pages.into_iter().flatten().filter(|c| seen.insert(c.imdb.clone())).collect()
+    // Duplicates dropped. Kitsu lists each season on its own under the show's one IMDb id: the first season's
+    // (earliest year) name and poster stand for it.
+    let mut at = std::collections::HashMap::new();
+    let mut out: Vec<Cine> = Vec::new();
+    for c in pages.into_iter().flatten() {
+        match at.get(&c.imdb) {
+            Some(&i) => { let o: &mut Cine = &mut out[i]; if c.year.as_deref().unwrap_or("9999") < o.year.as_deref().unwrap_or("9999") { *o = c; } }
+            None => { at.insert(c.imdb.clone(), out.len()); out.push(c); }
+        }
+    }
+    out
 }
 
 /// Cinemeta titles merged with the playlist (Extras.movieRow): a title the playlist has is its own copy
