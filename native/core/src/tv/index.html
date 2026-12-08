@@ -4,7 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZIPTV Pro</title>
+<meta name="theme-color" content="#090B11">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="ZIPTV">
 <link rel="stylesheet" href="/tv/app.css">
+<link rel="stylesheet" href="/tv/web.css">
 </head>
 <body class="over">
 <div id="shade"></div>
@@ -20,6 +26,7 @@
   <div class="acts">
     <a class="ia dim f nav-act" data-view="search" tabindex="0" aria-label="Search"></a>
     <a class="ia dim f nav-act" id="fsnav" tabindex="0" aria-label="Full screen"></a>
+    <a class="ia dim f nav-act" data-view="settings" tabindex="0" aria-label="Settings"></a>
   </div>
 </header>
 <main id="main"></main>
@@ -30,6 +37,7 @@
 </div>
 <div id="pop" class="hidden"></div>
 <div id="toast" class="toast hidden"></div>
+<script src="/tv/pc.js"></script>
 <script src="/tv/app.js"></script>
 </body>
 </html>

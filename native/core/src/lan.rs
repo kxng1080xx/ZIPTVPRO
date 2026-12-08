@@ -265,6 +265,8 @@ const HLS_JS: &str = include_str!("tv/vendor/hls.light.min.js");
 const MPEGTS_JS: &str = include_str!("tv/vendor/mpegts.js");
 /// MKV for Safari (iPad): repackaged in the page, read through /src/play or /cast (tv/mkv.js, same as /play's).
 const MKV_JS: &str = include_str!("tv/mkv.js");
+const WEB_CSS: &str = include_str!("tv/web.css");
+const PC_JS: &str = include_str!("tv/pc.js");
 
 impl LanServer {
     fn handle(&self, req: Request) {
@@ -283,6 +285,8 @@ impl LanServer {
             ["tv", "hls.js"] => cached(req, HLS_JS),
             ["tv", "mpegts.js"] => cached(req, MPEGTS_JS),
             ["tv", "mkv.js"] => text(req, MKV_JS, "application/javascript; charset=utf-8"),
+            ["tv", "web.css"] => text(req, WEB_CSS, "text/css; charset=utf-8"),
+            ["tv", "pc.js"] => text(req, PC_JS, "application/javascript; charset=utf-8"),
             ["api", "tv", rest @ ..] => self.api(req, &rest.join("/"), &url),
             ["rec", id] => self.recording(req, &pct_decode(id)),
             _ => { let _ = req.respond(Response::empty(404)); }

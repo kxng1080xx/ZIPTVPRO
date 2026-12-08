@@ -330,6 +330,7 @@ body.over #main { top: 0; }
 .loading { position: absolute; z-index: 0; left: 0; top: 0; right: 0; bottom: 0; background: #05070B center/cover no-repeat; transition: opacity 0.4s ease-out; }
 .loading::after { content: ""; position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: rgba(5,7,11,0.72); }
 .loading.out { opacity: 0; }
+#player:has(.osd:not(.off)) .loading .lt { display: none; } /* the controls show the title */
 .loading .lt { position: absolute; left: 3.3rem; bottom: 3.3rem; z-index: 1; font-size: 3.2rem; line-height: 4rem; font-weight: 700; }
 .spinner { position: absolute; left: 50%; top: 50%; width: 4rem; height: 4rem; margin: -2rem 0 0 -2rem; z-index: 1;
   border: 0.33rem solid rgba(255,255,255,0.14); border-top-color: var(--focus); border-radius: 50%; animation: spin 0.8s linear infinite; }
@@ -367,18 +368,3 @@ body.over #main { top: 0; }
   padding: 1.4rem 1.6rem; border-radius: 0.4rem; background: #E6E1E5; color: #313033; font-size: 1.4rem; line-height: 2rem; z-index: 50;
   box-shadow: 0 0.6rem 1.6rem rgba(0,0,0,0.4); animation: fadeIn 0.15s ease-out both; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
-
-/* Touch screens (iPad, html.touch from app.js): real scrolling with momentum; a tapped card doesn't stay lifted;
-   fields at 16px so focusing one doesn't zoom the page; the real visible height (100vh runs under Safari's toolbar). */
-.touch body { height: 100dvh; touch-action: manipulation; }
-.touch .f, .touch .tab, .touch a { -webkit-tap-highlight-color: transparent; }
-.touch .field, .touch .csearch input { font-size: max(16px, 1.6rem); }
-.touch .vp.h { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
-.touch .vp.v, .touch .vp.min { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
-.touch .vp::-webkit-scrollbar { display: none; }
-.touch .track { transform: none !important; transition: none; will-change: auto; }
-.touch .f:focus:not(:focus-visible) { transform: none; }
-.touch .f:focus:not(:focus-visible)::after { opacity: 0; }
-.touch .f:active { transform: scale(0.97); }
-/* Portrait tablet: the TV canvas (1rem = 0.94vw) gets too small; a third bigger still fits every screen. */
-@media (orientation: portrait) { html.touch { font-size: 1.25vw; } }
