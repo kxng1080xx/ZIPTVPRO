@@ -1,3 +1,9 @@
+## ZIPTV Pro 11.7.2
+
+**New**
+- The Sources button shows HDR under the quality when the source is HDR: 4K HDR, FHD HDR and so on.
+- The TV page your PC serves plays Dolby Digital and Dolby Digital Plus sound in Chrome and Firefox.
+
 ## ZIPTV Pro 11.7.1
 
 **New**
