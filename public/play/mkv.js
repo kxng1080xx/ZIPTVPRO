@@ -1,10 +1,12 @@
 /* MKV in the browser. Safari can't open Matroska, but it plays the same video and sound from MP4 fragments fed
    through MediaSource: this reads the file in ranges straight from its host, repackages H.264/HEVC + AAC/AC-3/E-AC-3
    (no re-encoding) and feeds it to the <video>. Seeking uses the file's own index (Cues).
+   Dolby audio a browser can't play (Chrome, Firefox) is decoded here by a52.js and handed over as FLAC.
    window.MkvPlayer(video, url, onFail) -> { destroy() }. */
 'use strict';
 (function () {
 var MS = window.ManagedMediaSource || window.MediaSource;
+var BASE = ((document.currentScript && document.currentScript.src) || '').replace(/[^/]*$/, ''); // a52.js sits next to this file
 
 /* ------------------------------------------------------------ EBML */
 var ID = {
@@ -351,15 +353,65 @@ window.MkvPlayer = function (video, url, onFail, opts) {
       v.out.forEach(x => { x.dts = tick(vClock.n++); x.cts = Math.round(x.pts * 90) - x.dts; x.dur = tick(vClock.n) - x.dts; });
     }
     if (a && a.out.length) {
-      if (a.pending) {
-        var f = a.out[0].data;
-        if (a.codec === 'A_AC3') { a.entry = audioEntry('ac-3', a.channels, a.rate, dac3(f)); a.codecStr = 'ac-3'; a.frame = 1536; }
-        else { var d3 = dec3(f, a.rate); a.entry = audioEntry('ec-3', a.channels, a.rate, d3.box); a.codecStr = 'ec-3'; a.frame = 256 * d3.blocks; }
-        a.pending = false;
-      }
+      if (a.pending) dolbyEntry(a, a.out[0].data);
+      if (a.decode) a.out = decodeAudio(a, a.out);
       a.out.forEach(x => { x.dts = Math.max(0, Math.round(x.t * a.rate / 1000) + x.i * a.frame); x.dur = a.frame; });
     }
     return { start: v.out.length ? v.out[0].pts / 1000 : a && a.out.length ? a.out[0].t / 1000 : 0 };
+  }
+
+  // AC-3/E-AC-3: the sample entry comes from the first frame. Played as is where the browser decodes Dolby (Safari),
+  // otherwise decoded by a52.js into FLAC (same channels; 2.0 stays 2.0, 5.1 stays 5.1).
+  function dolbyEntry(a, f) {
+    var ac3 = a.codec === 'A_AC3';
+    if (!a.decode) {
+      if (ac3) { a.entry = audioEntry('ac-3', a.channels, a.rate, dac3(f)); a.codecStr = 'ac-3'; a.frame = 1536; }
+      else { var d3 = dec3(f, a.rate); a.entry = audioEntry('ec-3', a.channels, a.rate, d3.box); a.codecStr = 'ec-3'; a.frame = 256 * d3.blocks; }
+    } else {
+      var r = new A52.Decoder().decode(f, 0, A52.frameSize(f, 0) || f.length); // throws on what a52.js can't decode (AHT, enhanced coupling)
+      a.out_ch = r.acmod === 1 && !r.lfe ? 1 : r.acmod <= 2 && !r.lfe ? 2 : 6;
+      a.rate = a.scale = r.rate; a.frame = r.blocks * 256; a.dec = new A52.Decoder();
+      a.entry = audioEntry('fLaC', a.out_ch, a.rate, box('dfLa', be(0, 4), A52.flacConfig(a.out_ch, a.rate, a.frame)));
+      a.codecStr = 'flac';
+    }
+    a.pending = false;
+  }
+  // Matroska frames of Dolby audio -> FLAC frames. One Matroska frame can hold several syncframes (E-AC-3 7.1: the
+  // extra channels come as a dependent substream, skipped: the 5.1 core plays).
+  var SQ = Math.SQRT1_2;
+  function decodeAudio(a, frames) {
+    var out = [];
+    frames.forEach(x => {
+      var d = x.data, p = 0, k = 0;
+      while (p + 6 <= d.length) {
+        var n = A52.frameSize(d, p); if (!n || p + n > d.length) break;
+        var eac3 = ((d[p + 5] >> 3) & 31) > 10, dependent = eac3 && ((d[p + 2] >> 6) === 1 || (d[p + 2] >> 3 & 7) !== 0);
+        if (!dependent) {
+          var pcm;
+          try { pcm = mapChannels(a.dec.decode(d, p, p + n), a.out_ch); }
+          catch (e) { pcm = []; for (var c = 0; c < a.out_ch; c++) pcm.push(new Float32Array(a.frame)); } // a bad frame: silence, timing kept
+          out.push({ t: x.t, i: x.i + k++, data: A52.flacFrame(pcm, a.rate, Math.round(x.t * a.rate / 1000 / a.frame) + k) });
+        }
+        p += n;
+      }
+    });
+    return out;
+  }
+  function mapChannels(r, want) {
+    var p = r.pcm, n = p[0].length, z = new Float32Array(n), L = z, R = z, C = z, SL = z, SR = z, LFE = r.lfe ? p[p.length - 1] : z;
+    switch (r.acmod) {
+      case 0: case 2: L = p[0]; R = p[1]; break;
+      case 1: C = p[0]; break;
+      case 3: L = p[0]; C = p[1]; R = p[2]; break;
+      case 4: L = p[0]; R = p[1]; SL = SR = p[2].map(v => v * SQ); break;
+      case 5: L = p[0]; C = p[1]; R = p[2]; SL = SR = p[3].map(v => v * SQ); break;
+      case 6: L = p[0]; R = p[1]; SL = p[2]; SR = p[3]; break;
+      case 7: L = p[0]; C = p[1]; R = p[2]; SL = p[3]; SR = p[4]; break;
+    }
+    if (want === 6) return [L, R, C, LFE, SL, SR];
+    if (want === 1) return [r.acmod === 1 ? C : L.map((v, i) => (v + R[i]) / 2)];
+    if (r.acmod === 1) return [C, C];
+    return [L.map((v, i) => v + SQ * (C[i] + SL[i])), R.map((v, i) => v + SQ * (C[i] + SR[i]))];
   }
 
   /* ---- MediaSource */
@@ -380,6 +432,7 @@ window.MkvPlayer = function (video, url, onFail, opts) {
   // Read clusters from byte `from` on, appending each; waits while 30 s are buffered ahead.
   async function pump(from, my) {
     vClock = null; // decode times restart where this read starts
+    tracks.forEach(t => { if (t.dec) t.dec = new A52.Decoder(); }); // and the audio decoder's overlap
     // buf[0, len) holds bytes from file offset `base`; it doubles when full (copying per network chunk was
     // gigabytes per 4K cluster) and slides down once whole clusters are used.
     var buf = new Uint8Array(1 << 20), len = 0, base = from, synced = cues.some(c => c.pos === from) || from === firstCluster;
@@ -443,7 +496,11 @@ window.MkvPlayer = function (video, url, onFail, opts) {
 
   async function run() {
     await head();
-    var picked = pickTracks();
+    var picked = pickTracks(), au = picked[1];
+    if (au && au.pending && !MS.isTypeSupported(au.codec === 'A_AC3' ? 'audio/mp4; codecs="ac-3"' : 'audio/mp4; codecs="ec-3"')) {
+      if (!MS.isTypeSupported('audio/mp4; codecs="flac"')) throw new Error('Dolby audio not playable here');
+      await loadA52(); au.decode = true;
+    }
     // AC-3/E-AC-3 need a frame for their sample entry: read the first cluster once.
     if (picked[1] && picked[1].pending) {
       var first = await get(firstCluster, 262144), h = header(first, 0, first.length);
@@ -459,10 +516,8 @@ window.MkvPlayer = function (video, url, onFail, opts) {
           if (id === ID.BlockGroup) each(first, s, s + n, (i2, s2, n2) => { if (i2 === ID.Block) { bs = s2; bn = n2; } });
           var bl = blockFrames(first, bs, bs + bn);
           if (bl.num !== picked[1].num) return;
-          var f = picked[1].strip ? cat([picked[1].strip, bl.frames[0]]) : bl.frames[0], a = picked[1];
-          if (a.codec === 'A_AC3') { a.entry = audioEntry('ac-3', a.channels, a.rate, dac3(f)); a.codecStr = 'ac-3'; a.frame = 1536; }
-          else { var d3 = dec3(f, a.rate); a.entry = audioEntry('ec-3', a.channels, a.rate, d3.box); a.codecStr = 'ec-3'; a.frame = 256 * d3.blocks; }
-          a.pending = false; found = true;
+          dolbyEntry(picked[1], picked[1].strip ? cat([picked[1].strip, bl.frames[0]]) : bl.frames[0]);
+          found = true;
         });
         if (picked[1].pending) { first = await get(firstCluster, 262144 * Math.pow(4, tries)); end = Math.min(first.length, h.len + (h.size < 0 ? first.length : h.size)); }
       }
@@ -482,6 +537,10 @@ window.MkvPlayer = function (video, url, onFail, opts) {
     video.addEventListener('seeking', onSeeking);
     video.addEventListener('waiting', onWaiting);
     startAt(video.currentTime || 0);
+  }
+  function loadA52() {
+    if (window.A52) return Promise.resolve();
+    return new Promise((res, rej) => { var s = document.createElement('script'); s.src = BASE + 'a52.js'; s.onload = res; s.onerror = () => rej(new Error('a52.js')); document.head.appendChild(s); });
   }
   function destroy() {
     dead = true; gen++;
