@@ -13,7 +13,10 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem('zp.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem('zp.' + k, JSON.stringify(v)); } catch (e) {} },
 };
-let creds = LS.get('creds', null);
+/* Playlists saved in this browser: [{ id, name, host, user, pass, cloud }] (cloud = its id on the device code). */
+let saved = LS.get('playlists', null);
+if (!saved) { const c = LS.get('creds', null); saved = c ? [{ id: 'p' + Date.now(), name: c.host.replace(/^https?:\/\//, ''), ...c }] : []; LS.set('playlists', saved); }
+let creds = saved.find(p => p.id === LS.get('active', '')) || saved[0] || null;
 const YEAR = new Date().getFullYear();
 
 /* ------------------------------------------------------------ provider (Xtream Codes player_api) */
@@ -36,21 +39,22 @@ function load(kind) {
   if (cat[kind]) return cat[kind];
   const p = kind === 'live'
     ? Promise.all([xt(creds, 'action=get_live_categories'), xt(creds, 'action=get_live_streams')]).then(([cats, list]) => {
-      const items = uniq(arr(list).map(s => ({ id: String(s.stream_id), name: cleanChannelName(s.name), logo: str(s.stream_icon), alt: null, cat: String(s.category_id ?? '') })));
+      const items = uniq(arr(list).filter(s => s && s.stream_id != null).map(s => ({ id: String(s.stream_id), name: cleanChannelName(s.name), logo: str(s.stream_icon), alt: null, cat: String(s.category_id ?? '') })));
       const count = {};
       for (const c of items) count[c.cat] = (count[c.cat] || 0) + 1;
       return { items, cats: arr(cats).map(c => ({ id: String(c.category_id), name: String(c.category_name || ''), count: count[String(c.category_id)] || 0, pinned: false })) };
     })
     : kind === 'movie'
-      ? xt(creds, 'action=get_vod_streams').then(list => ({ items: uniq(arr(list).map(s => ({
+      ? xt(creds, 'action=get_vod_streams').then(list => ({ items: uniq(arr(list).filter(s => s && s.stream_id != null).map(s => ({
         id: String(s.stream_id), name: String(s.name || '').trim(), poster: str(s.stream_icon), year: str(s.year) || str(s.releaseDate),
         rating: parseFloat(s.rating) || 0, ext: str(s.container_extension), added: +s.added || 0,
       }))) }))
-      : xt(creds, 'action=get_series').then(list => ({ items: uniq(arr(list).map(s => ({
+      : xt(creds, 'action=get_series').then(list => ({ items: uniq(arr(list).filter(s => s && s.series_id != null).map(s => ({
         id: String(s.series_id), name: String(s.name || '').trim(), poster: str(s.cover), year: str(s.year) || str(s.releaseDate),
         rating: parseFloat(s.rating) || 0, added: +s.last_modified || 0,
       }))) }));
-  cat[kind] = p.catch(e => { delete cat[kind]; blocked(); throw e; });
+  // ponytail: a failed list stays empty until Settings > Refresh (no retry storm through the proxy).
+  cat[kind] = p.catch(e => { console.warn('provider', kind, e); blocked(); return { items: [], cats: [] }; });
   return cat[kind];
 }
 const out = ({ added, ...v }) => v; // the JSON shape lan.rs sends (no "added")
@@ -75,15 +79,14 @@ async function matcher(kind) {
   });
 }
 
-/* The provider's lists couldn't be read in this browser: say why instead of leaving empty screens. */
+/* The provider's lists couldn't be read in this browser: say so once; the rest of the app still works. */
 function blocked() {
   if (document.getElementById('blocked')) return;
-  const mixed = location.protocol === 'https:' && /^http:/i.test(creds.host);
   const d = document.createElement('div');
   d.id = 'blocked';
-  d.textContent = mixed
-    ? `Your provider (${creds.host}) only works over http, and browsers block http on this secure page, so nothing can load here.`
-    : `Couldn't load your provider's lists (${creds.host}). Check the login, or try again later.`;
+  d.innerHTML = '<span></span><a class="f" tabindex="0" data-go="settings">Playlists</a><a class="f" tabindex="0" aria-label="Dismiss">✕</a>';
+  d.firstChild.textContent = `Couldn't load ${creds.name || creds.host}. Built-in movies and series still play.`;
+  d.querySelectorAll('a').forEach(a => { a._act = a.onclick = () => { d.remove(); if (a.dataset.go && window.goTab) goTab('settings'); }; });
   document.body.appendChild(d);
 }
 
@@ -366,14 +369,14 @@ window.PLAY = {
   vod: (kind, id, ext) => path(kind === 'movie' ? 'movie' : 'series', id, ext || 'mp4'),
 };
 
-/* ------------------------------------------------------------ sign in / out */
+/* ------------------------------------------------------------ sign in / out, playlists */
 // Accepts "http://host:port" + user + pass, or a whole M3U / player_api link with username= and password=.
 function parseLogin(host, user, pass) {
-  host = host.trim();
+  host = String(host || '').trim();
   if (!/^https?:\/\//i.test(host)) host = 'http://' + host;
   try {
     const u = new URL(host);
-    user = user.trim() || u.searchParams.get('username') || '';
+    user = String(user || '').trim() || u.searchParams.get('username') || '';
     pass = pass || u.searchParams.get('password') || '';
     return { host: u.origin, user, pass };
   } catch (e) { return null; }
@@ -391,11 +394,29 @@ function deviceCode() {
 }
 const cloud = body => fetch('/api/device', { method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ device_id: deviceCode(), platform: 'web', app_version: 'web', ...body }) }).then(r => r.json());
-const fromCloud = d => {
-  const p = d && !d.expired && (d.playlists || []).find(x => x.server_url && x.username);
-  const c = p && parseLogin(p.server_url, p.username, p.password || '');
-  return c ? { ...c, cloud: p.id } : null;
-};
+let device = null; // the last check-in: { expired, expires_at, notice, playlists }
+
+/* The device code's playlists (admin panel, or added here) merged into this browser's list:
+   new ones added, changed ones updated, ones the panel removed (or an expired code) dropped. Local-only ones stay. */
+function merge(d) {
+  if (!d || d.error) return false;
+  device = d;
+  const remote = (d.expired ? [] : d.playlists || []).filter(x => x.server_url && x.username);
+  const next = saved.filter(p => !p.cloud || remote.some(r => r.id === p.cloud));
+  for (const r of remote) {
+    const c = parseLogin(r.server_url, r.username, r.password || '');
+    if (!c) continue;
+    const name = r.playlistName || r.name || c.host.replace(/^https?:\/\//, '');
+    const hit = next.find(p => p.cloud === r.id) || next.find(p => !p.cloud && p.host === c.host && p.user === c.user);
+    if (hit) Object.assign(hit, c, { name, cloud: r.id }); else next.push({ id: 'c' + r.id, name, ...c, cloud: r.id });
+  }
+  const before = JSON.stringify(saved);
+  saved = next;
+  LS.set('playlists', saved);
+  return before !== JSON.stringify(saved);
+}
+function setActive(p) { LS.set('active', p ? p.id : ''); }
+
 function loginScreen(msg) {
   const box = document.createElement('div');
   box.id = 'login';
@@ -405,66 +426,91 @@ function loginScreen(msg) {
       <div class="notice"></div>
       <div class="lbl">DEVICE ACTIVATION</div>
       <div class="code">${deviceCode()}</div>
-      <p class="muted">Give this code to your provider. Your playlist appears here automatically once it's added.</p>
+      <p class="muted">Give this code to your provider. Your playlist appears here once it's added.</p>
       <button class="alt" type="button" data-to="manual">Enter playlist details instead</button>
     </div>
     <form class="hidden">
-      <p class="muted">Sign in with your IPTV provider (Xtream Codes). Your login stays in this browser.</p>
-      <input class="field" name="host" placeholder="Server URL (http://example.com:8080)" autocomplete="url" required>
-      <input class="field" name="user" placeholder="Username" autocomplete="username">
+      <input class="field" name="host" placeholder="Server URL (http://example.com:8080)" autocomplete="url" autocapitalize="off" spellcheck="false" required>
+      <input class="field" name="user" placeholder="Username" autocomplete="username" autocapitalize="off" spellcheck="false">
       <input class="field" name="pass" placeholder="Password" type="password" autocomplete="current-password">
-      <div class="err">${msg || ''}</div>
+      <div class="err" aria-live="polite">${msg || ''}</div>
       <button class="go" type="submit">Sign in</button>
       <button class="alt" type="button" data-to="code">Back to device activation</button>
     </form>
   </div>`;
   document.body.appendChild(box);
-  const form = box.querySelector('form'), err = box.querySelector('.err'), act = box.querySelector('.act-code');
+  const form = box.querySelector('form'), act = box.querySelector('.act-code');
   const show = manual => { form.classList.toggle('hidden', !manual); act.classList.toggle('hidden', manual); if (manual) form.host.focus(); };
   box.querySelectorAll('[data-to]').forEach(b => { b.onclick = () => show(b.dataset.to === 'manual'); });
   if (msg) show(true);
-  const enter = c => { clearInterval(poll); LS.set('creds', c); creds = c; box.remove(); start(); };
+  const enter = () => { clearInterval(poll); location.reload(); };
   // Checks in now and every 10 s until the provider adds a playlist to this code.
   const check = () => cloud({}).then(d => {
+    merge(d);
     box.querySelector('.notice').textContent = d && d.expired ? ['Your subscription has expired', d.notice].filter(Boolean).join('\n') : '';
-    const c = fromCloud(d);
-    if (c && document.body.contains(box)) enter(c);
+    if (saved.length && document.body.contains(box)) { setActive(saved[0]); enter(); }
   }).catch(() => {});
   const poll = setInterval(check, 10000);
   check();
   form.onsubmit = e => {
     e.preventDefault();
-    const c = parseLogin(form.host.value, form.user.value, form.pass.value);
-    if (!c || !c.user) { err.textContent = 'Enter the server URL, username and password'; return; }
-    err.textContent = 'Signing in…';
-    xt(c, '').then(j => {
-      if (!j || !j.user_info || String(j.user_info.auth) !== '1') throw new Error('auth');
-      // Like the app's manual sign-in: also saved on this device code, so the admin panel sees it.
-      cloud({ action: 'add_playlist', name: c.host.replace(/^https?:\/\//, ''), server_url: c.host, username: c.user, password: c.pass })
-        .catch(() => {});
-      enter(c);
-    }).catch(e => {
-      err.textContent = /^HTTP/.test(e.message) || e.message === 'auth' ? 'Couldn\'t sign in: check the server URL, username and password'
-        : location.protocol === 'https:' && /^http:/i.test(c.host) ? 'This provider is http only: browsers block it on this https page'
-          : 'Couldn\'t reach the provider from this browser (it may block web browsers)';
-    });
+    addPlaylist(form.host.value, form.user.value, form.pass.value, t => { form.querySelector('.err').textContent = t; }).then(ok => { if (ok) enter(); });
   };
 }
-// A playlist the admin panel gave this code follows the panel: changed = switch to it, removed/expired = back to the code.
+/* Sign in to a provider, save it (here and on the device code, so the admin panel sees it) and make it the one playing.
+   Resolves true when it's saved; says what went wrong through note(). */
+function addPlaylist(host, user, pass, note) {
+  const c = parseLogin(host, user, pass);
+  if (!c || !c.user) { note('Enter the server URL, username and password'); return Promise.resolve(false); }
+  note('Signing in…');
+  return xt(c, '').then(j => {
+    if (!j || !j.user_info || String(j.user_info.auth) !== '1') throw new Error('auth');
+    const name = c.host.replace(/^https?:\/\//, ''), p = saved.find(x => x.host === c.host && x.user === c.user) || { id: 'p' + Date.now(), name };
+    Object.assign(p, c);
+    if (!saved.includes(p)) saved.push(p);
+    LS.set('playlists', saved); setActive(p);
+    return cloud({ action: 'add_playlist', name, server_url: c.host, username: c.user, password: c.pass })
+      .then(r => { if (r && r.id) { p.cloud = r.id; LS.set('playlists', saved); } }, () => {}).then(() => true);
+  }).catch(e => {
+    note(/^HTTP/.test(e.message) || e.message === 'auth' ? 'Couldn\'t sign in: check the server URL, username and password'
+      : 'Couldn\'t reach the provider from this browser (it may block web browsers)');
+    return false;
+  });
+}
+
+/* What the Settings page uses (app.js). Switching reloads: every list in this file belongs to one provider. */
+window.ACCOUNT = {
+  list: () => saved.map(p => ({ id: p.id, name: p.name, host: p.host, active: !!creds && p.id === creds.id })),
+  code: deviceCode,
+  device: () => device,
+  // The provider's own account: expiry date (unix s) and connections.
+  info: id => { const p = saved.find(x => x.id === id); return p ? xt(p, '').then(j => (j && j.user_info) || null, () => null) : Promise.resolve(null); },
+  use(id) { const p = saved.find(x => x.id === id); if (p) { setActive(p); location.reload(); } },
+  add: addPlaylist,
+  remove(id) {
+    const p = saved.find(x => x.id === id);
+    if (!p) return Promise.resolve();
+    saved = saved.filter(x => x !== p);
+    LS.set('playlists', saved);
+    const done = () => { if (creds && creds.id === id) { setActive(saved[0]); location.reload(); } };
+    return (p.cloud ? cloud({ action: 'remove_playlist', playlist_id: p.cloud }).catch(() => {}) : Promise.resolve()).then(done);
+  },
+  // Sign out = this browser forgets everything, device code included: the next sign-in starts fresh, and the
+  // admin panel's playlists stay on the old code instead of signing straight back in.
+  signOut() { Object.keys(localStorage).filter(k => k.startsWith('zp.')).forEach(k => localStorage.removeItem(k)); location.replace(location.pathname); },
+  refresh: () => location.reload(),
+};
+
+/* A playlist the admin panel changes follows it here: switched to, edited, or removed (back to the code screen). */
 function recheck() {
   cloud({}).then(d => {
-    if (!creds || !creds.cloud) return;
-    const c = fromCloud(d);
-    if (!c) { localStorage.removeItem('zp.creds'); location.reload(); }
-    else if (c.host !== creds.host || c.user !== creds.user || c.pass !== creds.pass) { LS.set('creds', c); location.reload(); }
+    if (!merge(d)) return;
+    const now = saved.find(p => p.id === creds.id);
+    if (!now) { setActive(saved[0]); location.reload(); }
+    else if (now.host !== creds.host || now.user !== creds.user || now.pass !== creds.pass) location.reload();
   }).catch(() => {});
 }
 function start() {
-  const so = document.getElementById('signout');
-  if (so) {
-    so.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.09 15.59 11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5a2 2 0 0 0-2 2v4h2V5h14v14H5v-4H3v4a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg>';
-    so._act = so.onclick = () => { if (confirm('Sign out of ' + creds.host + '?')) { localStorage.removeItem('zp.creds'); location.reload(); } };
-  }
   const s = document.createElement('script');
   s.src = '/play/app.js';
   document.body.appendChild(s);

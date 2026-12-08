@@ -44,6 +44,10 @@ var ICONS = {
   smart_display: 'M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zM9.5 16.5v-9l7 4.5-7 4.5z',
   check_circle: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z',
   radio_off: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z',
+  settings: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z',
+  playlist_play: 'M19 9H2v2h17V9zm0-4H2v2h17V5zM2 15h13v-2H2v2zm15-2v6l5-3-5-3z',
+  refresh: 'M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z',
+  logout: 'M10.09 15.59 11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5a2 2 0 0 0-2 2v4h2V5h14v14H5v-4H3v4a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z',
   bell: 'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z',
 };
 function ic(n, cls) { return `<svg class="ic ${cls || ''}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`; }
@@ -221,7 +225,7 @@ function move(dir) {
 
 /* ------------------------------------------------------------ screens + back stack */
 var cur = { tab: null, render: null }, stack = [], pendingKey = null;
-var VIEWS = { home: viewHome, live: viewLive, movies: v => viewCatalog(v, 'movies'), series: v => viewCatalog(v, 'series'), search: viewSearch };
+var VIEWS = { home: viewHome, live: viewLive, movies: v => viewCatalog(v, 'movies'), series: v => viewCatalog(v, 'series'), search: viewSearch, settings: viewSettings };
 function newView(anim) {
   $$('.view', main).forEach(o => {
     if (anim && !o.classList.contains('leave')) { o.classList.add('leave'); setTimeout(() => o.remove(), 80); } else if (!anim) o.remove();
@@ -341,10 +345,6 @@ function viewHome(v) {
   Promise.all([api('home'), api('recordings').catch(() => [])]).then(r => {
     if (!alive(v)) return;
     var d = r[0], recs = r[1] || [];
-    if (!d.continue.length && !d.recent.length && !d.favorites.length && !d.movies.length && !d.series.length) {
-      v.innerHTML = '<div class="center empty">Start watching and your channels and shows will show up here</div>';
-      return;
-    }
     var rows = h('<div class="rows"></div>');
     t.appendChild(rows);
     rows.appendChild(hero(d));
@@ -359,8 +359,14 @@ function viewHome(v) {
     if (d.series.length) rows.appendChild(posterRow('Recently added · Series', d.series, openSeries));
     if (d.topMovies.length) rows.appendChild(posterRow('Top rated · Movies', d.topMovies, openMovie));
     if (d.topSeries.length) rows.appendChild(posterRow('Top rated · Series', d.topSeries, openSeries));
+    // The built-in catalog's popular titles: Home is never empty, even when the provider sends nothing.
+    [['Popular · Movies', true], ['Popular · Series', false]].forEach(r => {
+      var slot = h('<div></div>');
+      rows.appendChild(slot);
+      rowApi(r[1], ['top']).then(items => { if (items.length && slot.isConnected) { slot.replaceWith(posterRow(r[0], items, r[1] ? openMovie : openSeries)); restore(); } else slot.remove(); });
+    });
     restore();
-  }).catch(() => { if (alive(v)) v.innerHTML = '<div class="center empty">Can\'t reach ZIPTV Pro. Is the app open on your PC?</div>'; });
+  }).catch(() => { if (alive(v)) v.innerHTML = '<div class="center empty">Couldn\'t load Home. Check your connection.</div>'; });
 }
 
 /* Streaming-style spotlight: what you were watching + your last channel, crossfading every 5 s
@@ -1003,6 +1009,64 @@ function renderPreview(v, c) {
   }).catch(() => {});
 }
 
+/* ------------------------------------------------------------ Settings (Settings.kt AccountSection, web) */
+function viewSettings(v) {
+  var A = window.ACCOUNT, t = scroller(v), box = h('<div class="set"><div class="hl">Settings</div></div>');
+  t.appendChild(box);
+  var group = title => { box.appendChild(Object.assign(h('<div class="lbl ll"></div>'), { textContent: title })); return box.appendChild(h('<div class="grp"></div>')); };
+  var row = (g, icon, title, sub, fn, key) => {
+    var line = g.appendChild(h('<div class="line"></div>'));
+    var r = line.appendChild(h(`<div class="srow ${fn ? 'f l1' : ''}" ${fn ? 'tabindex="0"' : ''} ${key ? `data-k="${esc(key)}"` : ''}>${ic(icon)}<div class="c"><div class="tm one"></div><div class="bm muted one"></div></div></div>`));
+    $('.tm', r).textContent = title; $('.bm', r).textContent = sub || '';
+    if (fn) act(r, fn);
+    return r;
+  };
+  // Destructive actions take a second press (no browser dialogs: they break full screen and TV remotes).
+  var twice = (el, label, again, fn) => {
+    var sure = false, tm;
+    return () => {
+      if (sure) return fn();
+      sure = true; el.classList.add('warn'); label(again);
+      clearTimeout(tm); tm = setTimeout(() => { sure = false; el.classList.remove('warn'); label(null); }, 3000);
+    };
+  };
+  var day = s => new Date(s * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+
+  var g = group('PLAYLISTS');
+  A.list().forEach(p => {
+    var r = row(g, 'playlist_play', p.name, p.active ? 'Playing' : p.host, () => { if (!p.active) { toast('Switching to ' + p.name + '…'); A.use(p.id); } }, 'pl' + p.id);
+    if (p.active) r.appendChild(h(`<span class="on">${ic('check_circle')}</span>`));
+    var del = h(`<a class="ia f dim" tabindex="0" aria-label="${esc('Remove ' + p.name)}">${ic('delete')}</a>`);
+    act(del, twice(del, x => { del.setAttribute('aria-label', x || 'Remove ' + p.name); if (x) toast(x); }, 'Press again to remove ' + p.name,
+      () => A.remove(p.id).then(() => goTab('settings'))));
+    r.parentNode.appendChild(del);
+    A.info(p.id).then(u => {
+      if (!u || !r.isConnected) return;
+      $('.bm', r).textContent = dot([p.active ? 'Playing' : p.host, u.status && u.status !== 'Active' ? u.status : '', +u.exp_date ? 'Expires ' + day(+u.exp_date) : '']);
+    });
+  });
+  var form = h(`<form class="sform hidden" autocomplete="on">
+    <input class="field f nr" name="host" placeholder="Server URL (http://example.com:8080)" autocapitalize="off" spellcheck="false" inputmode="url">
+    <input class="field f nr" name="user" placeholder="Username" autocomplete="username" autocapitalize="off" spellcheck="false">
+    <input class="field f nr" name="pass" placeholder="Password" type="password" autocomplete="current-password">
+    <div class="btnrow"><a class="pb primary f" tabindex="0">${ic('add')}<span>Add playlist</span></a><span class="err bm muted" aria-live="polite"></span></div></form>`);
+  var submit = () => A.add(form.host.value, form.user.value, form.pass.value, x => { $('.err', form).textContent = x; }).then(ok => { if (ok) location.reload(); });
+  act($('.pb', form), submit);
+  $$('input', form).forEach(i => i.addEventListener('keydown', e => { if (e.keyCode === 13) { e.preventDefault(); submit(); } }));
+  form.onsubmit = e => { e.preventDefault(); submit(); };
+  row(g, 'add', 'Add playlist', '', () => { form.classList.toggle('hidden'); if (!form.classList.contains('hidden')) focus(form.host); });
+  g.appendChild(form);
+
+  var d = A.device(), dg = group('THIS BROWSER');
+  var code = row(dg, 'live_tv', A.code(), d && d.expires_at ? 'Activation expires ' + day(Date.parse(d.expires_at) / 1000) : 'Device code');
+  code.classList.add('code');
+  row(dg, 'refresh', 'Refresh lists', '', () => A.refresh());
+  var out = row(dg, 'logout', 'Sign out', 'Removes your playlists and history from this browser', null);
+  out.classList.add('f', 'l1', 'danger'); out.tabIndex = 0;
+  act(out, twice(out, x => { $('.tm', out).textContent = x || 'Sign out'; }, 'Press again to sign out', () => A.signOut()));
+  restore();
+}
+
 /* ------------------------------------------------------------ Search (VodScreens.kt SearchScreen) */
 var lastQuery = '';
 function viewSearch(v) {
@@ -1090,7 +1154,7 @@ function toInline() {
 }
 function toFull() { inline = false; player.classList.remove('inline'); player.removeAttribute('style'); replay(player); goFull(); showOsd(); focus($('#osd .f')); }
 
-var fsAuto = true;
+var fsAuto = true, isTvBrowser = /Tizen|Web0S|webOS|SMART-TV|SmartTV|NetCast|BRAVIA|AFT/i.test(navigator.userAgent);
 function isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
 function goFull() {
   if (!fsAuto || isFull()) return;
@@ -1459,14 +1523,16 @@ $$('#nav .tab').forEach(n => act(n, () => { if (cur.tab !== n.dataset.view || st
 var searchBtn = $('#nav [data-view="search"]');
 searchBtn.innerHTML = ic('search');
 act(searchBtn, () => { if (cur.tab !== 'search') goTab('search'); setTimeout(() => focus($('.view:not(.leave) input', main)), 60); });
+var setBtn = $('#nav [data-view="settings"]');
+setBtn.innerHTML = ic('settings');
+act(setBtn, () => goTab('settings'));
 var fsnav = $('#fsnav');
 var paintFs = () => { fsnav.innerHTML = ic(isFull() ? 'fullscreen_exit' : 'fullscreen'); fsnav.setAttribute('aria-label', isFull() ? 'Exit full screen' : 'Full screen'); };
 paintFs();
 act(fsnav, toggleFull);
 // TV browsers keep their address bar until the page asks for full screen, which they only allow from a
 // key press or click: ask on the first one (and when playback starts) unless it was turned off here.
-document.addEventListener('keydown', goFull, true);
-document.addEventListener('click', goFull, true);
+if (isTvBrowser) { document.addEventListener('keydown', goFull, true); document.addEventListener('click', goFull, true); }
 ['fullscreenchange', 'webkitfullscreenchange'].forEach(e => document.addEventListener(e, () => {
   paintFs();
   var b = $('#osd .fsbtn'); if (b) b.textContent = isFull() ? 'Exit full screen' : 'Full screen';

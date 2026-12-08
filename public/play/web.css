@@ -20,3 +20,28 @@
 #blocked { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40; max-width: min(720px, calc(100% - 32px));
   padding: 14px 18px; border-radius: 12px; background: var(--surface); border: 1px solid var(--live); color: var(--text);
   font-size: 15px; line-height: 22px; text-align: center; }
+#blocked { display: flex; align-items: center; gap: 12px; text-align: left; }
+#blocked span { flex: 1; }
+#blocked a { padding: 6px 12px; border-radius: 999px; color: var(--focus); font-weight: 600; cursor: pointer; }
+
+/* Settings (Settings.kt AccountSection): grouped rows, like the app on a tablet. */
+.set { max-width: 86rem; margin: 0 auto; padding: calc(var(--nav) + 1rem) 2.4rem 6rem; }
+.set > .hl { padding-bottom: 1.6rem; }
+.set .lbl { padding: 2rem 0.4rem 0.8rem; }
+.grp { border-radius: 1.6rem; background: var(--surface); padding: 0.4rem; display: flex; flex-direction: column; gap: 0.2rem; }
+.line { display: flex; align-items: center; gap: 0.4rem; }
+.srow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 1.6rem; padding: 1.2rem 1.4rem; border-radius: 1.2rem; }
+.srow > .ic { color: var(--muted); }
+.srow .c { flex: 1; min-width: 0; }
+.srow .bm:empty { display: none; }
+.srow .on .ic { color: var(--focus); }
+.srow.code .tm { font: 700 2.4rem/3.2rem ui-monospace, "Roboto Mono", Menlo, Consolas, monospace; letter-spacing: 0.4rem; color: var(--focus); }
+.srow.danger .ic, .srow.danger .tm, .srow.warn .tm, .ia.warn { color: var(--live); }
+.sform { display: flex; flex-direction: column; gap: 1rem; padding: 0.8rem 1.4rem 1.4rem; }
+.sform .err:empty { display: none; }
+
+/* Touch screens (iPad): no double-tap zoom or grey tap flash; fields at 16px so focusing one doesn't zoom the page;
+   the real visible height (100vh runs under Safari's toolbar). */
+body { height: 100dvh; touch-action: manipulation; }
+.f, .tab, a { -webkit-tap-highlight-color: transparent; }
+.field { font-size: max(16px, 1.6rem); }
