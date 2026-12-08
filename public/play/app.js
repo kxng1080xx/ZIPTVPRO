@@ -1629,7 +1629,8 @@ document.addEventListener('keydown', e => {
 $$('#nav .tab').forEach(n => act(n, () => { if (cur.tab !== n.dataset.view || stack.length) goTab(n.dataset.view); }));
 var searchBtn = $('#nav [data-view="search"]');
 searchBtn.innerHTML = ic('search');
-act(searchBtn, () => { if (cur.tab !== 'search') goTab('search'); setTimeout(() => focus($('.view:not(.leave) input', main)), 60); });
+// Focus the box inside the tap itself: Safari opens the keyboard only then (not from a timer).
+act(searchBtn, () => { if (cur.tab !== 'search') goTab('search'); focus($('.view:not(.leave) input', main)); });
 var setBtn = $('#nav [data-view="settings"]');
 setBtn.innerHTML = ic('settings');
 act(setBtn, () => goTab('settings'));
