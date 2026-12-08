@@ -1382,7 +1382,7 @@ function vodFailed() {
     if (my !== attempt || srcs !== s) return;
     if (s.at + 1 < l.length && !(s.at === -1 && s.last)) return playSrc(s.at + 1, at);
     if (!s.ext && s.at !== -1) { s.last = true; return playSrc(-1, at); }
-    toast(l.length ? 'None of the sources play on this TV' : 'No other source for this title');
+    toast(l.length ? 'None of the sources play here' : 'No other source for this title');
     closePlayer(true);
   });
 }
