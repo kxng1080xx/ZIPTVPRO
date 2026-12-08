@@ -1,3 +1,9 @@
+## ZIPTV Pro 11.7.1
+
+**New**
+- The Sources button shows the quality that's playing: 4K, FHD, HD or SD.
+- MKV movies and episodes play on an iPad through the TV page your PC serves, with their subtitles.
+
 ## ZIPTV Pro 11.7.0
 
 **New**
