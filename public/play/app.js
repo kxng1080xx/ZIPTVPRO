@@ -7,7 +7,7 @@ var $$ = (s, r) => [].slice.call((r || document).querySelectorAll(s));
 var main = $('#main');
 var esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 var enc = encodeURIComponent;
-var api = (p, body) => PLAY.api(p, body); // web: backend.js answers the /api/tv routes in this browser
+var api = (p, body) => PLAY.api(p, body); // backend.js (/play) answers in this browser; pc.js asks the PC's server
 var store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
 var h = html => { var d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstElementChild; };
 var mins = ms => Math.max(1, Math.round(ms / 60000));
@@ -1279,7 +1279,7 @@ video.addEventListener('playing', () => { $('#loading').classList.add('out'); })
 function startHls(url) {
   // Safari's own HLS player first (needs no CORS, plays HEVC/Dolby audio); hls.js elsewhere.
   if (video.canPlayType('application/vnd.apple.mpegurl') && (!window.MediaSource || /Apple/.test(navigator.vendor || ''))) { video.src = url; var p0 = video.play(); if (p0 && p0.catch) p0.catch(() => {}); return; }
-  loadScript('/play/hls.js', err => {
+  loadScript(PLAY.base + 'hls.js', err => {
     if (err || !window.Hls || !Hls.isSupported()) { video.src = url; video.play(); return; }
     engine = new Hls({ maxBufferLength: 12, backBufferLength: 10 });
     engine.on(Hls.Events.ERROR, (e, d) => { if (!d.fatal) return; if (vodItem) return vodFailed(); var c = live && live.list[live.i]; teardown(); if (c) PLAY.liveError(c.id).then(toast); });
@@ -1296,7 +1296,7 @@ function startLive(c) {
   startLive.timer = setTimeout(() => { if (live && live.list[live.i] === c && video.readyState < 3) { teardown(); PLAY.liveError(c.id).then(toast); } }, 20000);
   // A browser with its own HLS player plays the provider's stream without CORS, so it goes first (web).
   // If that player fails (it can't read this stream), mpegts.js / hls.js get their turn.
-  var mse = () => loadScript('/play/mpegts.js', err => {
+  var mse = () => loadScript(PLAY.base + 'mpegts.js', err => {
     if (err || !window.mpegts || !mpegts.isSupported()) return startHls(m3u8);
     engine = mpegts.createPlayer({ type: 'mpegts', isLive: true, url: ts },
       { enableStashBuffer: false, enableWorker: true, lazyLoad: false, liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 4, liveBufferLatencyMinRemain: 1, autoCleanupSourceBuffer: true });
@@ -1352,15 +1352,29 @@ function playSrc(i, fromMs) {
   video.addEventListener('loadedmetadata', seek);
   // No picture in 25 s counts as a failure too (a host that never answers).
   stallTimer = setTimeout(() => { if (my === attempt && srcs && srcs.playing !== my) vodFailed(); }, 25000);
-  if (!s) video.src = PLAY.vod(vodItem.kind, vodItem.id, vodItem.ext);
+  if (!s) playFile(PLAY.vod(vodItem.kind, vodItem.id, vodItem.ext), undefined, my);
   else if (s.hls) startHls(s.url);
-  // Safari can't open MKV: mkv.js repackages it in the page (no re-encoding) and feeds it to the video.
-  else if (s.mkv) loadScript('/play/mkv.js', err => {
+  else playFile(s.url, s.mkv, my);
+}
+// MKV goes through mkv.js, which repackages it in the page for the video (Safari can't open MKV; Chrome can't play its
+// Dolby audio). mkv undefined: the file's first bytes decide (a host that doesn't let this page read it plays plain).
+// TV browsers play MKV themselves.
+var REMUX = !isTvBrowser && !!(window.ManagedMediaSource || window.MediaSource);
+function playFile(url, mkv, my) {
+  if (!REMUX || mkv === false) { video.src = url; return; }
+  (mkv ? Promise.resolve(true) : isMkv(url)).then(m => {
     if (my !== attempt) return;
-    if (err || !window.MkvPlayer) return vodFailed();
-    engine = MkvPlayer(video, s.url, () => { if (my === attempt) vodFailed(); });
+    if (!m) { video.src = url; return; }
+    loadScript(PLAY.base + 'mkv.js', err => {
+      if (my !== attempt) return;
+      if (err || !window.MkvPlayer) return vodFailed();
+      engine = MkvPlayer(video, url, () => { if (my === attempt) vodFailed(); });
+    });
   });
-  else video.src = s.url;
+}
+function isMkv(url) {
+  return fetch(url, { headers: { Range: 'bytes=0-3' } }).then(r => r.arrayBuffer())
+    .then(b => { var a = new Uint8Array(b); return a[0] === 0x1A && a[1] === 0x45 && a[2] === 0xDF && a[3] === 0xA3; }).catch(() => false);
 }
 // Auto: the best found source first, like the app; the provider's copy is just another source, tried last.
 function playTop(s, at) {
@@ -1528,7 +1542,7 @@ function showOsd() {
       $('.seek i', o).style.width = Math.min(100, Math.max(0, (now - e[0].start) / (e[0].end - e[0].start) * 100)) + '%';
     });
     var b = $('.btns', o);
-    if (0) b.appendChild(act(h('<a class="btn primary f" tabindex="0">Record on PC</a>'), () => api('record?id=' + enc(c.id)).then(r => {
+    if (PLAY.record) b.appendChild(act(h('<a class="btn primary f" tabindex="0">Record on PC</a>'), () => api('record?id=' + enc(c.id)).then(r => {
       toast(r.error ? r.error : `Recording "${r.title}" on the PC until ${clock(r.until)}`);
     })));
     b.appendChild(act(h('<a class="btn f" tabindex="0">Favorite</a>'), () => api('favorite?kind=live&id=' + enc(c.id)).then(r => toast(r.on ? 'Added to favorites' : 'Removed from favorites'))));
@@ -1638,8 +1652,8 @@ searchBtn.innerHTML = ic('search');
 // Focus the box inside the tap itself: Safari opens the keyboard only then (not from a timer).
 act(searchBtn, () => { if (cur.tab !== 'search') goTab('search'); focus($('.view:not(.leave) input', main)); });
 var setBtn = $('#nav [data-view="settings"]');
-setBtn.innerHTML = ic('settings');
-act(setBtn, () => goTab('settings'));
+if (window.ACCOUNT) { setBtn.innerHTML = ic('settings'); act(setBtn, () => goTab('settings')); }
+else setBtn.remove(); // the PC's page: the app's own Settings has all this
 var fsnav = $('#fsnav');
 var paintFs = () => { fsnav.innerHTML = ic(isFull() ? 'fullscreen_exit' : 'fullscreen'); fsnav.setAttribute('aria-label', isFull() ? 'Exit full screen' : 'Full screen'); };
 paintFs();

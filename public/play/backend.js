@@ -463,6 +463,7 @@ const path = (kind, id, ext) => {
   return mixed(u) ? '/api/proxy?url=' + enc(u) : u;
 };
 window.PLAY = {
+  base: '/play/', // where hls.js, mpegts.js and mkv.js are
   api(p, body) {
     const i = p.indexOf('?'), route = i < 0 ? p : p.slice(0, i), q = new URLSearchParams(i < 0 ? '' : p.slice(i + 1));
     const f = R[route];
