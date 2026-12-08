@@ -380,7 +380,9 @@ window.MkvPlayer = function (video, url, onFail, opts) {
   // Read clusters from byte `from` on, appending each; waits while 30 s are buffered ahead.
   async function pump(from, my) {
     vClock = null; // decode times restart where this read starts
-    var buf = new Uint8Array(0), base = from, synced = cues.some(c => c.pos === from) || from === firstCluster;
+    // buf[0, len) holds bytes from file offset `base`; it doubles when full (copying per network chunk was
+    // gigabytes per 4K cluster) and slides down once whole clusters are used.
+    var buf = new Uint8Array(1 << 20), len = 0, base = from, synced = cues.some(c => c.pos === from) || from === firstCluster;
     ctrl = new AbortController();
     var r = await fetch(url, { headers: { Range: `bytes=${from}-` }, signal: ctrl.signal });
     if (r.status !== 206 && !(r.status === 200 && from === 0)) throw new Error('host answered ' + r.status);
@@ -389,16 +391,19 @@ window.MkvPlayer = function (video, url, onFail, opts) {
       if (my !== gen) { try { ctrl.abort(); } catch (e) {} return; }
       var c = await reader.read();
       if (c.done) break;
-      var nb = new Uint8Array(buf.length + c.value.length); nb.set(buf); nb.set(c.value, buf.length); buf = nb;
+      if (len + c.value.length > buf.length) {
+        var nb = new Uint8Array(Math.max(buf.length * 2, len + c.value.length)); nb.set(buf.subarray(0, len)); buf = nb;
+      }
+      buf.set(c.value, len); len += c.value.length;
       var p = 0;
       if (!synced) { // started mid-file: find the next Cluster
-        for (; p + 4 <= buf.length; p++) if (buf[p] === 0x1F && buf[p + 1] === 0x43 && buf[p + 2] === 0xB6 && buf[p + 3] === 0x75) break;
-        if (p + 4 > buf.length) { buf = buf.slice(Math.max(0, buf.length - 3)); base += p - Math.min(3, p); continue; }
+        for (; p + 4 <= len; p++) if (buf[p] === 0x1F && buf[p + 1] === 0x43 && buf[p + 2] === 0xB6 && buf[p + 3] === 0x75) break;
+        if (p + 4 > len) { p = Math.max(0, len - 3); buf.copyWithin(0, p, len); len -= p; base += p; continue; }
         synced = true;
       }
       for (;;) {
-        var h = header(buf, p, buf.length);
-        if (!h || h.size < 0 || p + h.len + h.size > buf.length) break;
+        var h = header(buf, p, len);
+        if (!h || h.size < 0 || p + h.len + h.size > len) break;
         if (h.id === ID.Cluster) {
           cluster(buf, p + h.len, p + h.len + h.size);
           if (my !== gen) return;
@@ -411,7 +416,7 @@ window.MkvPlayer = function (video, url, onFail, opts) {
         }
         p += h.len + h.size;
       }
-      if (p) { buf = buf.slice(p); base += p; }
+      if (p) { buf.copyWithin(0, p, len); len -= p; base += p; }
     }
     if (my === gen && ms.readyState === 'open') { await idle(); try { ms.endOfStream(); } catch (e) {} }
   }
