@@ -34,6 +34,8 @@ const arr = v => (Array.isArray(v) ? v : v && typeof v === 'object' ? Object.val
 const cat = {};
 function load(kind) {
   if (cat[kind]) return cat[kind];
+  // ponytail: "Login" from /connect = no provider: empty lists, so only TMDB/Cinemeta titles + scrapers show.
+  if (creds.tmdb) return (cat[kind] = Promise.resolve(kind === 'live' ? { items: [], cats: [] } : { items: [] }));
   const p = kind === 'live'
     ? Promise.all([xt(creds, 'action=get_live_categories'), xt(creds, 'action=get_live_streams')]).then(([cats, list]) => {
       const items = uniq(arr(list).map(s => ({ id: String(s.stream_id), name: cleanChannelName(s.name), logo: str(s.stream_icon), alt: null, cat: String(s.category_id ?? '') })));
@@ -392,7 +394,8 @@ function deviceCode() {
 const cloud = body => fetch('/api/device', { method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ device_id: deviceCode(), platform: 'web', app_version: 'web', ...body }) }).then(r => r.json());
 const fromCloud = d => {
-  const p = d && !d.expired && (d.playlists || []).find(x => x.server_url && x.username);
+  const p = d && !d.expired && (d.playlists || []).find(x => (x.server_url && x.username) || x.type === 'tmdb');
+  if (p && p.type === 'tmdb') return { host: '', user: '', pass: '', tmdb: true, cloud: p.id };
   const c = p && parseLogin(p.server_url, p.username, p.password || '');
   return c ? { ...c, cloud: p.id } : null;
 };
@@ -456,14 +459,14 @@ function recheck() {
     if (!creds || !creds.cloud) return;
     const c = fromCloud(d);
     if (!c) { localStorage.removeItem('zp.creds'); location.reload(); }
-    else if (c.host !== creds.host || c.user !== creds.user || c.pass !== creds.pass) { LS.set('creds', c); location.reload(); }
+    else if (c.cloud !== creds.cloud || c.host !== creds.host || c.user !== creds.user || c.pass !== creds.pass) { LS.set('creds', c); location.reload(); }
   }).catch(() => {});
 }
 function start() {
   const so = document.getElementById('signout');
   if (so) {
     so.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.09 15.59 11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5a2 2 0 0 0-2 2v4h2V5h14v14H5v-4H3v4a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg>';
-    so._act = so.onclick = () => { if (confirm('Sign out of ' + creds.host + '?')) { localStorage.removeItem('zp.creds'); location.reload(); } };
+    so._act = so.onclick = () => { if (confirm('Sign out' + (creds.host ? ' of ' + creds.host : '') + '?')) { localStorage.removeItem('zp.creds'); location.reload(); } };
   }
   const s = document.createElement('script');
   s.src = '/play/app.js';

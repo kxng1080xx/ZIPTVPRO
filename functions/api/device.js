@@ -128,7 +128,8 @@ export async function onRequestPost({ request, env }) {
       companion,
       vpn,
       web_tabs: expired ? [] : web_tabs,
-      playlists: expired ? [] : (dev.playlists || []).map((p) => ({
+      // 'tmdb' (no provider) entries only mean something to /play; the apps would try to log in to them.
+      playlists: expired ? [] : (dev.playlists || []).filter((p) => p.type !== 'tmdb' || String(b.platform).toLowerCase() === 'web').map((p) => ({
         id: p.id,
         playlistName: p.name,
         type: p.type,

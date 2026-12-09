@@ -128,6 +128,8 @@
           </div>
           <button class="btn" id="f-save">Add playlist</button>
           <div class="hint">Next you pick which tabs and categories sync to the device.</div>
+          <button class="btn" id="f-login" title="Signs this device in to /play with TMDB + the scrapers, no provider needed">Login without provider</button>
+          <div class="hint">Web (/play) devices only: TMDB titles + scrapers, no IPTV channels. Remove the entry to sign them out.</div>
         </div>
       </div>
 
@@ -701,11 +703,12 @@
         <div class="pl-row">
           <div class="pi">
             <div class="pn">${esc(p.name)}</div>
-            <div class="pm">${esc(p.username)} · ${esc(p.type)}${p.server_url ? ' · ' + esc(hostName(p.server_url)) : ''}</div>
+            <div class="pm">${p.type === 'tmdb' ? 'TMDB + scrapers · no provider · /play only' : `${esc(p.username)} · ${esc(p.type)}${p.server_url ? ' · ' + esc(hostName(p.server_url)) : ''}`}</div>
           </div>
-          <button class="btn-icon" data-editvis="${esc(p.id)}" title="Manage visibility"><i data-lucide="eye-off"></i></button>
+          ${p.type === 'tmdb' ? '' : `<button class="btn-icon" data-editvis="${esc(p.id)}" title="Manage visibility"><i data-lucide="eye-off"></i></button>`}
           <button class="btn-icon btn-danger" data-rmpl="${esc(p.id)}" title="Remove playlist"><i data-lucide="trash-2"></i></button>
         </div>`).join('') || '<div class="hint" style="padding:2px 0 4px;">No playlists yet. Add one below.</div>';
+      $('f-login').style.display = pls.some(p => p.type === 'tmdb') ? 'none' : '';
 
       const wts = d.web_tabs || [];
       $('d-wt-h').textContent = `Web tabs (${wts.length})`;
@@ -890,6 +893,13 @@
       pendingAdd = null;
       toast('Playlist added'); load();
     }
+    $('f-login').addEventListener('click', async () => {
+      const d = byId(openId); if (!d) return;
+      try {
+        await api('add-playlist', { method: 'POST', body: { device_id: d.device_id, type: 'tmdb' } });
+        toast('Logged in: TMDB + scrapers'); load();
+      } catch (e) { toast(e.message, true); }
+    });
     $('f-save').addEventListener('click', async () => {
       const d = byId(openId); if (!d) return;
       const server = $('f-server').value.trim(), user = $('f-user').value.trim(), pass = $('f-pass').value.trim();
