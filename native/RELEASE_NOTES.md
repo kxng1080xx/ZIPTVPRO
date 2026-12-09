@@ -1,3 +1,8 @@
+## ZIPTV Pro 11.8.1
+
+**Fixes**
+- 11.8.0 closed as soon as it opened, on Windows ("Failed to launch JVM") and Android. It opens again.
+
 ## ZIPTV Pro 11.8.0
 
 **New**

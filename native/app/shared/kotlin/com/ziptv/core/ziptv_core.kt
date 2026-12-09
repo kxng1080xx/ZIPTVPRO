@@ -1851,7 +1851,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_method_userstore_add_reminder() != 1850.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_ziptv_core_checksum_method_userstore_continue_watching() != 9799.toShort()) {
+    if (lib.uniffi_ziptv_core_checksum_method_userstore_continue_watching() != 18739.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_userstore_due_reminders() != 25141.toShort()) {
@@ -1881,7 +1881,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_method_userstore_remove_reminder() != 31630.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_ziptv_core_checksum_method_userstore_set_progress() != 20817.toShort()) {
+    if (lib.uniffi_ziptv_core_checksum_method_userstore_set_progress() != 13000.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_userstore_set_setting() != 6769.toShort()) {
@@ -5417,6 +5417,7 @@ public interface UserStoreInterface {
     
     /**
      * Movies/episodes started but not finished, newest first.
+     * One card per show: progress is newest-first, so the first episode seen per series wins.
      */
     fun `continueWatching`(): List<WatchProgress>
     
@@ -5446,7 +5447,8 @@ public interface UserStoreInterface {
     fun `removeReminder`(`streamId`: kotlin.String, `start`: kotlin.Long)
     
     /**
-     * Saves a resume point. Finished items (>= 95%) drop off Continue Watching.
+     * Saves a resume point. Finished items (>= 95%) drop off Continue Watching; a finished movie is
+     * forgotten, a finished episode is kept so its season shows it as Watched and Play moves on.
      */
     fun `setProgress`(`p`: WatchProgress)
     
@@ -5584,6 +5586,7 @@ open class UserStore: Disposable, AutoCloseable, UserStoreInterface
     
     /**
      * Movies/episodes started but not finished, newest first.
+     * One card per show: progress is newest-first, so the first episode seen per series wins.
      */override fun `continueWatching`(): List<WatchProgress> {
             return FfiConverterSequenceTypeWatchProgress.lift(
     callWithPointer {
@@ -5711,7 +5714,8 @@ open class UserStore: Disposable, AutoCloseable, UserStoreInterface
 
     
     /**
-     * Saves a resume point. Finished items (>= 95%) drop off Continue Watching.
+     * Saves a resume point. Finished items (>= 95%) drop off Continue Watching; a finished movie is
+     * forgotten, a finished episode is kept so its season shows it as Watched and Play moves on.
      */override fun `setProgress`(`p`: WatchProgress)
         = 
     callWithPointer {

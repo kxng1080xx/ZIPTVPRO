@@ -88,6 +88,11 @@ jobs:
           cargo build --release
           mkdir -p ../app/desktopApp/src/main/resources/win32-x86-64
           cp target/release/ziptv_core.dll ../app/desktopApp/src/main/resources/win32-x86-64/
+          # The committed Kotlin bindings must match this core (UniFFI checksums cover doc comments too),
+          # else every app dies at launch with "API checksum mismatch". Fix: run native/core/build.sh, commit ziptv_core.kt.
+          cargo run --release --bin uniffi-bindgen -- generate --no-format --library target/release/ziptv_core.dll --language kotlin --out-dir "$RUNNER_TEMP/bind"
+          diff <(tr -d '\r' < ../app/shared/kotlin/com/ziptv/core/ziptv_core.kt) <(tr -d '\r' < "$RUNNER_TEMP/bind/com/ziptv/core/ziptv_core.kt") \
+            || { echo "::error::ziptv_core.kt is out of date with the Rust core: run native/core/build.sh and commit it"; exit 1; }
       - name: TMDB token + JDK override
         env:
           TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
