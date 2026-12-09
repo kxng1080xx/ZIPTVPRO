@@ -1,3 +1,8 @@
+## ZIPTV Pro 11.8.2
+
+**Fixes**
+- Episodes without a working picture show the show's cover instead of an empty box.
+
 ## ZIPTV Pro 11.8.1
 
 **Fixes**
