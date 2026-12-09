@@ -137,6 +137,7 @@ function blocked() {
 const favs = kind => LS.get('fav.' + kind, []);
 const recent = () => LS.get('recent', []);
 const progress = () => LS.get('progress', []);
+const done = p => p.duration_ms > 0 && p.position_ms >= p.duration_ms * 0.95;
 const lists = () => LS.get('lists', []); // [[name, [movie ids]]]
 async function listsJson() {
   const l = lists();
@@ -324,8 +325,10 @@ const R = {
     const all = [...progress(), ...other.map(p => (p.kind === 'Movie' && ext.get(p.stream_id) ? { ...p, extension: ext.get(p.stream_id) } : p))];
     const newest = new Map();
     for (const p of all) { const t = secs(p.updated_at); if (!newest.has(p.key) || secs(newest.get(p.key).updated_at) < t) newest.set(p.key, { ...p, updated_at: t }); }
+    const shows = new Set(); // one card per show: its newest episode
     return {
-      continue: [...newest.values()].filter(p => p.kind !== 'Live').sort((a, b) => b.updated_at - a.updated_at),
+      continue: [...newest.values()].filter(p => p.kind !== 'Live').sort((a, b) => b.updated_at - a.updated_at)
+        .filter(p => !p.series_id || (!shows.has(p.series_id) && shows.add(p.series_id))).filter(p => !done(p)),
       favorites: byIds(L.items, favs('live')), recent: byIds(L.items, recent()),
       movies: recentlyAdded(M.items, 30), series: recentlyAdded(S.items, 30),
       favMovies: byIds(M.items, favs('movie')), favSeries: byIds(S.items, favs('series')),
@@ -363,8 +366,8 @@ const R = {
   'save-progress'(q, w) {
     if (w && w.key) {
       const rest = progress().filter(p => p.key !== w.key);
-      const done = w.duration_ms > 0 && w.position_ms >= w.duration_ms * 0.95;
-      LS.set('progress', (done ? rest : [{ ...w, updated_at: Math.floor(Date.now() / 1000) }, ...rest]).slice(0, 60));
+      // A finished movie is forgotten; a finished episode stays (Watched in its season), off Continue watching.
+      LS.set('progress', (done(w) && w.kind === 'Movie' ? rest : [{ ...w, updated_at: Math.floor(Date.now() / 1000) }, ...rest]).slice(0, 300));
       mirror(w);
     }
     return { ok: true };
