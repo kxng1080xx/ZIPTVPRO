@@ -256,6 +256,8 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     var upNextIn by mutableStateOf(0); private set
     private var upNextJob: Job? = null
     private var upNextCancelled = false
+    /** Set when "Up next" comes up: this item then saves as watched (off Continue Watching, "Watched" in its season). */
+    private var watchedKey: String? = null
 
     /** Time left when this item last played (the watchdog updates it). VLC reports a source that fails to open as
      *  Ended, which played the next episode: Ended only means finished when playback really got near the end. */
@@ -263,7 +265,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     private fun endedForReal() = player.state.value == PlayerState.Ended && lastLeftMs <= 60_000
 
     private fun watchForNext(item: Playable) {
-        upNextJob?.cancel(); upNext = null; upNextCancelled = false
+        upNextJob?.cancel(); upNext = null; upNextCancelled = false; watchedKey = null
         if (!(item.kind == PlayKind.Episode && item.seriesId != null) && !(item.kind == PlayKind.Movie && queue.isNotEmpty())) return
         upNextJob = scope.launch {
             var next: Playable? = null
@@ -285,6 +287,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 if (upNextCancelled) continue
                 if (left > 26_000 && !ended && !inCredits) { upNext = null; continue } // seeked back: hide until the end again
                 upNext = n
+                if (watchedKey == null) { watchedKey = item.progressKey; saveProgress() }
                 upNextIn = (left / 1000).toInt().coerceAtLeast(0)
                 if (ended || (playing && left <= 800)) { playUpNext(); break }
             }
@@ -703,7 +706,9 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     private fun startStream(item: Playable, resumeMs: Long? = null) {
         val url = link?.let { viaProxy(it) } ?: item.url.takeUnless { Extras.isExt(it) } ?: return
-        player.play(url, resumeMs ?: item.progressKey?.let { user?.progress(it) }?.positionMs ?: 0L)
+        // A watched episode (kept so it shows as Watched) starts over, not at its end.
+        player.play(url, resumeMs ?: item.progressKey?.let { user?.progress(it) }
+            ?.takeIf { it.durationMs <= 0 || it.positionMs * 100 < it.durationMs * 95 }?.positionMs ?: 0L)
         link?.let { addSubtitles(item, it) }
     }
 
@@ -1499,7 +1504,9 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     private fun saveProgress() {
         val item = nowPlaying ?: return
         val key = item.progressKey ?: return
-        val pos = player.positionMs(); val dur = player.durationMs()
+        val dur = player.durationMs()
+        // ponytail: once "Up next" showed, seeking back still counts as watched; clears on the next play.
+        val pos = if (key == watchedKey) dur else player.positionMs()
         if (pos < 5_000 || dur <= 0) return
         val kind = if (item.kind == PlayKind.Movie) ContentKind.MOVIE else ContentKind.SERIES
         val p = WatchProgress(key, kind, item.title, item.subtitle, item.image, item.streamId, item.extension, item.seriesId,

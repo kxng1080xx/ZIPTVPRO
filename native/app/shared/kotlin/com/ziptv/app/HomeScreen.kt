@@ -114,7 +114,10 @@ fun HomeScreen(model: AppModel) {
             val companion = withContext(Dispatchers.IO) { runCatching { model.cloud.companionHistory(20u) }.getOrDefault(emptyList()) }
             if (companion.isNotEmpty()) value = value.copy(cont = (local + companion)
                 .groupBy { it.key }.values.map { same -> same.maxBy { it.updatedAt } }
-                .sortedByDescending { it.updatedAt })
+                .sortedByDescending { it.updatedAt }
+                // As UserStore.continue_watching: one card per show (its newest episode), finished ones off.
+                .distinctBy { it.seriesId ?: it.key }
+                .filter { it.durationMs <= 0 || it.positionMs * 100 < it.durationMs * 95 })
             kotlinx.coroutines.delay(60_000)
         }
     }
