@@ -75,6 +75,8 @@ function m3u() {
 const cat = {};
 function load(kind) {
   if (cat[kind]) return cat[kind];
+  // ponytail: "Login without provider" on /connect: empty lists, so only TMDB/Cinemeta titles + scrapers show.
+  if (creds.tmdb) return (cat[kind] = Promise.resolve({ items: [], cats: [] }));
   const p = creds.type === 'm3u' ? m3u().then(all => all[kind])
     : kind === 'live'
     ? Promise.all([xt(creds, 'action=get_live_categories'), xt(creds, 'action=get_live_streams')]).then(([cats, list]) => {
@@ -523,10 +525,10 @@ function merge(d) {
   if (!d || d.error) return false;
   device = d;
   if (d.companion !== undefined) LS.set('paired', d.companion || null);
-  const remote = (d.expired ? [] : d.playlists || []).filter(x => x.server_url);
+  const remote = (d.expired ? [] : d.playlists || []).filter(x => x.server_url || x.type === 'tmdb');
   const next = saved.filter(p => !p.cloud || remote.some(r => r.id === p.cloud));
   for (const r of remote) {
-    const c = parseLogin(r.server_url, r.username, r.password || '');
+    const c = r.type === 'tmdb' ? { host: '', user: '', pass: '', tmdb: true } : parseLogin(r.server_url, r.username, r.password || '');
     if (!c) continue;
     const name = r.playlistName || r.name || label(c);
     const hit = next.find(p => p.cloud === r.id) || next.find(p => !p.cloud && same(p, c));
@@ -537,7 +539,7 @@ function merge(d) {
   LS.set('playlists', saved);
   return before !== JSON.stringify(saved);
 }
-const label = c => (c.url ? new URL(c.url).hostname : c.host.replace(/^https?:\/\//, ''));
+const label = c => (c.tmdb ? 'TMDB + scrapers' : c.url ? new URL(c.url).hostname : c.host.replace(/^https?:\/\//, ''));
 const same = (a, b) => (b.url ? a.url === b.url : a.host === b.host && a.user === b.user);
 function setActive(p) {
   // Another playlist: its categories are different, so the Live tab starts from the list again.
@@ -610,11 +612,11 @@ function addPlaylist(host, user, pass, note) {
 
 /* What the Settings page uses (app.js). Switching reloads: every list in this file belongs to one provider. */
 window.ACCOUNT = {
-  list: () => saved.map(p => ({ id: p.id, name: p.name, host: p.url ? 'M3U · ' + label(p) : p.host, active: !!creds && p.id === creds.id })),
+  list: () => saved.map(p => ({ id: p.id, name: p.name, host: p.url ? 'M3U · ' + label(p) : p.tmdb ? 'No provider' : p.host, active: !!creds && p.id === creds.id })),
   code: deviceCode,
   device: () => device,
   // The provider's own account: expiry date (unix s) and connections.
-  info: id => { const p = saved.find(x => x.id === id); return p && !p.url ? xt(p, '').then(j => (j && j.user_info) || null, () => null) : Promise.resolve(null); },
+  info: id => { const p = saved.find(x => x.id === id); return p && !p.url && !p.tmdb ? xt(p, '').then(j => (j && j.user_info) || null, () => null) : Promise.resolve(null); },
   use(id) { const p = saved.find(x => x.id === id); if (p) { setActive(p); location.reload(); } },
   add: addPlaylist,
   remove(id) {

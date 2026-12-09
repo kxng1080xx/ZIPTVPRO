@@ -66,14 +66,16 @@ export default async function handler(req, res) {
     // ---- Add a playlist to a device ----------------------------------------
     if (action === 'add-playlist' && req.method === 'POST') {
       const b = await readBody(req);
-      if (!b.device_id || !b.server_url || !b.username || !b.password) {
+      // type 'tmdb' = "Login" on /connect: TMDB + scrapers on /play, no provider (empty credentials).
+      if (b.type === 'tmdb' && b.device_id) Object.assign(b, { name: b.name || 'TMDB only', server_url: '', username: '', password: '' });
+      else if (!b.device_id || !b.server_url || !b.username || !b.password) {
         return res.status(400).json({ error: 'device_id, server_url, username, password required' });
       }
       const row = {
         device_id: b.device_id,
         name: b.name || 'Playlist',
         type: b.type || 'xtream',
-        server_url: normalizeHost(b.server_url),
+        server_url: b.server_url && normalizeHost(b.server_url),
         username: b.username,
         password: b.password
       };
