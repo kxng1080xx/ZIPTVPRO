@@ -13,7 +13,10 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem('zp.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem('zp.' + k, JSON.stringify(v)); } catch (e) {} },
 };
-let creds = LS.get('creds', null);
+/* Playlists saved in this browser: [{ id, name, host, user, pass, cloud }] (cloud = its id on the device code). */
+let saved = LS.get('playlists', null);
+if (!saved) { const c = LS.get('creds', null); saved = c ? [{ id: 'p' + Date.now(), name: c.host.replace(/^https?:\/\//, ''), ...c }] : []; LS.set('playlists', saved); }
+let creds = saved.find(p => p.id === LS.get('active', '')) || saved[0] || null;
 const YEAR = new Date().getFullYear();
 
 /* ------------------------------------------------------------ provider (Xtream Codes player_api) */
@@ -31,28 +34,72 @@ const str = v => (v == null || v === '' ? null : String(v));
 const uniq = (list, id = x => x.id) => { const seen = new Set(); return list.filter(x => !seen.has(id(x)) && seen.add(id(x))); };
 const arr = v => (Array.isArray(v) ? v : v && typeof v === 'object' ? Object.values(v) : []);
 
+// The M3U file: straight when the host allows browsers, else through /api/proxy.
+function getM3u(url) {
+  const get = u => fetch(u).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); });
+  const t = location.protocol === 'https:' && /^http:/i.test(url) ? get('/api/proxy?url=' + enc(url)) : get(url).catch(() => get('/api/proxy?url=' + enc(url)));
+  return t.then(x => { if (!/#EXTM3U|#EXTINF/i.test(x.slice(0, 2000))) throw new Error('not an M3U playlist'); return x; });
+}
+/* An M3U playlist (no username): one file, parsed like core/src/m3u.rs. A video file (.mp4/.mkv…) or an Xtream
+   /movie/ or /series/ path is a movie, everything else a live channel; group-title is the category. */
+const urls = new Map(); // channel/movie id -> its address in the file
+let m3uP = null;
+function m3u() {
+  if (m3uP) return m3uP;
+  return (m3uP = getM3u(creds.url).then(t => {
+    const live = [], movies = [], groups = new Map();
+    let info = null;
+    for (const raw of t.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      if (/^#EXTINF/i.test(line)) { info = line; continue; }
+      if (line[0] === '#' || !info) continue;
+      const attr = k => { const m = new RegExp(k + '="([^"]*)"', 'i').exec(info); return m ? m[1] : ''; };
+      const name = info.slice(info.lastIndexOf(',') + 1).trim() || attr('tvg-name') || 'Channel';
+      const group = attr('group-title') || 'Uncategorized', logo = attr('tvg-logo') || null, path = line.split('?')[0].toLowerCase();
+      const vod = /\.(mp4|mkv|avi|mov|m4v|wmv|flv|webm)$/.test(path) || /\/(movie|series)\//.test(path);
+      const id = (vod ? 'm' : 'l') + (live.length + movies.length);
+      urls.set(id, line);
+      if (vod) movies.push({ id, name, poster: logo, year: null, rating: 0, ext: (/\.(\w+)$/.exec(path) || [])[1] || null, added: 0 });
+      else {
+        if (!groups.has(group)) groups.set(group, String(groups.size + 1));
+        live.push({ id, name: cleanChannelName(name), logo, alt: null, cat: groups.get(group) });
+      }
+      info = null;
+    }
+    const count = {};
+    for (const c of live) count[c.cat] = (count[c.cat] || 0) + 1;
+    return { live: { items: live, cats: [...groups].map(([name, id]) => ({ id, name, count: count[id], pinned: false })) }, movie: { items: movies }, series: { items: [] } };
+  }));
+}
 const cat = {};
 function load(kind) {
   if (cat[kind]) return cat[kind];
-  // ponytail: "Login" from /connect = no provider: empty lists, so only TMDB/Cinemeta titles + scrapers show.
-  if (creds.tmdb) return (cat[kind] = Promise.resolve(kind === 'live' ? { items: [], cats: [] } : { items: [] }));
-  const p = kind === 'live'
+  // ponytail: "Login without provider" on /connect: empty lists, so only TMDB/Cinemeta titles + scrapers show.
+  if (creds.tmdb) return (cat[kind] = Promise.resolve({ items: [], cats: [] }));
+  const p = creds.type === 'm3u' ? m3u().then(all => all[kind])
+    : kind === 'live'
     ? Promise.all([xt(creds, 'action=get_live_categories'), xt(creds, 'action=get_live_streams')]).then(([cats, list]) => {
-      const items = uniq(arr(list).map(s => ({ id: String(s.stream_id), name: cleanChannelName(s.name), logo: str(s.stream_icon), alt: null, cat: String(s.category_id ?? '') })));
+      const items = uniq(arr(list).filter(s => s && s.stream_id != null).map(s => ({ id: String(s.stream_id), name: cleanChannelName(s.name), logo: str(s.stream_icon), alt: null, cat: String(s.category_id ?? '') })));
       const count = {};
       for (const c of items) count[c.cat] = (count[c.cat] || 0) + 1;
       return { items, cats: arr(cats).map(c => ({ id: String(c.category_id), name: String(c.category_name || ''), count: count[String(c.category_id)] || 0, pinned: false })) };
     })
     : kind === 'movie'
-      ? xt(creds, 'action=get_vod_streams').then(list => ({ items: uniq(arr(list).map(s => ({
+      ? xt(creds, 'action=get_vod_streams').then(list => ({ items: uniq(arr(list).filter(s => s && s.stream_id != null).map(s => ({
         id: String(s.stream_id), name: String(s.name || '').trim(), poster: str(s.stream_icon), year: str(s.year) || str(s.releaseDate),
         rating: parseFloat(s.rating) || 0, ext: str(s.container_extension), added: +s.added || 0,
       }))) }))
-      : xt(creds, 'action=get_series').then(list => ({ items: uniq(arr(list).map(s => ({
-        id: String(s.series_id), name: String(s.name || '').trim(), poster: str(s.cover), year: str(s.year) || str(s.releaseDate),
-        rating: parseFloat(s.rating) || 0, added: +s.last_modified || 0,
-      }))) }));
-  cat[kind] = p.catch(e => { delete cat[kind]; blocked(); throw e; });
+      // Series categories only matter for the Anime tab ("Anime …" categories); a provider without them is fine.
+      : Promise.all([xt(creds, 'action=get_series'), xt(creds, 'action=get_series_categories').catch(() => [])]).then(([list, cats]) => ({
+        items: uniq(arr(list).filter(s => s && s.series_id != null).map(s => ({
+          id: String(s.series_id), name: String(s.name || '').trim(), poster: str(s.cover), year: str(s.year) || str(s.releaseDate),
+          rating: parseFloat(s.rating) || 0, added: +s.last_modified || 0, cat: String(s.category_id ?? ''),
+        }))),
+        cats: arr(cats).map(c => ({ id: String(c.category_id), name: String(c.category_name || '') })),
+      }));
+  // ponytail: a failed list stays empty until Settings > Refresh (no retry storm through the proxy).
+  cat[kind] = p.catch(e => { console.warn('provider', kind, e); blocked(); return { items: [], cats: [] }; });
   return cat[kind];
 }
 const out = ({ added, ...v }) => v; // the JSON shape lan.rs sends (no "added")
@@ -77,15 +124,14 @@ async function matcher(kind) {
   });
 }
 
-/* The provider's lists couldn't be read in this browser: say why instead of leaving empty screens. */
+/* The provider's lists couldn't be read in this browser: say so once; the rest of the app still works. */
 function blocked() {
   if (document.getElementById('blocked')) return;
-  const mixed = location.protocol === 'https:' && /^http:/i.test(creds.host);
   const d = document.createElement('div');
   d.id = 'blocked';
-  d.textContent = mixed
-    ? `Your provider (${creds.host}) only works over http, and browsers block http on this secure page, so nothing can load here.`
-    : `Couldn't load your provider's lists (${creds.host}). Check the login, or try again later.`;
+  d.innerHTML = '<span></span><a class="f" tabindex="0" data-go="settings">Playlists</a><a class="f" tabindex="0" aria-label="Dismiss">✕</a>';
+  d.firstChild.textContent = `Couldn't load ${creds.name || creds.host}. Built-in movies and series still play.`;
+  d.querySelectorAll('a').forEach(a => { a._act = a.onclick = () => { d.remove(); if (a.dataset.go && window.goTab) goTab('settings'); }; });
   document.body.appendChild(d);
 }
 
@@ -149,7 +195,7 @@ const epgCache = {};
 function epg(id) {
   const c = epgCache[id];
   if (c && Date.now() - c.at < 10 * 60000) return c.p;
-  const p = xt(creds, 'action=get_short_epg&limit=12&stream_id=' + enc(id)).then(j => arr(j && j.epg_listings).map(e => ({
+  const p = creds.type === 'm3u' ? Promise.resolve([]) : xt(creds, 'action=get_short_epg&limit=12&stream_id=' + enc(id)).then(j => arr(j && j.epg_listings).map(e => ({
     title: b64(e.title), desc: b64(e.description), start: +e.start_timestamp || 0, end: +(e.stop_timestamp || e.end_timestamp) || 0,
   }))).catch(() => []);
   epgCache[id] = { at: Date.now(), p };
@@ -170,19 +216,30 @@ async function sources(q) {
   const score = l => {
     const t = ((l.title || '') + ' ' + (l.label || '')).toLowerCase();
     return lang(t) + (!hevc && /hevc|x265|h\.?265|10.?bit|\bhdr|dolby.?vision|\bdv\b|\bav1\b/.test(t) ? 40 : 0) +
-      (/e-?ac-?3|\bddp|dd\+|atmos|truehd|\bdts/.test(t) ? 20 : 0) + rank(l.height) * 4 + (/\.mkv\b|\bmkv\b/.test(l.url + ' ' + t) ? 1 : 0);
+      // Safari plays Dolby Digital (Plus) itself: there only DTS/TrueHD-labelled copies go down the list.
+      ((apple ? /truehd|\bdts/ : /e-?ac-?3|\bddp|dd\+|atmos|truehd|\bdts/).test(t) ? 20 : 0) + rank(l.height) * 4 + (/\.mkv\b|\bmkv\b/.test(l.url + ' ' + t) ? 1 : 0);
   };
   // A browser that can't switch soundtracks (Chrome, Firefox) would play a dual-audio file's first track, usually Hindi:
   // there, only English-only copies (and HLS, whose tracks hls.js switches) are offered.
   const canSwitch = 'audioTracks' in HTMLMediaElement.prototype;
   const hindiFirst = l => !l.hls && /\b(hindi|dual|multi)\b/i.test(`${l.title || ''} ${l.label || ''}`);
-  const ranked = uniq(found.flat().filter(l => l && /^https:/i.test(l.url) && (canSwitch || !hindiFirst(l))), l => l.url)
+  // DASH (.mpd) plays nowhere here. Safari (iPad/iPhone/Mac) can't open MKV itself: mkv.js repackages it there
+  // (MediaSource), and without MediaSource those are dropped up front.
+  const apple = /Apple/.test(navigator.vendor || ''), remux = !!(window.ManagedMediaSource || window.MediaSource);
+  const mkv = l => /\.(mkv|avi)(\?|$)|\bmkv\b/i.test(`${l.url} ${l.title || ''} ${l.label || ''}`);
+  // PixelDrain refuses any download a web page makes (its hotlink check reads the browser's Sec-Fetch headers, and it
+  // refuses Cloudflare too): only the apps play those.
+  const ranked = uniq(found.flat().filter(l => l && /^https:/i.test(l.url) && !/\.mpd(\?|$)/i.test(l.url) && !(apple && mkv(l) && !remux) &&
+    !/pixeldrain\./i.test(l.url) &&
+    (canSwitch || !hindiFirst(l))), l => l.url)
     .map((l, i) => [score(l), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 20).map(x => x[2]);
   // Only what this browser really plays: each link is opened here (host -> browser, never through the server).
   // HLS plays through hls.js, which needs the playlist readable here (CORS); Safari plays it natively.
   const hlsOk = u => (!window.MediaSource ? Promise.resolve(true) : fetch(u, { signal: AbortSignal.timeout(8000) }).then(r => r.ok && r.text()).then(t => !!t && t.includes('#EXTM3U'), () => false));
-  const ok = await pool(ranked, 5, l => (l.hls ? hlsOk(l.url) : canPlay(l.url)));
-  return ranked.filter((l, i) => ok[i]).slice(0, 15).map(l => ({ url: l.url, label: l.label, height: l.height || 0, hls: !!l.hls }));
+  // Safari won't load a video that isn't on screen, so it can't be test-played there: Auto tries each in turn instead
+  // (a copy that errors or stalls moves on to the next). Its own HLS player needs no CORS.
+  const ok = apple ? ranked.map(() => true) : await pool(ranked, 5, l => (l.hls ? hlsOk(l.url) : canPlay(l.url)));
+  return ranked.filter((l, i) => ok[i]).slice(0, 15).map(l => ({ url: l.url, label: l.label, height: l.height || 0, hls: !!l.hls, mkv: apple && !l.hls && mkv(l) }));
 }
 /* A link counts when a muted, hidden <video> decodes picture AND sound from it within 15 s (H.264/AAC yes;
    HEVC on most PCs, E-AC3/DTS audio in Chrome/Firefox, dead or HTML-challenge links: no). */
@@ -212,15 +269,65 @@ async function pool(items, n, fn) {
   return out;
 }
 
+/* ------------------------------------------------------------ Anime (Kitsu's Stremio catalog) */
+const kitsuCache = {};
+function kitsu(path) {
+  return kitsuCache[path] || (kitsuCache[path] = fetch(`https://anime-kitsu.strem.fun/catalog/anime/${path}.json`).then(r => r.json()).then(v => arr(v && v.metas).map(m => {
+    if (m.type !== 'series' || !/^tt/.test(m.imdb_id || '')) return null;
+    const y = /\d{4}/.exec(m.releaseInfo || '');
+    // The English name ("My Hero Academia", not "Boku no Hero Academia").
+    return { imdb: m.imdb_id, name: (m.aliases && m.aliases[0]) || m.name, year: y ? y[0] : null, poster: m.poster || null, rating: parseFloat(m.imdbRating) || 0 };
+  }).filter(x => x && x.name)).catch(() => { delete kitsuCache[path]; return []; }));
+}
+// Kitsu lists each season on its own; IMDb has one show: the seasons fold into it (first season's name and poster).
+async function animeRow(paths) {
+  const first = new Map();
+  for (const x of (await Promise.all(paths.map(kitsu))).flat()) { const o = first.get(x.imdb); if (!o || (x.year || '9999') < (o.year || '9999')) first.set(x.imdb, x); }
+  return cineRow(true, [...first.values()], false);
+}
+
+/* ------------------------------------------------------------ companion (Continue Watching shared with the app) */
+const secs = t => (t > 1e12 ? Math.floor(t / 1000) : t || 0); // early web entries were saved in ms
+const historyApi = body => fetch('/api/history', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ device_id: deviceCode(), ...body }) }).then(r => r.json());
+// Only when paired; never holds Home up more than 4 s.
+function companion() {
+  if (!LS.get('paired', null)) return Promise.resolve([]);
+  const list = historyApi({ action: 'companion-list', limit: 20 }).then(j => arr(j && j.entries).map(e => {
+    const kind = e.type === 'movie' ? 'Movie' : e.type === 'series' || e.type === 'episode' ? 'Series' : null, key = e.item_id;
+    if (!kind || !key) return null;
+    return { key, kind, title: e.name || '', subtitle: e.series_name || '', image: e.logo || null, stream_id: key.split(':')[1] || '',
+      extension: null, series_id: e.series_id || null, position_ms: (+e.position || 0) * 1000, duration_ms: (+e.duration || 0) * 1000,
+      updated_at: Math.floor(Date.parse(e.last_watched) / 1000) || 0 };
+  }).filter(Boolean)).catch(() => []);
+  return Promise.race([list, new Promise(r => setTimeout(() => r([]), 4000))]);
+}
+// The app's mirror (AppModel.recordHistory): one entry, at most every 30 s; built-in-source titles stay on this device.
+let lastMirror = 0;
+function mirror(w) {
+  if (!LS.get('paired', null) || /^ext:/.test(String(w.stream_id)) || Date.now() - lastMirror < 30000) return;
+  lastMirror = Date.now();
+  const t = Math.floor(Date.now() / 1000);
+  historyApi({ action: 'record', playlist_id: creds.cloud || creds.id, entries: [{
+    id: w.key, type: w.kind === 'Movie' ? 'movie' : 'series', name: w.title, subtitle: w.subtitle, logo: w.image, streamId: w.stream_id,
+    ext: w.extension, seriesId: w.series_id, position: Math.floor(w.position_ms / 1000), duration: Math.floor(w.duration_ms / 1000),
+    updatedAt: t, seriesName: w.subtitle, lastWatched: t * 1000 }] }).catch(() => {});
+}
+
 /* ------------------------------------------------------------ the routes (lan.rs api()) */
 const R = {
   info: () => ({ name: 'ZIPTV Web', recording: false }),
   recordings: () => [],
   record: () => ({ error: 'Recording isn\'t available on the web' }),
   async home() {
-    const [L, M, S] = await Promise.all([load('live'), load('movie'), load('series')]);
+    const [L, M, S, other] = await Promise.all([load('live'), load('movie'), load('series'), companion()]);
+    // Paired with the app: one Continue Watching for both; the same title keeps whichever was watched last.
+    const ext = new Map(M.items.map(m => [m.id, m.ext]));
+    const all = [...progress(), ...other.map(p => (p.kind === 'Movie' && ext.get(p.stream_id) ? { ...p, extension: ext.get(p.stream_id) } : p))];
+    const newest = new Map();
+    for (const p of all) { const t = secs(p.updated_at); if (!newest.has(p.key) || secs(newest.get(p.key).updated_at) < t) newest.set(p.key, { ...p, updated_at: t }); }
     return {
-      continue: progress().filter(p => p.kind !== 'Live'),
+      continue: [...newest.values()].filter(p => p.kind !== 'Live').sort((a, b) => b.updated_at - a.updated_at),
       favorites: byIds(L.items, favs('live')), recent: byIds(L.items, recent()),
       movies: recentlyAdded(M.items, 30), series: recentlyAdded(S.items, 30),
       favMovies: byIds(M.items, favs('movie')), favSeries: byIds(S.items, favs('series')),
@@ -259,7 +366,8 @@ const R = {
     if (w && w.key) {
       const rest = progress().filter(p => p.key !== w.key);
       const done = w.duration_ms > 0 && w.position_ms >= w.duration_ms * 0.95;
-      LS.set('progress', (done ? rest : [{ ...w, updated_at: Date.now() }, ...rest]).slice(0, 60));
+      LS.set('progress', (done ? rest : [{ ...w, updated_at: Math.floor(Date.now() / 1000) }, ...rest]).slice(0, 60));
+      mirror(w);
     }
     return { ok: true };
   },
@@ -325,10 +433,17 @@ const R = {
     };
     return { channels: ranked(L.items), movies: ranked(M.items), series: ranked(S.items) };
   },
+  // Anime (Extras.kt): Kitsu's catalog (its shows carry IMDb ids, so they play like any extra series) + the playlist's own.
+  async anime(q) { return animeRow((q.get('paths') || '').split('|').filter(Boolean)); },
+  async 'anime-own'() {
+    const { items, cats } = await load('series'), mine = new Set((cats || []).filter(c => /\banime\b/i.test(c.name)).map(c => c.id));
+    return items.filter(x => mine.has(x.cat)).map(out);
+  },
   async 'search-extra'(q) {
     const path = ['top/search=' + enc((q.get('q') || '').trim())];
     const pick = async series => (await cineRow(series, await cineCatalog(series ? 'series' : 'movie', path), true)).slice(0, 20);
-    return { movies: await pick(false), series: await pick(true) };
+    const anime = (await animeRow(['kitsu-anime-list/search=' + enc((q.get('q') || '').trim())]).catch(() => [])).slice(0, 20);
+    return { movies: await pick(false), series: await pick(true), anime };
   },
 };
 async function page(q, series) {
@@ -342,8 +457,15 @@ async function matchMovies(titles, exclude) {
 }
 
 /* ------------------------------------------------------------ what app.js calls (window.PLAY) */
-const path = (kind, id, ext) => `${creds.host}/${kind}/${enc(creds.user)}/${enc(creds.pass)}/${id}.${ext}`;
+// An http provider on this https page: browsers (Safari always) refuse its video, so it streams through /api/proxy
+// (HLS playlists are rewritten there so every segment follows). https providers still stream straight here.
+const mixed = u => location.protocol === 'https:' && /^http:/i.test(u);
+const path = (kind, id, ext) => {
+  const u = creds.type === 'm3u' ? urls.get(String(id)) || '' : `${creds.host}/${kind}/${enc(creds.user)}/${enc(creds.pass)}/${id}.${ext}`;
+  return mixed(u) ? '/api/proxy?url=' + enc(u) : u;
+};
 window.PLAY = {
+  base: '/play/', // where hls.js, mpegts.js and mkv.js are
   api(p, body) {
     const i = p.indexOf('?'), route = i < 0 ? p : p.slice(0, i), q = new URLSearchParams(i < 0 ? '' : p.slice(i + 1));
     const f = R[route];
@@ -358,25 +480,24 @@ window.PLAY = {
       const c = new AbortController(), t = setTimeout(() => c.abort(), 8000);
       try { await fetch(u, { mode, signal: c.signal }); return true; } catch (e) { return false; } finally { c.abort(); clearTimeout(t); }
     };
-    const http = location.protocol === 'https:' && /^http:/i.test(creds.host);
-    if (!(await ask('no-cors'))) return http
-      ? 'Live TV is blocked: your provider streams over http. In Chrome/Edge: padlock > Site settings > Insecure content > Allow, then reload. Already "Not secure"? Then your provider is refusing browser connections'
-      : 'Live TV can\'t reach your provider from this browser';
+    if (mixed(creds.host || creds.url)) return (await ask('cors')) ? 'This channel didn\'t start: it may be offline. Try another channel' : 'Your provider didn\'t answer for this channel';
+    if (!(await ask('no-cors'))) return 'Live TV can\'t reach your provider from this browser';
     if (!(await ask('cors'))) return 'Your provider doesn\'t allow web players to read its live streams (no CORS), so live TV only plays in the app';
     return 'This channel didn\'t start: it may be offline. Try another channel';
   },
   vod: (kind, id, ext) => path(kind === 'movie' ? 'movie' : 'series', id, ext || 'mp4'),
 };
 
-/* ------------------------------------------------------------ sign in / out */
+/* ------------------------------------------------------------ sign in / out, playlists */
 // Accepts "http://host:port" + user + pass, or a whole M3U / player_api link with username= and password=.
 function parseLogin(host, user, pass) {
-  host = host.trim();
+  host = String(host || '').trim();
   if (!/^https?:\/\//i.test(host)) host = 'http://' + host;
   try {
     const u = new URL(host);
-    user = user.trim() || u.searchParams.get('username') || '';
+    user = String(user || '').trim() || u.searchParams.get('username') || '';
     pass = pass || u.searchParams.get('password') || '';
+    if (!user) return u.pathname.length > 1 || u.search ? { type: 'm3u', url: u.href } : null; // no username: an M3U link
     return { host: u.origin, user, pass };
   } catch (e) { return null; }
 }
@@ -393,12 +514,36 @@ function deviceCode() {
 }
 const cloud = body => fetch('/api/device', { method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ device_id: deviceCode(), platform: 'web', app_version: 'web', ...body }) }).then(r => r.json());
-const fromCloud = d => {
-  const p = d && !d.expired && (d.playlists || []).find(x => (x.server_url && x.username) || x.type === 'tmdb');
-  if (p && p.type === 'tmdb') return { host: '', user: '', pass: '', tmdb: true, cloud: p.id };
-  const c = p && parseLogin(p.server_url, p.username, p.password || '');
-  return c ? { ...c, cloud: p.id } : null;
-};
+let device = null; // the last check-in: { expired, expires_at, notice, playlists }
+
+/* The device code's playlists (admin panel, or added here) merged into this browser's list:
+   new ones added, changed ones updated, ones the panel removed (or an expired code) dropped. Local-only ones stay. */
+function merge(d) {
+  if (!d || d.error) return false;
+  device = d;
+  if (d.companion !== undefined) LS.set('paired', d.companion || null);
+  const remote = (d.expired ? [] : d.playlists || []).filter(x => x.server_url || x.type === 'tmdb');
+  const next = saved.filter(p => !p.cloud || remote.some(r => r.id === p.cloud));
+  for (const r of remote) {
+    const c = r.type === 'tmdb' ? { host: '', user: '', pass: '', tmdb: true } : parseLogin(r.server_url, r.username, r.password || '');
+    if (!c) continue;
+    const name = r.playlistName || r.name || label(c);
+    const hit = next.find(p => p.cloud === r.id) || next.find(p => !p.cloud && same(p, c));
+    if (hit) Object.assign(hit, c, { name, cloud: r.id }); else next.push({ id: 'c' + r.id, name, ...c, cloud: r.id });
+  }
+  const before = JSON.stringify(saved);
+  saved = next;
+  LS.set('playlists', saved);
+  return before !== JSON.stringify(saved);
+}
+const label = c => (c.tmdb ? 'TMDB + scrapers' : c.url ? new URL(c.url).hostname : c.host.replace(/^https?:\/\//, ''));
+const same = (a, b) => (b.url ? a.url === b.url : a.host === b.host && a.user === b.user);
+function setActive(p) {
+  // Another playlist: its categories are different, so the Live tab starts from the list again.
+  if ((p ? p.id : '') !== LS.get('active', '')) try { localStorage.removeItem('tv_cat'); } catch (e) {}
+  LS.set('active', p ? p.id : '');
+}
+
 function loginScreen(msg) {
   const box = document.createElement('div');
   box.id = 'login';
@@ -408,66 +553,98 @@ function loginScreen(msg) {
       <div class="notice"></div>
       <div class="lbl">DEVICE ACTIVATION</div>
       <div class="code">${deviceCode()}</div>
-      <p class="muted">Give this code to your provider. Your playlist appears here automatically once it's added.</p>
+      <p class="muted">Give this code to your provider. Your playlist appears here once it's added.</p>
       <button class="alt" type="button" data-to="manual">Enter playlist details instead</button>
     </div>
     <form class="hidden">
-      <p class="muted">Sign in with your IPTV provider (Xtream Codes). Your login stays in this browser.</p>
-      <input class="field" name="host" placeholder="Server URL (http://example.com:8080)" autocomplete="url" required>
-      <input class="field" name="user" placeholder="Username" autocomplete="username">
+      <input class="field" name="host" placeholder="Server URL or M3U link" autocomplete="url" autocapitalize="off" spellcheck="false" required>
+      <input class="field" name="user" placeholder="Username" autocomplete="username" autocapitalize="off" spellcheck="false">
       <input class="field" name="pass" placeholder="Password" type="password" autocomplete="current-password">
-      <div class="err">${msg || ''}</div>
+      <div class="err" aria-live="polite">${msg || ''}</div>
       <button class="go" type="submit">Sign in</button>
       <button class="alt" type="button" data-to="code">Back to device activation</button>
     </form>
   </div>`;
   document.body.appendChild(box);
-  const form = box.querySelector('form'), err = box.querySelector('.err'), act = box.querySelector('.act-code');
+  const form = box.querySelector('form'), act = box.querySelector('.act-code');
   const show = manual => { form.classList.toggle('hidden', !manual); act.classList.toggle('hidden', manual); if (manual) form.host.focus(); };
   box.querySelectorAll('[data-to]').forEach(b => { b.onclick = () => show(b.dataset.to === 'manual'); });
   if (msg) show(true);
-  const enter = c => { clearInterval(poll); LS.set('creds', c); creds = c; box.remove(); start(); };
+  const enter = () => { clearInterval(poll); location.reload(); };
   // Checks in now and every 10 s until the provider adds a playlist to this code.
   const check = () => cloud({}).then(d => {
+    merge(d);
     box.querySelector('.notice').textContent = d && d.expired ? ['Your subscription has expired', d.notice].filter(Boolean).join('\n') : '';
-    const c = fromCloud(d);
-    if (c && document.body.contains(box)) enter(c);
+    if (saved.length && document.body.contains(box)) { setActive(saved[0]); enter(); }
   }).catch(() => {});
   const poll = setInterval(check, 10000);
   check();
   form.onsubmit = e => {
     e.preventDefault();
-    const c = parseLogin(form.host.value, form.user.value, form.pass.value);
-    if (!c || !c.user) { err.textContent = 'Enter the server URL, username and password'; return; }
-    err.textContent = 'Signing in…';
-    xt(c, '').then(j => {
-      if (!j || !j.user_info || String(j.user_info.auth) !== '1') throw new Error('auth');
-      // Like the app's manual sign-in: also saved on this device code, so the admin panel sees it.
-      cloud({ action: 'add_playlist', name: c.host.replace(/^https?:\/\//, ''), server_url: c.host, username: c.user, password: c.pass })
-        .catch(() => {});
-      enter(c);
-    }).catch(e => {
-      err.textContent = /^HTTP/.test(e.message) || e.message === 'auth' ? 'Couldn\'t sign in: check the server URL, username and password'
-        : location.protocol === 'https:' && /^http:/i.test(c.host) ? 'This provider is http only: browsers block it on this https page'
-          : 'Couldn\'t reach the provider from this browser (it may block web browsers)';
-    });
+    addPlaylist(form.host.value, form.user.value, form.pass.value, t => { form.querySelector('.err').textContent = t; }).then(ok => { if (ok) enter(); });
   };
 }
-// A playlist the admin panel gave this code follows the panel: changed = switch to it, removed/expired = back to the code.
+/* Sign in to a provider, save it (here and on the device code, so the admin panel sees it) and make it the one playing.
+   Resolves true when it's saved; says what went wrong through note(). */
+function addPlaylist(host, user, pass, note) {
+  const c = parseLogin(host, user, pass);
+  if (!c) { note('Enter the server URL, username and password, or an M3U link'); return Promise.resolve(false); }
+  note('Signing in…');
+  const check = c.url ? getM3u(c.url).then(() => true) : xt(c, '').then(j => !!(j && j.user_info && String(j.user_info.auth) === '1'));
+  return check.then(ok => {
+    if (!ok) throw new Error('auth');
+    const name = label(c), p = saved.find(x => same(x, c)) || { id: 'p' + Date.now(), name };
+    Object.assign(p, c);
+    if (!saved.includes(p)) saved.push(p);
+    LS.set('playlists', saved); setActive(p);
+    if (c.url) return true; // the device code only keeps Xtream logins
+    return cloud({ action: 'add_playlist', name, server_url: c.host, username: c.user, password: c.pass })
+      .then(r => { if (r && r.id) { p.cloud = r.id; LS.set('playlists', saved); } }, () => {}).then(() => true);
+  }).catch(e => {
+    note(c.url ? 'Couldn\'t load that M3U link' : /^HTTP/.test(e.message) || e.message === 'auth' ? 'Couldn\'t sign in: check the server URL, username and password'
+      : 'Couldn\'t reach the provider from this browser (it may block web browsers)');
+    return false;
+  });
+}
+
+/* What the Settings page uses (app.js). Switching reloads: every list in this file belongs to one provider. */
+window.ACCOUNT = {
+  list: () => saved.map(p => ({ id: p.id, name: p.name, host: p.url ? 'M3U · ' + label(p) : p.tmdb ? 'No provider' : p.host, active: !!creds && p.id === creds.id })),
+  code: deviceCode,
+  device: () => device,
+  // The provider's own account: expiry date (unix s) and connections.
+  info: id => { const p = saved.find(x => x.id === id); return p && !p.url && !p.tmdb ? xt(p, '').then(j => (j && j.user_info) || null, () => null) : Promise.resolve(null); },
+  use(id) { const p = saved.find(x => x.id === id); if (p) { setActive(p); location.reload(); } },
+  add: addPlaylist,
+  remove(id) {
+    const p = saved.find(x => x.id === id);
+    if (!p) return Promise.resolve();
+    saved = saved.filter(x => x !== p);
+    LS.set('playlists', saved);
+    const done = () => { if (creds && creds.id === id) { setActive(saved[0]); location.reload(); } };
+    return (p.cloud ? cloud({ action: 'remove_playlist', playlist_id: p.cloud }).catch(() => {}) : Promise.resolve()).then(done);
+  },
+  // Sign out = this browser forgets everything, device code included: the next sign-in starts fresh, and the
+  // admin panel's playlists stay on the old code instead of signing straight back in.
+  signOut() { Object.keys(localStorage).filter(k => k.startsWith('zp.')).forEach(k => localStorage.removeItem(k)); location.replace(location.pathname); },
+  refresh: () => location.reload(),
+  // Companion device: pair this browser with the app's code (Settings > Companion in the app shows it).
+  paired: () => LS.get('paired', null),
+  pair: code => cloud({ action: 'pair', companion_code: String(code || '').trim().toUpperCase() })
+    .then(r => { if (r && r.companion) LS.set('paired', r.companion); return r || { error: "Couldn't reach ZIPTV" }; }, () => ({ error: "Couldn't reach ZIPTV" })),
+  unpair: () => cloud({ action: 'unpair' }).then(() => LS.set('paired', null), () => {}),
+};
+
+/* A playlist the admin panel changes follows it here: switched to, edited, or removed (back to the code screen). */
 function recheck() {
   cloud({}).then(d => {
-    if (!creds || !creds.cloud) return;
-    const c = fromCloud(d);
-    if (!c) { localStorage.removeItem('zp.creds'); location.reload(); }
-    else if (c.cloud !== creds.cloud || c.host !== creds.host || c.user !== creds.user || c.pass !== creds.pass) { LS.set('creds', c); location.reload(); }
+    if (!merge(d)) return;
+    const now = saved.find(p => p.id === creds.id);
+    if (!now) { setActive(saved[0]); location.reload(); }
+    else if (now.host !== creds.host || now.user !== creds.user || now.pass !== creds.pass || now.url !== creds.url) location.reload();
   }).catch(() => {});
 }
 function start() {
-  const so = document.getElementById('signout');
-  if (so) {
-    so.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.09 15.59 11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5a2 2 0 0 0-2 2v4h2V5h14v14H5v-4H3v4a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg>';
-    so._act = so.onclick = () => { if (confirm('Sign out' + (creds.host ? ' of ' + creds.host : '') + '?')) { localStorage.removeItem('zp.creds'); location.reload(); } };
-  }
   const s = document.createElement('script');
   s.src = '/play/app.js';
   document.body.appendChild(s);

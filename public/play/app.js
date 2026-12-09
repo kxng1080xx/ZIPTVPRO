@@ -7,12 +7,15 @@ var $$ = (s, r) => [].slice.call((r || document).querySelectorAll(s));
 var main = $('#main');
 var esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 var enc = encodeURIComponent;
-var api = (p, body) => PLAY.api(p, body); // web: backend.js answers the /api/tv routes in this browser
+var api = (p, body) => PLAY.api(p, body); // backend.js (/play) answers in this browser; pc.js asks the PC's server
 var store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
 var h = html => { var d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstElementChild; };
 var mins = ms => Math.max(1, Math.round(ms / 60000));
 var dot = a => a.filter(Boolean).join(' · ');
 var YEAR = new Date().getFullYear();
+// Touch screens (iPad, phones): lists scroll natively with momentum instead of sliding to the focused item.
+var TOUCH = !/Tizen|Web0S|webOS|SMART-TV|SmartTV|NetCast|BRAVIA|AFT/i.test(navigator.userAgent) && matchMedia('(pointer: coarse)').matches;
+if (TOUCH) document.documentElement.classList.add('touch');
 // The app's clock format ("h:mm a").
 function clock(sec) { var d = new Date(sec * 1000), hr = d.getHours(); return (hr % 12 || 12) + ':' + ('0' + d.getMinutes()).slice(-2) + (hr < 12 ? ' AM' : ' PM'); }
 function hms(ms) { var s = Math.floor(ms / 1000), hr = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = ('0' + s % 60).slice(-2); return hr ? hr + ':' + ('0' + m).slice(-2) + ':' + ss : m + ':' + ss; }
@@ -44,6 +47,12 @@ var ICONS = {
   smart_display: 'M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zM9.5 16.5v-9l7 4.5-7 4.5z',
   check_circle: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z',
   radio_off: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z',
+  settings: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z',
+  playlist_play: 'M19 9H2v2h17V9zm0-4H2v2h17V5zM2 15h13v-2H2v2zm15-2v6l5-3-5-3z',
+  refresh: 'M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z',
+  logout: 'M10.09 15.59 11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5a2 2 0 0 0-2 2v4h2V5h14v14H5v-4H3v4a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z',
+  guide: 'M17 10H7v2h10v-2zm2-7h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zm-5-5H7v2h7v-2z',
+  link: 'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z',
   bell: 'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z',
 };
 function ic(n, cls) { return `<svg class="ic ${cls || ''}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`; }
@@ -120,6 +129,7 @@ function focus(el) {
 // Lists move by transform on their .track (animated). Like the app on Android TV, the focused item is
 // brought to 30% of the list (rows sideways, pages down); the hero scrolls the page back to the top.
 function reveal(el) {
+  if (TOUCH) return el.scrollIntoView && el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // a keyboard on a tablet
   for (var t = el.parentElement; t && t !== document.body; t = t.parentElement) {
     if (t.classList.contains('track') && t.parentElement.classList.contains('vp')) slide(t, el);
   }
@@ -138,6 +148,7 @@ function slide(track, el) {
   setTrack(track, Math.min(0, Math.max(o, Math.min(0, view - full))), horiz);
 }
 function setTrack(track, o, horiz) {
+  if (TOUCH) { if (!o) { track.parentElement.scrollTop = 0; track.parentElement.scrollLeft = 0; } return; }
   if (o === (track._o || 0)) return;
   track._o = o;
   track.style.transform = horiz ? `translate3d(${o}px,0,0)` : `translate3d(0,${o}px,0)`;
@@ -156,11 +167,11 @@ function nudge(el, dx, dy) {
     return true;
   }
 }
-document.addEventListener('wheel', e => { if (!playerFull() && nudge(e.target, e.deltaX || (e.shiftKey ? e.deltaY : 0), e.shiftKey ? 0 : e.deltaY)) e.preventDefault(); }, { passive: false });
+document.addEventListener('wheel', e => { if (!TOUCH && !playerFull() && nudge(e.target, e.deltaX || (e.shiftKey ? e.deltaY : 0), e.shiftKey ? 0 : e.deltaY)) e.preventDefault(); }, { passive: false });
 var touch = null;
 document.addEventListener('touchstart', e => { touch = e.touches[0]; }, { passive: true });
 document.addEventListener('touchmove', e => {
-  var t = e.touches[0]; if (!touch || playerFull()) return;
+  var t = e.touches[0]; if (TOUCH || !touch || playerFull()) return;
   if (nudge(e.target, touch.clientX - t.clientX, touch.clientY - t.clientY)) e.preventDefault();
   touch = t;
 }, { passive: false });
@@ -170,6 +181,13 @@ document.addEventListener('mouseover', e => {
   try { f.focus({ preventScroll: true }); } catch (x) { f.focus(); }
   if (f._onfocus) f._onfocus(f);
 });
+// Native scrolling: load the next page of a grid or channel list when it nears the end.
+if (TOUCH) document.addEventListener('scroll', e => {
+  var vp = e.target;
+  if (!vp.classList || !vp.classList.contains('vp')) return;
+  var h = vp.classList.contains('h'), left = h ? vp.scrollWidth - vp.scrollLeft - vp.clientWidth : vp.scrollHeight - vp.scrollTop - vp.clientHeight;
+  if (left < (h ? vp.clientWidth : vp.clientHeight)) $$('.f', vp.firstElementChild).slice(-20).forEach(f => { if (f._onfocus) f._onfocus(f); });
+}, true);
 var drag = null;
 document.addEventListener('mousedown', e => { if (e.button === 0) drag = { x: e.clientX, y: e.clientY, el: e.target, moved: 0 }; });
 document.addEventListener('mousemove', e => {
@@ -221,7 +239,7 @@ function move(dir) {
 
 /* ------------------------------------------------------------ screens + back stack */
 var cur = { tab: null, render: null }, stack = [], pendingKey = null;
-var VIEWS = { home: viewHome, live: viewLive, movies: v => viewCatalog(v, 'movies'), series: v => viewCatalog(v, 'series'), search: viewSearch };
+var VIEWS = { home: viewHome, live: viewLive, movies: v => viewCatalog(v, 'movies'), series: v => viewCatalog(v, 'series'), search: viewSearch, settings: viewSettings, anime: viewAnime };
 function newView(anim) {
   $$('.view', main).forEach(o => {
     if (anim && !o.classList.contains('leave')) { o.classList.add('leave'); setTimeout(() => o.remove(), 80); } else if (!anim) o.remove();
@@ -341,10 +359,6 @@ function viewHome(v) {
   Promise.all([api('home'), api('recordings').catch(() => [])]).then(r => {
     if (!alive(v)) return;
     var d = r[0], recs = r[1] || [];
-    if (!d.continue.length && !d.recent.length && !d.favorites.length && !d.movies.length && !d.series.length) {
-      v.innerHTML = '<div class="center empty">Start watching and your channels and shows will show up here</div>';
-      return;
-    }
     var rows = h('<div class="rows"></div>');
     t.appendChild(rows);
     rows.appendChild(hero(d));
@@ -359,8 +373,14 @@ function viewHome(v) {
     if (d.series.length) rows.appendChild(posterRow('Recently added · Series', d.series, openSeries));
     if (d.topMovies.length) rows.appendChild(posterRow('Top rated · Movies', d.topMovies, openMovie));
     if (d.topSeries.length) rows.appendChild(posterRow('Top rated · Series', d.topSeries, openSeries));
+    // The built-in catalog's popular titles: Home is never empty, even when the provider sends nothing.
+    [['Popular · Movies', true], ['Popular · Series', false]].forEach(r => {
+      var slot = h('<div></div>');
+      rows.appendChild(slot);
+      rowApi(r[1], ['top']).then(items => { if (items.length && slot.isConnected) { slot.replaceWith(posterRow(r[0], items, r[1] ? openMovie : openSeries)); restore(); } else slot.remove(); });
+    });
     restore();
-  }).catch(() => { if (alive(v)) v.innerHTML = '<div class="center empty">Can\'t reach ZIPTV Pro. Is the app open on your PC?</div>'; });
+  }).catch(() => { if (alive(v)) v.innerHTML = '<div class="center empty">Couldn\'t load Home. Check your connection.</div>'; });
 }
 
 /* Streaming-style spotlight: what you were watching + your last channel, crossfading every 5 s
@@ -513,6 +533,41 @@ function discoverPaths(show, genre) {
   return [pages('top', show === 'Popular' ? 3 : 6), false];
 }
 function rowApi(movie, paths, recent) { return api(`row?kind=${movie ? 'movie' : 'series'}&paths=${enc(paths.join('|'))}${recent ? '&recent=1' : ''}`).catch(() => []); }
+
+/* ------------------------------------------------------------ Anime (VodScreens.kt AnimeScreen): the playlist's "Anime"
+   categories plus Kitsu's catalog, played like any extra series. */
+var ANIME_GENRES = ['Action', 'Adventure', 'Comedy', 'Drama', 'Fantasy', 'Horror', 'Mecha', 'Mystery', 'Psychological', 'Romance', 'School', 'Sci-Fi', 'Sports', 'Supernatural', 'Thriller'];
+function kitsuPages(base, n) { var a = []; for (var i = 0; i < n; i++) a.push(i === 0 ? base : base.indexOf('=') >= 0 ? base + '&skip=' + i * 20 : base + '/skip=' + i * 20); return a; }
+var ANIME_ROWS = [['Trending', ['kitsu-anime-trending']], ['Airing now', kitsuPages('kitsu-anime-airing', 2)], ['Popular', kitsuPages('kitsu-anime-popular', 2)],
+  ['Top rated', kitsuPages('kitsu-anime-rating', 2)]].concat(['Action', 'Comedy', 'Fantasy', 'Romance', 'Sci-Fi', 'Sports', 'Mystery', 'Horror'].map(g => [g, ['kitsu-anime-popular/genre=' + g]]));
+var animeGenre = 0;
+function openAnime(s) { go('anime', v => viewSeries(v, s), true); }
+function viewAnime(v) {
+  var t = scroller(v), wrap = h('<div class="cat"><div class="pgrid"></div></div>'), grid = $('.pgrid', wrap), g = ANIME_GENRES[animeGenre - 1];
+  t.appendChild(wrap);
+  var head = grid.appendChild(h('<div class="span"></div>')), bar = head.appendChild(h('<div class="fbar"></div>'));
+  bar.appendChild(dropdown(['All genres'].concat(ANIME_GENRES), animeGenre, n => { animeGenre = n; go('anime', VIEWS.anime, false); focus($('.fbar .dd', main)); }));
+  var own = g ? Promise.resolve([]) : api('anime-own').catch(() => []);
+  if (!g) {
+    var col = head.appendChild(h('<div class="crows"></div>'));
+    [['In your playlist', null]].concat(ANIME_ROWS).forEach(d => {
+      var slot = col.appendChild(h('<div></div>'));
+      (d[1] ? api('anime?paths=' + enc(d[1].join('|'))).catch(() => []) : own).then(items => { if (items.length && slot.isConnected) { slot.replaceWith(posterRow(d[0], items, openAnime)); restore(); } else slot.remove(); });
+    });
+    head.appendChild(h('<div class="alltitle tl">All anime</div>'));
+  }
+  var skel = [];
+  for (var i = 0; i < 24; i++) skel.push(grid.appendChild(skeletonCard()));
+  var all = api('anime?paths=' + enc(kitsuPages(g ? 'kitsu-anime-popular/genre=' + g : 'kitsu-anime-popular', 10).join('|'))).catch(() => []);
+  Promise.all([own, all]).then(r => {
+    if (!alive(v)) return;
+    skel.forEach(s => s.remove());
+    var seen = {}, items = r[0].concat(r[1]).filter(m => !seen[m.id] && (seen[m.id] = 1));
+    items.forEach((m, k) => grid.appendChild(posterCard(m, () => openAnime(m), 'a' + k + ':' + m.id)));
+    if (!items.length) grid.appendChild(h('<div class="span center empty" style="position:relative;height:30rem">Nothing here yet</div>'));
+    restore();
+  });
+}
 
 function viewCatalog(v, kind) {
   var movie = kind === 'movies', f = filt[kind], filtered = !!(f.show || f.genre);
@@ -928,6 +983,7 @@ function channelsMode(v, mode) {
   input.addEventListener('focus', () => $('.csearch', mode).classList.add('focus'));
   input.addEventListener('blur', () => $('.csearch', mode).classList.remove('focus'));
   $('.chead', mode).insertBefore(iconAction('back', 'Back to categories', '', () => { live$.channels = false; renderPanel(v, -1); }), $('.csearch', mode));
+  $('.chead', mode).appendChild(iconAction('guide', 'Guide', 'dim', () => { if (inline) stopPlayer(); go('live', vv => viewGuide(vv, live$.cat, catName), true); }));
   var track = $('.track', mode), list = [], gen = 0, timer;
   var load = (q, focusFirst) => {
     var my = ++gen;
@@ -1003,6 +1059,118 @@ function renderPreview(v, c) {
   }).catch(() => {});
 }
 
+/* ------------------------------------------------------------ Guide (GuideScreen.kt): the category's channels against
+   the next 3 hours; 30 channels at a time, more near the end. Tap a show or a channel to watch it. */
+function viewGuide(v, catId, catName) {
+  var t = scroller(v), box = t.appendChild(h('<div class="guidev"><div class="ghead"></div><div class="gtimes"></div><div class="grows"></div></div>'));
+  var span = 3 * 3600, start = Math.floor(Date.now() / 1000 / 1800) * 1800, pct = s => Math.max(0, Math.min(100, (s - start) / span * 100));
+  $('.ghead', box).appendChild(iconAction('back', 'Back', '', back));
+  $('.ghead', box).appendChild(Object.assign(h('<div class="hl one"></div>'), { textContent: catName || 'Guide' }));
+  for (var k = 0; k < 6; k++) $('.gtimes', box).appendChild(Object.assign(h(`<span class="ll muted" style="left:${k * 100 / 6}%"></span>`), { textContent: clock(start + k * 1800) }));
+  var rows = $('.grows', box), list = [];
+  var page = offset => api(`channels?cat=${enc(catId || '')}&offset=${offset}&limit=30`).then(d => {
+    if (!alive(v)) return;
+    d.items.forEach(c => {
+      var i = list.length; list.push(c);
+      var r = rows.appendChild(h(`<div class="grow"><div class="gch f l1" tabindex="0" data-k="g${esc(c.id)}"><div class="ll two"></div></div><div class="gline"><div class="gnow"></div></div></div>`));
+      var ch = $('.gch', r), line = $('.gline', r);
+      ch.insertBefore(logo(c.logo, '', c.alt), ch.firstChild);
+      $('.ll', ch).textContent = c.name;
+      act(ch, () => playLive(list, i));
+      $('.gnow', r).style.left = pct(Date.now() / 1000) + '%';
+      api('epg?id=' + enc(c.id)).then(e => {
+        var shown = e.filter(p => p.end > start && p.start < start + span);
+        if (!shown.length) { line.appendChild(Object.assign(h('<div class="gp none bm muted">No guide information</div>'), { style: 'left:0;width:100%' })); return; }
+        shown.forEach(p => {
+          var now = Date.now() / 1000, on = p.start <= now && p.end > now;
+          var b = line.appendChild(h(`<div class="gp f l1 ${on ? 'now' : ''}" tabindex="0"><div class="tm one"></div><div class="lm muted one"></div></div>`));
+          b.style.left = pct(p.start) + '%'; b.style.width = (pct(p.end) - pct(p.start)) + '%';
+          $('.tm', b).textContent = p.title; $('.lm', b).textContent = clock(p.start) + ' – ' + clock(p.end);
+          act(b, () => playLive(list, i));
+        });
+      }).catch(() => {});
+      if (i === offset + d.items.length - 1 && list.length < d.total) ch._onfocus = () => { ch._onfocus = null; page(list.length); };
+    });
+    if (!offset) { if (!list.length) rows.appendChild(h('<div class="muted" style="padding:2rem">No channels here</div>')); if (!pendingKey) focus($('.gch', rows) || $('.ia', box)); restore(); }
+  });
+  page(0);
+}
+
+/* ------------------------------------------------------------ Settings (Settings.kt AccountSection, web) */
+function viewSettings(v) {
+  var A = window.ACCOUNT, t = scroller(v), box = h('<div class="set"><div class="hl">Settings</div></div>');
+  t.appendChild(box);
+  var group = title => { box.appendChild(Object.assign(h('<div class="lbl ll"></div>'), { textContent: title })); return box.appendChild(h('<div class="grp"></div>')); };
+  var row = (g, icon, title, sub, fn, key) => {
+    var line = g.appendChild(h('<div class="line"></div>'));
+    var r = line.appendChild(h(`<div class="srow ${fn ? 'f l1' : ''}" ${fn ? 'tabindex="0"' : ''} ${key ? `data-k="${esc(key)}"` : ''}>${ic(icon)}<div class="c"><div class="tm one"></div><div class="bm muted one"></div></div></div>`));
+    $('.tm', r).textContent = title; $('.bm', r).textContent = sub || '';
+    if (fn) act(r, fn);
+    return r;
+  };
+  // Destructive actions take a second press (no browser dialogs: they break full screen and TV remotes).
+  var twice = (el, label, again, fn) => {
+    var sure = false, tm;
+    return () => {
+      if (sure) return fn();
+      sure = true; el.classList.add('warn'); label(again);
+      clearTimeout(tm); tm = setTimeout(() => { sure = false; el.classList.remove('warn'); label(null); }, 3000);
+    };
+  };
+  var day = s => new Date(s * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+
+  var g = group('PLAYLISTS');
+  A.list().forEach(p => {
+    var r = row(g, 'playlist_play', p.name, p.active ? 'Playing' : p.host, () => { if (!p.active) { toast('Switching to ' + p.name + '…'); A.use(p.id); } }, 'pl' + p.id);
+    if (p.active) r.appendChild(h(`<span class="on">${ic('check_circle')}</span>`));
+    var del = h(`<a class="ia f dim" tabindex="0" aria-label="${esc('Remove ' + p.name)}">${ic('delete')}</a>`);
+    act(del, twice(del, x => { del.setAttribute('aria-label', x || 'Remove ' + p.name); if (x) toast(x); }, 'Press again to remove ' + p.name,
+      () => A.remove(p.id).then(() => goTab('settings'))));
+    r.parentNode.appendChild(del);
+    A.info(p.id).then(u => {
+      if (!u || !r.isConnected) return;
+      $('.bm', r).textContent = dot([p.active ? 'Playing' : p.host, u.status && u.status !== 'Active' ? u.status : '', +u.exp_date ? 'Expires ' + day(+u.exp_date) : '']);
+    });
+  });
+  var form = h(`<form class="sform hidden" autocomplete="on">
+    <input class="field f nr" name="host" placeholder="Server URL or M3U link" autocapitalize="off" spellcheck="false" inputmode="url">
+    <input class="field f nr" name="user" placeholder="Username" autocomplete="username" autocapitalize="off" spellcheck="false">
+    <input class="field f nr" name="pass" placeholder="Password" type="password" autocomplete="current-password">
+    <div class="btnrow"><a class="pb primary f" tabindex="0">${ic('add')}<span>Add playlist</span></a><span class="err bm muted" aria-live="polite"></span></div></form>`);
+  var submit = () => A.add(form.host.value, form.user.value, form.pass.value, x => { $('.err', form).textContent = x; }).then(ok => { if (ok) location.reload(); });
+  act($('.pb', form), submit);
+  $$('input', form).forEach(i => i.addEventListener('keydown', e => { if (e.keyCode === 13) { e.preventDefault(); submit(); } }));
+  form.onsubmit = e => { e.preventDefault(); submit(); };
+  row(g, 'add', 'Add playlist', '', () => { form.classList.toggle('hidden'); if (!form.classList.contains('hidden')) focus(form.host); });
+  g.appendChild(form);
+
+  // Companion: one Continue Watching with the app on a PC or phone (the app shows its code in Settings > Companion).
+  var cg = group('COMPANION'), pr = A.paired();
+  if (pr) {
+    var un = row(cg, 'link', 'Paired with ' + (pr.label || pr.device_id), 'Continue Watching is shared', null);
+    var unb = h('<a class="ia f dim" tabindex="0" aria-label="Unpair">' + ic('close') + '</a>');
+    act(unb, twice(unb, x => { if (x) toast(x); }, 'Press again to unpair', () => A.unpair().then(() => goTab('settings'))));
+    un.parentNode.appendChild(unb);
+  } else {
+    var pf = h(`<div class="sform"><div class="btnrow"><input class="field f nr" placeholder="The app's device code" autocapitalize="characters" spellcheck="false" maxlength="12">
+      <a class="pb f" tabindex="0">${ic('link')}<span>Pair</span></a></div><span class="err bm muted" aria-live="polite"></span></div>`);
+    var pair = () => { $('.err', pf).textContent = 'Pairing…'; A.pair($('input', pf).value).then(r => { if (!r.companion) $('.err', pf).textContent = r.error || "Couldn't pair"; else { toast('Paired'); goTab('settings'); } }); };
+    act($('.pb', pf), pair);
+    $('input', pf).addEventListener('keydown', e => { if (e.keyCode === 13) { e.preventDefault(); pair(); } });
+    row(cg, 'link', 'Pair with the app', 'Continue Watching on both', null);
+    cg.appendChild(pf);
+  }
+
+  var d = A.device(), dg = group('THIS BROWSER');
+  var code = row(dg, 'live_tv', A.code(), d && d.expires_at ? 'Activation expires ' + day(Date.parse(d.expires_at) / 1000) : 'Device code');
+  code.classList.add('code');
+  row(dg, 'refresh', 'Refresh lists', '', () => A.refresh());
+  var out = row(dg, 'logout', 'Sign out', 'Removes your playlists and history from this browser', null);
+  out.classList.add('f', 'l1', 'danger'); out.tabIndex = 0;
+  act(out, twice(out, x => { $('.tm', out).textContent = x || 'Sign out'; }, 'Press again to sign out', () => A.signOut()));
+  restore();
+}
+
 /* ------------------------------------------------------------ Search (VodScreens.kt SearchScreen) */
 var lastQuery = '';
 function viewSearch(v) {
@@ -1036,7 +1204,9 @@ function viewSearch(v) {
     if (r.channels.length) { sec('Channels'); r.channels.forEach((c, i) => row(c.name, 'Live', c.logo, () => playLive(r.channels, i), 'sc' + c.id)); }
     if (movies.length) { sec('Movies'); movies.forEach(m => row(m.name, m.year || 'Movie', m.poster, () => openMovie(m), 'sm' + m.id)); }
     if (series.length) { sec('Series'); series.forEach(s => row(s.name, s.year || 'Series', s.poster, () => openSeries(s), 'ss' + s.id)); }
-    if (q.length >= 2 && !r.channels.length && !movies.length && !series.length) res.appendChild(Object.assign(h('<div class="muted"></div>'), { textContent: `No results for “${q}”` }));
+    var anime = x.anime || [];
+    if (anime.length) { sec('Anime'); anime.forEach(s => row(s.name, s.year || 'Anime', s.poster, () => openAnime(s), 'sa' + s.id)); }
+    if (q.length >= 2 && !r.channels.length && !movies.length && !series.length && !anime.length) res.appendChild(Object.assign(h('<div class="muted"></div>'), { textContent: `No results for “${q}”` }));
     restore();
   };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 200); });
@@ -1090,7 +1260,7 @@ function toInline() {
 }
 function toFull() { inline = false; player.classList.remove('inline'); player.removeAttribute('style'); replay(player); goFull(); showOsd(); focus($('#osd .f')); }
 
-var fsAuto = true;
+var fsAuto = true, isTvBrowser = /Tizen|Web0S|webOS|SMART-TV|SmartTV|NetCast|BRAVIA|AFT/i.test(navigator.userAgent);
 function isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
 function goFull() {
   if (!fsAuto || isFull()) return;
@@ -1107,8 +1277,9 @@ function fsButton() { return act(h(`<a class="btn f fsbtn" tabindex="0">${isFull
 video.addEventListener('playing', () => { $('#loading').classList.add('out'); });
 
 function startHls(url) {
-  if (video.canPlayType('application/vnd.apple.mpegurl') && !window.MediaSource) { video.src = url; video.play(); return; }
-  loadScript('/play/hls.js', err => {
+  // Safari's own HLS player first (needs no CORS, plays HEVC/Dolby audio); hls.js elsewhere.
+  if (video.canPlayType('application/vnd.apple.mpegurl') && (!window.MediaSource || /Apple/.test(navigator.vendor || ''))) { video.src = url; var p0 = video.play(); if (p0 && p0.catch) p0.catch(() => {}); return; }
+  loadScript(PLAY.base + 'hls.js', err => {
     if (err || !window.Hls || !Hls.isSupported()) { video.src = url; video.play(); return; }
     engine = new Hls({ maxBufferLength: 12, backBufferLength: 10 });
     engine.on(Hls.Events.ERROR, (e, d) => { if (!d.fatal) return; if (vodItem) return vodFailed(); var c = live && live.list[live.i]; teardown(); if (c) PLAY.liveError(c.id).then(toast); });
@@ -1125,7 +1296,7 @@ function startLive(c) {
   startLive.timer = setTimeout(() => { if (live && live.list[live.i] === c && video.readyState < 3) { teardown(); PLAY.liveError(c.id).then(toast); } }, 20000);
   // A browser with its own HLS player plays the provider's stream without CORS, so it goes first (web).
   // If that player fails (it can't read this stream), mpegts.js / hls.js get their turn.
-  var mse = () => loadScript('/play/mpegts.js', err => {
+  var mse = () => loadScript(PLAY.base + 'mpegts.js', err => {
     if (err || !window.mpegts || !mpegts.isSupported()) return startHls(m3u8);
     engine = mpegts.createPlayer({ type: 'mpegts', isLive: true, url: ts },
       { enableStashBuffer: false, enableWorker: true, lazyLoad: false, liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 4, liveBufferLatencyMinRemain: 1, autoCleanupSourceBuffer: true });
@@ -1181,9 +1352,29 @@ function playSrc(i, fromMs) {
   video.addEventListener('loadedmetadata', seek);
   // No picture in 25 s counts as a failure too (a host that never answers).
   stallTimer = setTimeout(() => { if (my === attempt && srcs && srcs.playing !== my) vodFailed(); }, 25000);
-  if (!s) video.src = PLAY.vod(vodItem.kind, vodItem.id, vodItem.ext);
+  if (!s) playFile(PLAY.vod(vodItem.kind, vodItem.id, vodItem.ext), undefined, my);
   else if (s.hls) startHls(s.url);
-  else video.src = s.url;
+  else playFile(s.url, s.mkv, my);
+}
+// MKV goes through mkv.js, which repackages it in the page for the video (Safari can't open MKV; Chrome can't play its
+// Dolby audio). mkv undefined: the file's first bytes decide (a host that doesn't let this page read it plays plain).
+// TV browsers play MKV themselves.
+var REMUX = !isTvBrowser && !!(window.ManagedMediaSource || window.MediaSource);
+function playFile(url, mkv, my) {
+  if (!REMUX || mkv === false) { video.src = url; return; }
+  (mkv ? Promise.resolve(true) : isMkv(url)).then(m => {
+    if (my !== attempt) return;
+    if (!m) { video.src = url; return; }
+    loadScript(PLAY.base + 'mkv.js', err => {
+      if (my !== attempt) return;
+      if (err || !window.MkvPlayer) return vodFailed();
+      engine = MkvPlayer(video, url, () => { if (my === attempt) vodFailed(); });
+    });
+  });
+}
+function isMkv(url) {
+  return fetch(url, { headers: { Range: 'bytes=0-3' } }).then(r => r.arrayBuffer())
+    .then(b => { var a = new Uint8Array(b); return a[0] === 0x1A && a[1] === 0x45 && a[2] === 0xDF && a[3] === 0xA3; }).catch(() => false);
 }
 // Auto: the best found source first, like the app; the provider's copy is just another source, tried last.
 function playTop(s, at) {
@@ -1211,7 +1402,7 @@ function vodFailed() {
     if (my !== attempt || srcs !== s) return;
     if (s.at + 1 < l.length && !(s.at === -1 && s.last)) return playSrc(s.at + 1, at);
     if (!s.ext && s.at !== -1) { s.last = true; return playSrc(-1, at); }
-    toast(l.length ? 'None of the sources play on this TV' : 'No other source for this title');
+    toast(l.length ? 'None of the sources play here' : 'No other source for this title');
     closePlayer(true);
   });
 }
@@ -1351,7 +1542,7 @@ function showOsd() {
       $('.seek i', o).style.width = Math.min(100, Math.max(0, (now - e[0].start) / (e[0].end - e[0].start) * 100)) + '%';
     });
     var b = $('.btns', o);
-    if (0) b.appendChild(act(h('<a class="btn primary f" tabindex="0">Record on PC</a>'), () => api('record?id=' + enc(c.id)).then(r => {
+    if (PLAY.record) b.appendChild(act(h('<a class="btn primary f" tabindex="0">Record on PC</a>'), () => api('record?id=' + enc(c.id)).then(r => {
       toast(r.error ? r.error : `Recording "${r.title}" on the PC until ${clock(r.until)}`);
     })));
     b.appendChild(act(h('<a class="btn f" tabindex="0">Favorite</a>'), () => api('favorite?kind=live&id=' + enc(c.id)).then(r => toast(r.on ? 'Added to favorites' : 'Removed from favorites'))));
@@ -1458,15 +1649,18 @@ document.addEventListener('keydown', e => {
 $$('#nav .tab').forEach(n => act(n, () => { if (cur.tab !== n.dataset.view || stack.length) goTab(n.dataset.view); }));
 var searchBtn = $('#nav [data-view="search"]');
 searchBtn.innerHTML = ic('search');
-act(searchBtn, () => { if (cur.tab !== 'search') goTab('search'); setTimeout(() => focus($('.view:not(.leave) input', main)), 60); });
+// Focus the box inside the tap itself: Safari opens the keyboard only then (not from a timer).
+act(searchBtn, () => { if (cur.tab !== 'search') goTab('search'); focus($('.view:not(.leave) input', main)); });
+var setBtn = $('#nav [data-view="settings"]');
+if (window.ACCOUNT) { setBtn.innerHTML = ic('settings'); act(setBtn, () => goTab('settings')); }
+else setBtn.remove(); // the PC's page: the app's own Settings has all this
 var fsnav = $('#fsnav');
 var paintFs = () => { fsnav.innerHTML = ic(isFull() ? 'fullscreen_exit' : 'fullscreen'); fsnav.setAttribute('aria-label', isFull() ? 'Exit full screen' : 'Full screen'); };
 paintFs();
 act(fsnav, toggleFull);
 // TV browsers keep their address bar until the page asks for full screen, which they only allow from a
 // key press or click: ask on the first one (and when playback starts) unless it was turned off here.
-document.addEventListener('keydown', goFull, true);
-document.addEventListener('click', goFull, true);
+if (isTvBrowser) { document.addEventListener('keydown', goFull, true); document.addEventListener('click', goFull, true); }
 ['fullscreenchange', 'webkitfullscreenchange'].forEach(e => document.addEventListener(e, () => {
   paintFs();
   var b = $('#osd .fsbtn'); if (b) b.textContent = isFull() ? 'Exit full screen' : 'Full screen';

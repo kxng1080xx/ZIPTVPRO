@@ -209,7 +209,8 @@ const SITES = {
       { Referer: 'https://vidlink.pro/', Origin: 'https://vidlink.pro' });
     const st = (d && d.stream) || {}, out = [];
     if (st.playlist) out.push({ url: st.playlist, height: 0, hls: true });
-    for (const [k, v] of Object.entries(st.qualities || {})) if (v && v.url) out.push({ url: v.url, height: qualityNum(k + 'p') || parseInt(k, 10) || 0, hls: !/\.mp4(\?|$)/i.test(v.url) });
+    // requiresProxy: its CDN wants its own Referer and refuses Cloudflare (427), so no browser can play it.
+    for (const [k, v] of Object.entries(st.qualities || {})) if (v && v.url && !v.requiresProxy) out.push({ url: v.url, height: qualityNum(k + 'p') || parseInt(k, 10) || 0, hls: !/\.mp4(\?|$)/i.test(v.url) });
     return out.map(l => ({ ...l, title: 'English Vidlink', label: [l.height ? l.height + 'p' : 'Auto', 'Vidlink', 'English'].join(' · ') }));
   },
   async vidnest(ctx, r) {
