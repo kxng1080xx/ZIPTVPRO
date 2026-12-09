@@ -23,6 +23,8 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import com.ziptv.app.StartupScreen
 import java.io.File
 
 /** Escape-to-go-back: the topmost enabled handler wins, like Android's back stack. */
@@ -31,7 +33,8 @@ private val backHandlers = mutableStateListOf<Pair<() -> Boolean, () -> Unit>>()
 class DesktopPlatform : Platform {
     override val device = DeviceClass.Desktop
     override val cloudPlatform = "pc"
-    override val appVersion = "10.1.0"
+    // Installed app: the installer's version (packageVersion = ziptv.version), so it can't go stale like 10.2.1/10.2.2 did.
+    override val appVersion = System.getProperty("jpackage.app-version") ?: "dev"
     override val dataDir: String = File(System.getProperty("user.home"), ".ziptv10").apply { mkdirs() }.path
     override val tunnel = CloudflaredTunnel(File(dataDir, "bin"))
     override fun logoIndexJson(): String? =
@@ -59,8 +62,51 @@ class DesktopPlatform : Platform {
             else com.sun.jna.platform.win32.Advapi32Util.registryDeleteValue(hk, runKey, "ZIPTV Pro")
         }
     }
+    override val ownPipWindow = true
+    /** Any attached monitor at 3840 px or more (physical pixels, whatever the Windows scaling). */
+    override val screen4k: Boolean by lazy {
+        runCatching { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.any { it.displayMode.width >= 3840 } }.getOrDefault(false)
+    }
+
+    // Auto-update: download the installer here, then close, install with just a progress bar
+    // (per-user MSI: no admin prompt) and reopen. Installed app only.
+    override val inAppUpdate = System.getProperty("jpackage.app-path") != null
+    override fun downloadAndInstall(url: String, progress: (Float) -> Unit): String? = runCatching {
+        val app = System.getProperty("jpackage.app-path") ?: return "Updates install from the installed app"
+        val dir = File(System.getProperty("java.io.tmpdir"), "ziptv-update").apply { mkdirs() }
+        val exe = File(dir, "ZIPTV-Pro-setup.exe")
+        val c = java.net.URI(url).toURL().openConnection().apply { connectTimeout = 15_000; readTimeout = 30_000 }
+        val total = c.contentLengthLong
+        c.getInputStream().use { inp ->
+            exe.outputStream().use { out ->
+                val buf = ByteArray(1 shl 16); var n = 0L
+                while (true) {
+                    val r = inp.read(buf); if (r < 0) break
+                    out.write(buf, 0, r); n += r
+                    if (total > 0) progress(n.toFloat() / total)
+                }
+            }
+        }
+        if (total > 0 && exe.length() != total) return "The download was cut off. Try again"
+        // Waits for us to exit (files in use), installs (/passive: progress bar, no clicks), reopens the app.
+        val script = File(dir, "update.cmd")
+        // Waits for this process to be gone, not a fixed delay: releasing the player can take seconds, and an
+        // installer started while our files are still in use fails.
+        val pid = ProcessHandle.current().pid()
+        script.writeText("@echo off\r\n:wait\r\ntasklist /FI \"PID eq $pid\" /NH | %SystemRoot%\\System32\\find.exe /I \".exe\" >nul\r\n" +
+            "if not errorlevel 1 (ping -n 2 127.0.0.1 >nul & goto wait)\r\n" +
+            "start \"\" /wait \"${exe.path}\" /passive\r\nstart \"\" \"$app\"\r\nexit\r\n") // `start x.cmd` runs it under cmd /k: without exit the window stays open
+        ProcessBuilder("cmd", "/c", "start", "", "/min", script.path).start()
+        quitApp.value = true
+        null
+    }.getOrElse { "Couldn't download the update: ${it.message}" }
+
     override fun openUrl(url: String): Boolean =
         runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)) }.isSuccess
+
+    @Composable
+    override fun WebPage(tab: com.ziptv.core.WebTab, adblock: com.ziptv.core.AdBlock, blockAds: Boolean, controls: com.ziptv.app.WebControls,
+        modifier: androidx.compose.ui.Modifier) = WebView2Page(dataDir, tab, adblock, blockAds, controls, modifier)
 
     @Composable
     override fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
@@ -93,10 +139,16 @@ private fun claimSingleInstance(): Boolean {
     return true
 }
 
+/** Set by the updater: close so the installer can replace the app's files. */
+private val quitApp = MutableStateFlow(false)
+
 fun main(args: Array<String>) {
     if (!claimSingleInstance()) return
     Thread(::removeV9, "remove-v9").apply { isDaemon = true }.start()
-    app(minimized = "--minimized" in args)
+    // Built off the UI thread (VLC, core, saved state: ~0.6 s) while Compose sets up the window.
+    val model = java.util.concurrent.CompletableFuture.supplyAsync { AppModel(DesktopPlatform(), MainScope()) }
+    app(minimized = "--minimized" in args, model)
+    kotlin.system.exitProcess(0) // web tabs' WebView2 threads would otherwise keep the process alive
 }
 
 /**
@@ -121,30 +173,76 @@ private fun removeV9() {
     runCatching { marker.parentFile.mkdirs(); marker.writeText("done") }
 }
 
-private fun app(minimized: Boolean) = application {
-    val model = remember { AppModel(DesktopPlatform(), MainScope()).also { it.start() } }
+private fun app(minimized: Boolean, pending: java.util.concurrent.CompletableFuture<AppModel>) = application(exitProcessOnExit = false) {
+    var ready by remember { androidx.compose.runtime.mutableStateOf<AppModel?>(null) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        ready = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { pending.get() }.also { it.start() }
+    }
     val windowState = rememberWindowState(width = 1440.dp, height = 900.dp)
+    // Keyboard = remote: arrow keys nobody used move focus (Android does this for the D-pad; the desktop
+    // doesn't). Window level, so it also works while nothing has focus yet (then the first item gets it).
+    val focus = remember { arrayOfNulls<androidx.compose.ui.focus.FocusManager>(1) }
     androidx.compose.runtime.LaunchedEffect(Unit) { if (minimized) windowState.isMinimized = true }
     Window(
-        onCloseRequest = { model.player.release(); exitApplication() },
+        onCloseRequest = { ready?.player?.release(); exitApplication() },
         title = "ZIPTV Pro",
         state = windowState,
         onPreviewKeyEvent = { e ->
-            if (e.type == KeyEventType.KeyDown && e.key == Key.Escape) {
-                backHandlers.lastOrNull { it.first() }?.second?.invoke()?.let { true } ?: false
+            // Escape = Back once: act on key-down and swallow the key-up too, or a menu would handle it a second time.
+            if (e.key == Key.Escape) {
+                val handler = backHandlers.lastOrNull { it.first() }
+                if (handler != null && e.type == KeyEventType.KeyDown) handler.second()
+                handler != null
             } else false
         },
+        onKeyEvent = { e ->
+            val dir = when (e.key) {
+                Key.DirectionUp -> androidx.compose.ui.focus.FocusDirection.Up
+                Key.DirectionDown -> androidx.compose.ui.focus.FocusDirection.Down
+                Key.DirectionLeft -> androidx.compose.ui.focus.FocusDirection.Left
+                Key.DirectionRight -> androidx.compose.ui.focus.FocusDirection.Right
+                else -> null
+            }
+            val fm = focus[0]
+            if (e.type != KeyEventType.KeyDown || dir == null || fm == null) false
+            else { fm.moveFocus(dir) || fm.moveFocus(androidx.compose.ui.focus.FocusDirection.Next); true }
+        },
     ) {
+        focus[0] = androidx.compose.ui.platform.LocalFocusManager.current
+        val model = ready ?: return@Window StartupScreen(DeviceClass.Desktop)
         val full by wantFullscreen.collectAsState()
         // Real fullscreen the way browsers do it on Windows: drop the caption/frame style,
         // cover the whole monitor (taskbar included), restore both on exit. Compose's
         // WindowPlacement.Fullscreen and AWT exclusive mode both left the title bar.
-        androidx.compose.runtime.LaunchedEffect(full) { WindowsFullscreen.set(window, full) }
+        // Never resize a minimized window: coming back from PiP asks for fullscreen while the window is
+        // still being restored, and Skia's Direct3D surface crashed (null deref) rebuilding mid-restore.
+        androidx.compose.runtime.LaunchedEffect(full, windowState.isMinimized) {
+            if (windowState.isMinimized) return@LaunchedEffect
+            var waited = 0
+            while (waited < 1000 && !(window.isShowing && (window.extendedState and java.awt.Frame.ICONIFIED) == 0)) {
+                kotlinx.coroutines.delay(25); waited += 25
+            }
+            kotlinx.coroutines.delay(100) // let the restore's own layout pass finish first
+            WindowsFullscreen.set(window, full)
+        }
+        val quit by quitApp.collectAsState()
+        androidx.compose.runtime.LaunchedEffect(quit) { if (quit) { model.player.release(); exitApplication() } }
+        // PiP: the button minimizes this window and opens the floating one; minimizing while something
+        // plays does the same (like leaving a video app on a phone); bringing this window back ends it.
+        androidx.compose.runtime.LaunchedEffect(model.pip) { if (model.pip) windowState.isMinimized = true }
+        androidx.compose.runtime.LaunchedEffect(windowState.isMinimized) {
+            if (windowState.isMinimized && model.nowPlaying != null && !model.pip) { model.fullscreen = false; model.pip = true }
+            else if (!windowState.isMinimized && model.pip) model.pip = false
+        }
         val poke by bringToFront.collectAsState()
         androidx.compose.runtime.LaunchedEffect(poke) {
             if (poke > 0) { windowState.isMinimized = false; window.toFront(); window.requestFocus() }
         }
         App(model)
+    }
+    val model = ready ?: return@application
+    if (model.pip && model.nowPlaying != null) PipWindow(model) {
+        model.pip = false; model.fullscreen = true; windowState.isMinimized = false; bringToFront.value++
     }
 }
 

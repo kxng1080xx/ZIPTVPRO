@@ -56,7 +56,11 @@ fn kind_key(k: ContentKind) -> &'static str {
 }
 
 const RECENT_MAX: usize = 30;
-const PROGRESS_MAX: usize = 60;
+const PROGRESS_MAX: usize = 300; // watched episodes stay too
+
+fn finished(p: &WatchProgress) -> bool {
+    p.duration_ms > 0 && p.position_ms * 100 >= p.duration_ms * 95
+}
 
 #[derive(uniffi::Object)]
 pub struct UserStore {
@@ -114,13 +118,13 @@ impl UserStore {
         self.data.read().unwrap().recent.clone()
     }
 
-    /// Saves a resume point. Finished items (>= 95%) drop off Continue Watching.
+    /// Saves a resume point. Finished items (>= 95%) drop off Continue Watching; a finished movie is
+    /// forgotten, a finished episode is kept so its season shows it as Watched and Play moves on.
     pub fn set_progress(&self, p: WatchProgress) {
         {
             let mut d = self.data.write().unwrap();
             d.progress.retain(|x| x.key != p.key);
-            let finished = p.duration_ms > 0 && p.position_ms * 100 >= p.duration_ms * 95;
-            if !finished {
+            if !(finished(&p) && p.kind == ContentKind::Movie) {
                 d.progress.insert(0, p);
                 d.progress.truncate(PROGRESS_MAX);
             }
@@ -138,8 +142,14 @@ impl UserStore {
     }
 
     /// Movies/episodes started but not finished, newest first.
+    /// One card per show: progress is newest-first, so the first episode seen per series wins.
     pub fn continue_watching(&self) -> Vec<WatchProgress> {
-        self.data.read().unwrap().progress.iter().filter(|p| p.kind != ContentKind::Live).cloned().collect()
+        let mut seen = std::collections::HashSet::new();
+        self.data.read().unwrap().progress.iter()
+            .filter(|p| p.kind != ContentKind::Live)
+            .filter(|p| p.series_id.as_ref().map_or(true, |s| seen.insert(s.clone())))
+            .filter(|p| !finished(p))
+            .cloned().collect()
     }
 
     pub fn add_reminder(&self, r: Reminder) {
@@ -249,6 +259,17 @@ mod tests {
         s.set_progress(mk("live:3", ContentKind::Live, 0, 0));
         let cw: Vec<String> = s.continue_watching().into_iter().map(|p| p.key).collect();
         assert_eq!(cw, vec!["movie:1"]);
+        // Two episodes of one show: only the newest gets a card.
+        s.set_progress(WatchProgress { series_id: Some("9".into()), ..mk("episode:1", ContentKind::Series, 1_000, 100_000) });
+        s.set_progress(WatchProgress { series_id: Some("9".into()), ..mk("episode:2", ContentKind::Series, 1_000, 100_000) });
+        let cw: Vec<String> = s.continue_watching().into_iter().map(|p| p.key).collect();
+        assert_eq!(cw, vec!["episode:2", "movie:1"]);
+        // The newest episode watched to the end: the show leaves Continue Watching, the episode stays as watched.
+        s.set_progress(WatchProgress { series_id: Some("9".into()), ..mk("episode:2", ContentKind::Series, 100_000, 100_000) });
+        let cw: Vec<String> = s.continue_watching().into_iter().map(|p| p.key).collect();
+        assert_eq!(cw, vec!["movie:1"]);
+        assert!(s.progress("episode:2".into()).is_some());
+        assert!(s.progress("movie:2".into()).is_none());
     }
 
     #[test]

@@ -5,8 +5,299 @@
 //! Both proxies are pull-based `Read`s: the HTTP server reads them into the TV's socket,
 //! so a slow TV naturally slows the upstream (backpressure) and a dropped TV ends it.
 
+use std::collections::VecDeque;
 use std::io::{self, Read};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+// ---------------------------------------------------------------- throughput meter & probing
+
+struct Sample {
+    at: Instant,
+    bytes: u64,
+    micros: u64,
+}
+
+struct MeterState {
+    samples: VecDeque<Sample>,
+    last_bps: u64,
+    last_at: Option<Instant>,
+}
+
+static METER: Mutex<MeterState> = Mutex::new(MeterState {
+    samples: VecDeque::new(),
+    last_bps: 0,
+    last_at: None,
+});
+
+const WINDOW: Duration = Duration::from_secs(5);
+const STALE_AFTER: Duration = Duration::from_secs(25);
+
+/// Records an active upstream network read burst (ignores tiny reads and zero-time cache hits).
+pub fn record_transfer(bytes: u64, elapsed: Duration) {
+    let micros = elapsed.as_micros() as u64;
+    if bytes < 32 * 1024 || micros < 2_000 {
+        return;
+    }
+    let now = Instant::now();
+    if let Ok(mut m) = METER.lock() {
+        while m.samples.front().is_some_and(|s| now.saturating_duration_since(s.at) > WINDOW) {
+            m.samples.pop_front();
+        }
+        m.samples.push_back(Sample { at: now, bytes, micros });
+        let total_bytes: u64 = m.samples.iter().map(|s| s.bytes).sum();
+        let total_micros: u64 = m.samples.iter().map(|s| s.micros).sum();
+        if total_micros > 0 {
+            m.last_bps = total_bytes.saturating_mul(8_000_000) / total_micros;
+            m.last_at = Some(now);
+        }
+    }
+}
+
+/// Rolling upstream download throughput in bits/sec (0 = nothing measured recently).
+pub fn current_throughput_bps() -> u64 {
+    let now = Instant::now();
+    let Ok(mut m) = METER.lock() else { return 0 };
+    while m.samples.front().is_some_and(|s| now.saturating_duration_since(s.at) > WINDOW) {
+        m.samples.pop_front();
+    }
+    let total_bytes: u64 = m.samples.iter().map(|s| s.bytes).sum();
+    let total_micros: u64 = m.samples.iter().map(|s| s.micros).sum();
+    if total_micros >= 20_000 && total_bytes >= 32 * 1024 {
+        let bps = total_bytes.saturating_mul(8_000_000) / total_micros;
+        m.last_bps = bps;
+        m.last_at = Some(now);
+        return bps;
+    }
+    // Between VLC buffer refills there are brief idle gaps; keep the last reading until it goes stale.
+    if m.last_at.is_some_and(|t| now.saturating_duration_since(t) <= STALE_AFTER) {
+        m.last_bps
+    } else {
+        0
+    }
+}
+
+/// Wraps an upstream reader (such as an HLS segment) so active download bursts feed [METER].
+pub struct MeasuredRead<R: Read> {
+    inner: R,
+    burst_start: Option<Instant>,
+    last_end: Option<Instant>,
+    burst_bytes: u64,
+}
+
+impl<R: Read> MeasuredRead<R> {
+    pub fn new(inner: R) -> Self {
+        Self { inner, burst_start: None, last_end: None, burst_bytes: 0 }
+    }
+
+    fn flush(&mut self) {
+        if let (Some(start), Some(end)) = (self.burst_start.take(), self.last_end.take()) {
+            record_transfer(self.burst_bytes, end.saturating_duration_since(start));
+        }
+        self.burst_bytes = 0;
+    }
+}
+
+impl<R: Read> Read for MeasuredRead<R> {
+    fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+        let now = Instant::now();
+        if self.last_end.is_some_and(|t| now.saturating_duration_since(t) > Duration::from_millis(80)) {
+            self.flush();
+        }
+        if self.burst_start.is_none() {
+            self.burst_start = Some(now);
+        }
+        let n = self.inner.read(dst)?;
+        let end = Instant::now();
+        if n == 0 {
+            self.flush();
+            return Ok(0);
+        }
+        self.burst_bytes += n as u64;
+        self.last_end = Some(end);
+        if let Some(start) = self.burst_start {
+            let elapsed = end.saturating_duration_since(start);
+            if elapsed >= Duration::from_millis(250) && self.burst_bytes >= 64 * 1024 {
+                record_transfer(self.burst_bytes, elapsed);
+                self.burst_start = Some(end);
+                self.burst_bytes = 0;
+            }
+        }
+        Ok(n)
+    }
+}
+
+impl<R: Read> Drop for MeasuredRead<R> {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
+/// Result of probing a candidate stream URL from the details page or before an ABR upgrade.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct SourceProbe {
+    pub ok: bool,
+    pub bps: u64,
+    pub total_bytes: u64,
+    pub is_hls: bool,
+    pub max_height: u32,
+    pub declared_bps: u64,
+}
+
+/// Fast bounded probe: checks reachability, rejects HTML error pages, extracts file size / HLS variant info,
+/// and measures real host throughput over `probe_bytes`.
+pub fn probe_source_url(url: &str, headers: &[(String, String)], probe_bytes: u32, timeout_ms: u32) -> SourceProbe {
+    let fail = SourceProbe { ok: false, bps: 0, total_bytes: 0, is_hls: false, max_height: 0, declared_bps: 0 };
+    let tmo = Duration::from_millis(timeout_ms.clamp(1_000, 20_000) as u64);
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(tmo)
+        .timeout_read(tmo)
+        .user_agent("VLC/3.0.20")
+        .build();
+    let max_b = probe_bytes.clamp(32 * 1024, 4 * 1024 * 1024) as usize;
+    let looks_hls = url.split('?').next().unwrap_or("").to_ascii_lowercase().ends_with(".m3u8");
+
+    if looks_hls {
+        return probe_hls(&agent, url, headers, max_b).unwrap_or(fail);
+    }
+
+    let start = Instant::now();
+    let Ok(resp) = get_with(&agent, url, Some(format!("bytes=0-{}", max_b - 1)), headers) else { return fail };
+    let ct = resp.header("content-type").unwrap_or("").to_ascii_lowercase();
+    if ct.starts_with("text/html") {
+        return fail;
+    }
+    let total_bytes = resp.header("content-range")
+        .and_then(|cr| cr.rsplit('/').next())
+        .and_then(|t| t.trim().parse::<u64>().ok())
+        .or_else(|| if resp.status() == 200 { resp.header("content-length").and_then(|l| l.parse().ok()) } else { None })
+        .unwrap_or(0);
+
+    let mut reader = resp.into_reader().take(max_b as u64);
+    let mut buf = Vec::with_capacity(max_b.min(256 * 1024));
+    let mut chunk = [0u8; 32 * 1024];
+    let t_body = Instant::now();
+    while buf.len() < max_b {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(_) => break,
+        }
+    }
+    if buf.is_empty() {
+        return fail;
+    }
+    // Extensionless HLS playlist returned by a CDN.
+    if ct.contains("mpegurl") || buf.starts_with(b"#EXTM3U") {
+        let text = String::from_utf8_lossy(&buf);
+        let (max_height, declared_bps) = parse_hls_master(&text);
+        return SourceProbe { ok: true, bps: current_throughput_bps(), total_bytes: 0, is_hls: true, max_height, declared_bps };
+    }
+    // Disguised HTML error page without text/html header.
+    let head_trim = buf.iter().copied().skip_while(|b| b.is_ascii_whitespace()).take(16).collect::<Vec<u8>>();
+    if head_trim.starts_with(b"<!DOCTYPE") || head_trim.starts_with(b"<html") || head_trim.starts_with(b"<HTML") {
+        return fail;
+    }
+    // Include half of connect/TTFB amortised + body transfer time so small probes don't over-report LAN cache bursts,
+    // while body time dominates on 256 KB - 2 MB reads.
+    let elapsed = t_body.elapsed().max(start.elapsed() / 2).max(Duration::from_millis(1));
+    let bps = (buf.len() as u64).saturating_mul(8_000_000) / (elapsed.as_micros() as u64).max(1);
+    if buf.len() >= 64 * 1024 {
+        record_transfer(buf.len() as u64, elapsed);
+    }
+    SourceProbe { ok: true, bps, total_bytes, is_hls: false, max_height: 0, declared_bps: 0 }
+}
+
+fn parse_hls_master(text: &str) -> (u32, u64) {
+    let mut max_h = 0u32;
+    let mut max_bw = 0u64;
+    for line in text.lines() {
+        let l = line.trim();
+        if !l.starts_with("#EXT-X-STREAM-INF:") { continue; }
+        for attr in l["#EXT-X-STREAM-INF:".len()..].split(',') {
+            let attr = attr.trim();
+            if let Some(res) = attr.strip_prefix("RESOLUTION=").or_else(|| attr.strip_prefix("resolution=")) {
+                if let Some((_, h)) = res.split_once('x').or_else(|| res.split_once('X')) {
+                    if let Ok(hv) = h.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u32>() {
+                        max_h = max_h.max(hv);
+                    }
+                }
+            } else if let Some(bw) = attr.strip_prefix("AVERAGE-BANDWIDTH=").or_else(|| attr.strip_prefix("BANDWIDTH=")) {
+                if let Ok(bv) = bw.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u64>() {
+                    max_bw = max_bw.max(bv);
+                }
+            }
+        }
+    }
+    (max_h, max_bw)
+}
+
+fn resolve_hls_ref(base: &str, r: &str) -> String {
+    let r = r.trim();
+    if r.starts_with("http://") || r.starts_with("https://") {
+        return r.to_string();
+    }
+    let origin = base.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
+    if r.starts_with('/') {
+        return format!("{origin}{r}");
+    }
+    let clean = base.split('?').next().unwrap_or(base);
+    let dir = &clean[..clean.rfind('/').map(|i| i + 1).unwrap_or(clean.len())];
+    format!("{dir}{r}")
+}
+
+fn probe_hls(agent: &ureq::Agent, url: &str, headers: &[(String, String)], max_b: usize) -> Option<SourceProbe> {
+    let mut cur = url.to_string();
+    let mut max_height = 0u32;
+    let mut declared_bps = 0u64;
+    for _ in 0..3 {
+        let resp = get_with(agent, &cur, None, headers).ok()?;
+        let final_url = resp.get_url().to_string();
+        let text = resp.into_string().ok()?;
+        if !text.contains("#EXTM3U") { return None; }
+        let (h, bw) = parse_hls_master(&text);
+        max_height = max_height.max(h);
+        declared_bps = declared_bps.max(bw);
+        // Pick the highest-bandwidth variant if this is a master playlist, else the first media segment.
+        let next_line = if text.contains("#EXT-X-STREAM-INF:") {
+            let lines: Vec<&str> = text.lines().map(str::trim).collect();
+            lines.windows(2).filter_map(|w| {
+                if !w[0].starts_with("#EXT-X-STREAM-INF:") || w[1].is_empty() || w[1].starts_with('#') { return None; }
+                let (_, vbw) = parse_hls_master(w[0]);
+                Some((vbw, w[1]))
+            }).max_by_key(|(vbw, _)| *vbw).map(|(_, u)| u)
+        } else {
+            text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))
+        }?;
+        let resolved = resolve_hls_ref(&final_url, next_line);
+        if text.contains("#EXT-X-STREAM-INF:") || resolved.split('?').next().unwrap_or("").to_ascii_lowercase().ends_with(".m3u8") {
+            cur = resolved;
+            continue;
+        }
+        // Measure throughput on the first media segment.
+        let start = Instant::now();
+        let seg = get_with(agent, &resolved, Some(format!("bytes=0-{}", max_b - 1)), headers).ok()?;
+        let mut reader = seg.into_reader().take(max_b as u64);
+        let mut got = 0usize;
+        let mut chunk = [0u8; 32 * 1024];
+        let t_body = Instant::now();
+        while got < max_b {
+            match reader.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => got += n,
+                Err(_) => break,
+            }
+        }
+        if got == 0 { return None; }
+        let elapsed = t_body.elapsed().max(start.elapsed() / 2).max(Duration::from_millis(1));
+        let bps = (got as u64).saturating_mul(8_000_000) / (elapsed.as_micros() as u64).max(1);
+        if got >= 64 * 1024 {
+            record_transfer(got as u64, elapsed);
+        }
+        return Some(SourceProbe { ok: true, bps, total_bytes: 0, is_hls: true, max_height, declared_bps });
+    }
+    Some(SourceProbe { ok: true, bps: 0, total_bytes: 0, is_hls: true, max_height, declared_bps })
+}
 
 /// Samsung advertises exactly these FLAGS; echoing them back is what made it accept streams.
 const FLAGS: &str = "ED100000000000000000000000000000";
@@ -31,7 +322,7 @@ pub fn dlna_profile(live: bool, ext: &str) -> (&'static str, String) {
     (mime, format!("DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS={FLAGS}"))
 }
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     // timeout_read doubles as v9's idle watchdog: a silently black-holed socket errors
     // after 15 s instead of freezing the picture forever.
     ureq::AgentBuilder::new()
@@ -43,7 +334,13 @@ fn agent() -> ureq::Agent {
 
 /// Ok(response) for 200/206, Err(status) otherwise (0 = network error).
 fn get(agent: &ureq::Agent, url: &str, range: Option<String>) -> Result<ureq::Response, u16> {
+    get_with(agent, url, range, &[])
+}
+
+/// `headers`: what a scraped source needs (Referer, Origin, Cookie, a token...); they win over the defaults.
+pub(crate) fn get_with(agent: &ureq::Agent, url: &str, range: Option<String>, headers: &[(String, String)]) -> Result<ureq::Response, u16> {
     let mut r = agent.get(url);
+    for (k, v) in headers { r = r.set(k, v); }
     if let Some(range) = range { r = r.set("Range", &range); }
     match r.call() {
         Ok(resp) if resp.status() == 200 || resp.status() == 206 => Ok(resp),
@@ -60,6 +357,67 @@ pub fn upstream_length(url: &str) -> Option<u64> {
         return Some(total);
     }
     if resp.status() == 200 { resp.header("content-length")?.parse().ok() } else { None }
+}
+
+// ---------------------------------------------------------------- disguised HLS segments
+
+/// Some anime CDNs hide each HLS segment behind an image (a PNG/JPEG/GIF header with the MPEG-TS after it),
+/// which VLC can't read. When a segment starts with an image signature, everything before the first run of
+/// TS packets (0x47 every 188 bytes) is dropped; anything else passes through untouched.
+pub struct TsAlign<R: Read> {
+    inner: R,
+    head: Vec<u8>,
+    pos: usize,
+    ready: bool,
+}
+
+const MAX_PREFIX: usize = 4 << 20;
+
+fn ts_sync(b: &[u8], from: usize) -> Option<usize> {
+    (from..b.len().saturating_sub(376)).find(|&i| b[i] == 0x47 && b[i + 188] == 0x47 && b[i + 376] == 0x47)
+}
+
+fn image_signature(b: &[u8]) -> bool {
+    b.starts_with(&[0x89, b'P', b'N', b'G']) || b.starts_with(&[0xFF, 0xD8]) || b.starts_with(b"GIF8") || b.starts_with(b"BM")
+}
+
+impl<R: Read> TsAlign<R> {
+    pub fn new(inner: R) -> Self { Self { inner, head: Vec::new(), pos: 0, ready: false } }
+
+    fn fill(&mut self, at_least: usize) -> io::Result<bool> {
+        let mut chunk = [0u8; 65536];
+        while self.head.len() < at_least {
+            let n = self.inner.read(&mut chunk)?;
+            if n == 0 { return Ok(false); }
+            self.head.extend_from_slice(&chunk[..n]);
+        }
+        Ok(true)
+    }
+
+    fn align(&mut self) -> io::Result<()> {
+        self.ready = true;
+        self.fill(377)?;
+        if !image_signature(&self.head) { return Ok(()); }
+        let mut from = 0;
+        loop {
+            if let Some(i) = ts_sync(&self.head, from) { self.pos = i; return Ok(()); }
+            from = self.head.len().saturating_sub(376);
+            if self.head.len() >= MAX_PREFIX || !self.fill(self.head.len() + 65536)? { return Ok(()); } // not TS after all: as is
+        }
+    }
+}
+
+impl<R: Read> Read for TsAlign<R> {
+    fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+        if !self.ready { self.align()?; }
+        if self.pos < self.head.len() {
+            let n = dst.len().min(self.head.len() - self.pos);
+            dst[..n].copy_from_slice(&self.head[self.pos..self.pos + n]);
+            self.pos += n;
+            return Ok(n);
+        }
+        self.inner.read(dst)
+    }
 }
 
 // ---------------------------------------------------------------- live (PTS splice)
@@ -188,6 +546,7 @@ pub struct VodHead {
     pub status: u16,
     pub content_range: Option<String>,
     pub content_length: Option<u64>,
+    pub content_type: Option<String>,
 }
 
 /// Movie/episode file that survives provider session cuts: on a drop it reconnects with
@@ -202,24 +561,30 @@ pub struct VodReader {
     skip: u64,
     fails: u32,
     session: u64,
+    headers: Vec<(String, String)>,
 }
 
 impl VodReader {
     /// `range`: the TV's Range header. Only open-ended "bytes=N-" gets resume accounting.
     pub fn open(url: String, range: Option<&str>) -> Result<(Self, VodHead), u16> {
+        Self::open_with(url, range, vec![])
+    }
+
+    /// Same, sending `headers` on every (re)connect.
+    pub fn open_with(url: String, range: Option<&str>, headers: Vec<(String, String)>) -> Result<(Self, VodHead), u16> {
         let agent = agent();
         let base = range.and_then(|r| r.strip_prefix("bytes=")).and_then(|r| r.strip_suffix('-')).and_then(|n| n.parse().ok());
         // Bounded/suffix ranges: one-shot passthrough (no resume).
-        let resp = get(&agent, &url, range.map(str::to_string))?;
+        let resp = get_with(&agent, &url, range.map(str::to_string), &headers)?;
         let content_range = resp.header("content-range").map(str::to_string);
         let content_length = resp.header("content-length").and_then(|l| l.parse().ok());
         let total = content_range.as_deref().and_then(|cr| cr.rsplit('/').next()).and_then(|t| t.trim().parse().ok())
             .or(if resp.status() == 200 { content_length } else { None });
-        let head = VodHead { status: resp.status(), content_range, content_length };
+        let head = VodHead { status: resp.status(), content_range, content_length, content_type: resp.header("content-type").map(str::to_string) };
         let resumable = range.is_none() || base.is_some();
         Ok((Self {
             agent, url, up: Some(Box::new(resp.into_reader())), base: base.unwrap_or(0), sent: 0,
-            total: if resumable { total } else { None }, skip: 0, fails: 0, session: 0,
+            total: if resumable { total } else { None }, skip: 0, fails: 0, session: 0, headers,
         }, head))
     }
 
@@ -235,7 +600,7 @@ impl VodReader {
             }
             self.session = 0;
             let at = self.base + self.sent;
-            match get(&self.agent, &self.url, Some(format!("bytes={at}-"))) {
+            match get_with(&self.agent, &self.url, Some(format!("bytes={at}-")), &self.headers) {
                 Ok(resp) => {
                     let start = if resp.status() == 206 {
                         resp.header("content-range").and_then(|cr| cr.strip_prefix("bytes "))
@@ -341,6 +706,25 @@ mod tests {
     }
 
     /// Provider cuts the file after 10 bytes; the reader resumes with a Range at byte 10.
+    #[test]
+    fn disguised_segments_lose_their_image_header() {
+        let mut ts = Vec::new();
+        for i in 0..5u8 { let mut p = vec![0u8; 188]; p[0] = 0x47; p[1] = i; ts.extend(p); }
+        let mut png = vec![0x89, b'P', b'N', b'G', 13, 10, 26, 10];
+        png.extend(vec![0x47u8; 3]); // a stray sync byte inside the image must not fool it
+        png.extend(vec![7u8; 5000]);
+        let mut out = Vec::new();
+        TsAlign::new(io::Cursor::new([png, ts.clone()].concat())).read_to_end(&mut out).unwrap();
+        assert_eq!(out, ts);
+        // Plain TS (and anything that isn't an image) passes through as is.
+        let mut same = Vec::new();
+        TsAlign::new(io::Cursor::new(ts.clone())).read_to_end(&mut same).unwrap();
+        assert_eq!(same, ts);
+        let mut short = Vec::new();
+        TsAlign::new(io::Cursor::new(b"0123456789abcdef".to_vec())).read_to_end(&mut short).unwrap();
+        assert_eq!(short, b"0123456789abcdef");
+    }
+
     #[test]
     fn vod_resumes_at_byte_offset() {
         let file: Vec<u8> = (0..30u8).collect();

@@ -18,13 +18,27 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.lifecycle.lifecycleScope
 import com.ziptv.app.App
+import com.ziptv.app.CrashLog
 import com.ziptv.app.AppModel
 import com.ziptv.app.DeviceClass
+import kotlinx.coroutines.launch
 import com.ziptv.app.Platform
 import com.ziptv.app.VideoPlayer
 
 class MainActivity : ComponentActivity() {
     private lateinit var model: AppModel
+    private var awaitingNotificationAnswer = false
+    private val NOTIFY_REQUEST = 33
+
+    @Deprecated("Activity API; ComponentActivity's result APIs need a registered launcher")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != NOTIFY_REQUEST) return
+        awaitingNotificationAnswer = false
+        // Allowed (or not): start now. force = re-post if it's already running, so a notification
+        // dropped before Allow appears now.
+        TvAccessService.startIfTvActive(this, 15uL * 60uL, force = true)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,8 +56,62 @@ class MainActivity : ComponentActivity() {
         }
         hideSystemBars()
         model = AppModel(AndroidPlatform(this), lifecycleScope)
+        recordNativeCrash()
         model.start()
+        // A TV browser on the /tv page (or a cast receiver) is using us: put up the ongoing
+        // "ZIPTV is on your TV" notification so it keeps working with the phone locked.
+        TvAccessService.lan = model.lan
+        lifecycleScope.launch {
+            var asked = false
+            while (true) {
+                if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) && model.lan.idleSecs() <= 60uL) {
+                    if (!asked && android.os.Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        // Ask first and start once answered (onRequestPermissionsResult): a notification posted
+                        // before Allow is dropped, and Android doesn't show it again after.
+                        asked = true; awaitingNotificationAnswer = true
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), NOTIFY_REQUEST)
+                    }
+                    if (!awaitingNotificationAnswer) TvAccessService.startIfTvActive(this@MainActivity)
+                }
+                kotlinx.coroutines.delay(5_000)
+            }
+        }
         setContent { App(model) }
+        // Android 12+: leaving the app while anything plays (Home, swipe up, app switch) goes straight
+        // into the PiP window, from fullscreen, the Live preview or the mini player alike.
+        if (android.os.Build.VERSION.SDK_INT >= 31 && model.platform.device != DeviceClass.Tv) lifecycleScope.launch {
+            androidx.compose.runtime.snapshotFlow { model.nowPlaying != null }.collect { playing ->
+                runCatching {
+                    setPictureInPictureParams(android.app.PictureInPictureParams.Builder()
+                        .setAspectRatio(android.util.Rational(16, 9)).setAutoEnterEnabled(playing).setSeamlessResizeEnabled(true).build())
+                }
+            }
+        }
+    }
+
+    /** A native crash (libVLC, Rust core) or a freeze kills the app without a Kotlin exception: Android 11+ keeps
+     *  why the last run ended, so save it as the crash report. */
+    private fun recordNativeCrash() {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        runCatching {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val info = am.getHistoricalProcessExitReasons(null, 0, 1).firstOrNull() ?: return
+            val prefs = getPreferences(Context.MODE_PRIVATE)
+            if (info.timestamp <= prefs.getLong("exit_seen", 0)) return
+            prefs.edit().putLong("exit_seen", info.timestamp).apply()
+            val what = when (info.reason) {
+                android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native crash"
+                android.app.ApplicationExitInfo.REASON_ANR -> "Not responding (ANR)"
+                else -> return
+            }
+            // ANR traces are text; a native tombstone is protobuf, so keep its readable runs (frames, libraries, abort message).
+            val trace = info.traceInputStream?.use { it.readBytes() }?.let { b ->
+                if (info.reason == android.app.ApplicationExitInfo.REASON_ANR) String(b)
+                else Regex("[\\x20-\\x7E]{6,}").findAll(String(b, Charsets.ISO_8859_1)).joinToString("\n") { it.value }
+            }.orEmpty()
+            CrashLog.write("$what at ${java.util.Date(info.timestamp)}: ${info.description.orEmpty()}\n$trace")
+        }
     }
 
     private fun hideSystemBars() {
@@ -58,10 +126,10 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) hideSystemBars()
     }
 
-    // Home while watching fullscreen -> PiP (like YouTube) instead of stopping.
+    // Android 8-11: Home while anything plays -> PiP (like YouTube) instead of stopping (12+ auto-enters, above).
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (model.nowPlaying != null && model.fullscreen) model.platform.enterPip()
+        if (android.os.Build.VERSION.SDK_INT < 31 && model.nowPlaying != null) model.platform.enterPip()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -71,6 +139,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        // Leaving the app with a TV used in the last 15 min: keep serving it in the background.
+        if (!isChangingConfigurations) TvAccessService.startIfTvActive(this, 15uL * 60uL)
         super.onStop()
         // PiP keeps playing; a real background (home without PiP, app switch) stops.
         if (!isChangingConfigurations && !(android.os.Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode)) model.stop()
@@ -89,7 +159,9 @@ class MainActivity : ComponentActivity() {
 fun detectDevice(ctx: Context): DeviceClass {
     val ui = ctx.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
     val pm = ctx.packageManager
-    val tv = ui.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+    // Testing the TV layout on a touch device (WSA, a phone): adb shell am start ... --ez ziptv_tv true
+    val forced = (ctx as? android.app.Activity)?.intent?.getBooleanExtra("ziptv_tv", false) == true
+    val tv = forced || ui.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
         pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
         !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
     return if (tv) DeviceClass.Tv else DeviceClass.Touch
@@ -98,6 +170,40 @@ fun detectDevice(ctx: Context): DeviceClass {
 class AndroidPlatform(private val activity: ComponentActivity) : Platform {
     override val device = detectDevice(activity)
     override val cloudPlatform = "apk"
+    /** The panel's best mode: TV boxes draw their UI at 1080p on a 4K TV, but list the 4K mode. */
+    @Suppress("DEPRECATION")
+    override val screen4k: Boolean by lazy {
+        runCatching { activity.windowManager.defaultDisplay.supportedModes.any { maxOf(it.physicalWidth, it.physicalHeight) >= 3840 } }.getOrDefault(false)
+    }
+    override val caps: com.ziptv.sources.DeviceCaps by lazy {
+        runCatching { detectCaps() }.getOrDefault(com.ziptv.sources.DeviceCaps(screen4k = screen4k, hevc10 = false, av1 = false, hi10p = false))
+    }
+
+    /** HDR types the screen takes + hardware decoders (libVLC uses MediaCodec; software 4K/10-bit stutters on TV boxes). */
+    @Suppress("DEPRECATION")
+    private fun detectCaps(): com.ziptv.sources.DeviceCaps {
+        val hdr = activity.windowManager.defaultDisplay.hdrCapabilities?.supportedHdrTypes?.toSet().orEmpty()
+        val hw = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.filter { c ->
+            !c.isEncoder && if (android.os.Build.VERSION.SDK_INT >= 29) c.isHardwareAccelerated
+            else !c.name.startsWith("OMX.google.", true) && !c.name.startsWith("c2.android.", true)
+        }
+        fun has(mime: String, profile: Int? = null) = hw.any { c ->
+            c.supportedTypes.any { it.equals(mime, true) } && (profile == null ||
+                runCatching { c.getCapabilitiesForType(mime).profileLevels.any { it.profile == profile } }.getOrDefault(false))
+        }
+        val dvDecoder = has("video/dolby-vision")
+        return com.ziptv.sources.DeviceCaps(
+            screen4k = screen4k,
+            hdr10 = android.view.Display.HdrCapabilities.HDR_TYPE_HDR10 in hdr,
+            hdr10Plus = android.view.Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS in hdr,
+            hlg = android.view.Display.HdrCapabilities.HDR_TYPE_HLG in hdr,
+            dolbyVision = dvDecoder && android.view.Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION in hdr,
+            hevc10 = has("video/hevc", android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10),
+            av1 = has("video/av01"),
+            hi10p = has("video/avc", android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh10),
+        ).also { android.util.Log.i("ZIPTV", "device caps: $it") }
+    }
+
     override val appVersion: String =
         activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "10"
 
@@ -113,17 +219,24 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
         // TVs/projectors/sticks: no system PiP worth using (Fire TV has none) -> the app's own mini player.
         if (device == DeviceClass.Tv || android.os.Build.VERSION.SDK_INT < 26 ||
             !activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
-        return activity.enterPictureInPictureMode(
-            android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build()
-        )
+        return runCatching {
+            activity.enterPictureInPictureMode(
+                android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build()
+            )
+        }.getOrDefault(false) // e.g. PiP turned off for this app in system settings -> in-app mini player
     }
     override fun tmdbToken(): String =
         runCatching { activity.assets.open("tmdb.token").bufferedReader().use { it.readText().trim() } }.getOrDefault("")
 
     override val inAppUpdate = true
+    private val updateResumeFlag get() = java.io.File(activity.filesDir, "update-resume")
+    override fun takeUpdateResume(): Boolean = updateResumeFlag.delete() &&
+        (android.os.Build.VERSION.SDK_INT < 26 || activity.packageManager.canRequestPackageInstalls())
     override fun downloadAndInstall(url: String, progress: (Float) -> Unit): String? = runCatching {
         // Android 8+: the user must allow "install unknown apps" for us once.
         if (android.os.Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
+            // Allowing it kills this process; the flag lets the reopened app carry on by itself.
+            updateResumeFlag.createNewFile()
             activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 android.net.Uri.parse("package:${activity.packageName}")))
             return "Allow ZIPTV Pro to install apps, then press Update again"
@@ -185,4 +298,8 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
     @Composable
     override fun BackHandler(enabled: Boolean, onBack: () -> Unit) =
         androidx.activity.compose.BackHandler(enabled, onBack)
+
+    @Composable
+    override fun WebPage(tab: com.ziptv.core.WebTab, adblock: com.ziptv.core.AdBlock, blockAds: Boolean, controls: com.ziptv.app.WebControls, modifier: Modifier) =
+        WebTabPage(tab, adblock.takeIf { blockAds }, controls, device == DeviceClass.Tv, modifier)
 }

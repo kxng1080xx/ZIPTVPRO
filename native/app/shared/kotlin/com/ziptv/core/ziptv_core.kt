@@ -657,6 +657,9 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 internal interface UniffiCallbackInterfaceSyncListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceTvSourceFinderMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`title`: RustBuffer.ByValue,`year`: RustBuffer.ByValue,`series`: Byte,`season`: Int,`episode`: Int,`id`: RustBuffer.ByValue,`caps`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 @Structure.FieldOrder("onProgress", "uniffiFree")
 internal open class UniffiVTableCallbackInterfaceSyncListener(
     @JvmField internal var `onProgress`: UniffiCallbackInterfaceSyncListenerMethod0? = null,
@@ -673,6 +676,66 @@ internal open class UniffiVTableCallbackInterfaceSyncListener(
     }
 
 }
+@Structure.FieldOrder("find", "uniffiFree")
+internal open class UniffiVTableCallbackInterfaceTvSourceFinder(
+    @JvmField internal var `find`: UniffiCallbackInterfaceTvSourceFinderMethod0? = null,
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+) : Structure() {
+    class UniffiByValue(
+        `find`: UniffiCallbackInterfaceTvSourceFinderMethod0? = null,
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    ): UniffiVTableCallbackInterfaceTvSourceFinder(`find`,`uniffiFree`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceTvSourceFinder) {
+        `find` = other.`find`
+        `uniffiFree` = other.`uniffiFree`
+    }
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -928,6 +991,24 @@ internal interface IntegrityCheckingUniffiLib : Library {
     // Integrity check functions only
     fun uniffi_ziptv_core_checksum_func_check_update(
 ): Short
+fun uniffi_ziptv_core_checksum_func_clean_name(
+): Short
+fun uniffi_ziptv_core_checksum_func_lineup_sources(
+): Short
+fun uniffi_ziptv_core_checksum_func_qr_code(
+): Short
+fun uniffi_ziptv_core_checksum_method_adblock_hide_css(
+): Short
+fun uniffi_ziptv_core_checksum_method_adblock_load(
+): Short
+fun uniffi_ziptv_core_checksum_method_adblock_set_allowed_hosts(
+): Short
+fun uniffi_ziptv_core_checksum_method_adblock_set_enabled(
+): Short
+fun uniffi_ziptv_core_checksum_method_adblock_should_block(
+): Short
+fun uniffi_ziptv_core_checksum_method_adblock_start_proxy(
+): Short
 fun uniffi_ziptv_core_checksum_method_caster_active_name(
 ): Short
 fun uniffi_ziptv_core_checksum_method_caster_discover(
@@ -966,6 +1047,8 @@ fun uniffi_ziptv_core_checksum_method_cloud_remove_playlist(
 ): Short
 fun uniffi_ziptv_core_checksum_method_cloud_unpair(
 ): Short
+fun uniffi_ziptv_core_checksum_method_cloud_update_playlist(
+): Short
 fun uniffi_ziptv_core_checksum_method_cloud_watch_create(
 ): Short
 fun uniffi_ziptv_core_checksum_method_cloud_watch_end(
@@ -978,15 +1061,23 @@ fun uniffi_ziptv_core_checksum_method_cloud_watch_update(
 ): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_base_url(
 ): Short
+fun uniffi_ziptv_core_checksum_method_lanserver_idle_secs(
+): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_port(
+): Short
+fun uniffi_ziptv_core_checksum_method_lanserver_probe_source(
 ): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_set_provider(
 ): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_set_recorder(
 ): Short
+fun uniffi_ziptv_core_checksum_method_lanserver_set_source_finder(
+): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_set_tmdb(
 ): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_share_link(
+): Short
+fun uniffi_ziptv_core_checksum_method_lanserver_throughput_bps(
 ): Short
 fun uniffi_ziptv_core_checksum_method_lanserver_tv_url(
 ): Short
@@ -1004,13 +1095,19 @@ fun uniffi_ziptv_core_checksum_method_provider_episode_url(
 ): Short
 fun uniffi_ziptv_core_checksum_method_provider_episodes(
 ): Short
+fun uniffi_ziptv_core_checksum_method_provider_fetch_categories(
+): Short
 fun uniffi_ziptv_core_checksum_method_provider_live_url(
 ): Short
 fun uniffi_ziptv_core_checksum_method_provider_load(
 ): Short
 fun uniffi_ziptv_core_checksum_method_provider_login(
 ): Short
+fun uniffi_ziptv_core_checksum_method_provider_match_titles(
+): Short
 fun uniffi_ziptv_core_checksum_method_provider_movie_url(
+): Short
+fun uniffi_ziptv_core_checksum_method_provider_movie_versions(
 ): Short
 fun uniffi_ziptv_core_checksum_method_provider_movies(
 ): Short
@@ -1030,6 +1127,8 @@ fun uniffi_ziptv_core_checksum_method_provider_series_by_ids(
 ): Short
 fun uniffi_ziptv_core_checksum_method_provider_set_logo_index(
 ): Short
+fun uniffi_ziptv_core_checksum_method_provider_similar_movies(
+): Short
 fun uniffi_ziptv_core_checksum_method_provider_sync(
 ): Short
 fun uniffi_ziptv_core_checksum_method_recorder_delete(
@@ -1041,6 +1140,8 @@ fun uniffi_ziptv_core_checksum_method_recorder_record(
 fun uniffi_ziptv_core_checksum_method_recorder_stop(
 ): Short
 fun uniffi_ziptv_core_checksum_method_tmdb_lookup(
+): Short
+fun uniffi_ziptv_core_checksum_method_tmdb_person_movies(
 ): Short
 fun uniffi_ziptv_core_checksum_method_userstore_add_recent(
 ): Short
@@ -1076,6 +1177,8 @@ fun uniffi_ziptv_core_checksum_method_userstore_toggle_favorite(
 ): Short
 fun uniffi_ziptv_core_checksum_method_userstore_toggle_pin(
 ): Short
+fun uniffi_ziptv_core_checksum_constructor_adblock_new(
+): Short
 fun uniffi_ziptv_core_checksum_constructor_caster_new(
 ): Short
 fun uniffi_ziptv_core_checksum_constructor_cloud_new(
@@ -1091,6 +1194,8 @@ fun uniffi_ziptv_core_checksum_constructor_tmdb_new(
 fun uniffi_ziptv_core_checksum_constructor_userstore_new(
 ): Short
 fun uniffi_ziptv_core_checksum_method_synclistener_on_progress(
+): Short
+fun uniffi_ziptv_core_checksum_method_tvsourcefinder_find(
 ): Short
 fun ffi_ziptv_core_uniffi_contract_version(
 ): Int
@@ -1131,6 +1236,7 @@ internal interface UniffiLib : Library {
             // No need to check the contract version and checksums, since 
             // we already did that with `IntegrityCheckingUniffiLib` above.
             uniffiCallbackInterfaceSyncListener.register(lib)
+            uniffiCallbackInterfaceTvSourceFinder.register(lib)
             // Loading of library with integrity check done.
             lib
         }
@@ -1142,7 +1248,25 @@ internal interface UniffiLib : Library {
     }
 
     // FFI functions
-    fun uniffi_ziptv_core_fn_clone_caster(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_ziptv_core_fn_clone_adblock(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): Pointer
+fun uniffi_ziptv_core_fn_free_adblock(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_ziptv_core_fn_constructor_adblock_new(`dir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Pointer
+fun uniffi_ziptv_core_fn_method_adblock_hide_css(`ptr`: Pointer,`pageUrl`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_ziptv_core_fn_method_adblock_load(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_ziptv_core_fn_method_adblock_set_allowed_hosts(`ptr`: Pointer,`hosts`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_ziptv_core_fn_method_adblock_set_enabled(`ptr`: Pointer,`on`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_ziptv_core_fn_method_adblock_should_block(`ptr`: Pointer,`url`: RustBuffer.ByValue,`pageUrl`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Byte
+fun uniffi_ziptv_core_fn_method_adblock_start_proxy(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): Short
+fun uniffi_ziptv_core_fn_clone_caster(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Pointer
 fun uniffi_ziptv_core_fn_free_caster(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -1172,7 +1296,7 @@ fun uniffi_ziptv_core_fn_free_cloud(`ptr`: Pointer,uniffi_out_err: UniffiRustCal
 ): Unit
 fun uniffi_ziptv_core_fn_constructor_cloud_new(`codeFile`: RustBuffer.ByValue,`platform`: RustBuffer.ByValue,`appVersion`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Pointer
-fun uniffi_ziptv_core_fn_method_cloud_add_playlist(`ptr`: Pointer,`name`: RustBuffer.ByValue,`serverUrl`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_ziptv_core_fn_method_cloud_add_playlist(`ptr`: Pointer,`name`: RustBuffer.ByValue,`serverUrl`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`hiddenCategories`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_method_cloud_companion_history(`ptr`: Pointer,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1192,6 +1316,8 @@ fun uniffi_ziptv_core_fn_method_cloud_remove_playlist(`ptr`: Pointer,`remoteId`:
 ): Unit
 fun uniffi_ziptv_core_fn_method_cloud_unpair(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_ziptv_core_fn_method_cloud_update_playlist(`ptr`: Pointer,`remoteId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`hiddenCategories`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_ziptv_core_fn_method_cloud_watch_create(`ptr`: Pointer,`server`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_method_cloud_watch_end(`ptr`: Pointer,`code`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1210,16 +1336,24 @@ fun uniffi_ziptv_core_fn_constructor_lanserver_new(`port`: Short,uniffi_out_err:
 ): Pointer
 fun uniffi_ziptv_core_fn_method_lanserver_base_url(`ptr`: Pointer,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_ziptv_core_fn_method_lanserver_idle_secs(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): Long
 fun uniffi_ziptv_core_fn_method_lanserver_port(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Short
+fun uniffi_ziptv_core_fn_method_lanserver_probe_source(`ptr`: Pointer,`url`: RustBuffer.ByValue,`headers`: RustBuffer.ByValue,`probeBytes`: Int,`timeoutMs`: Int,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_method_lanserver_set_provider(`ptr`: Pointer,`provider`: RustBuffer.ByValue,`user`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 fun uniffi_ziptv_core_fn_method_lanserver_set_recorder(`ptr`: Pointer,`recorder`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_ziptv_core_fn_method_lanserver_set_source_finder(`ptr`: Pointer,`finder`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 fun uniffi_ziptv_core_fn_method_lanserver_set_tmdb(`ptr`: Pointer,`tmdb`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 fun uniffi_ziptv_core_fn_method_lanserver_share_link(`ptr`: Pointer,`tunnelUrl`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_ziptv_core_fn_method_lanserver_throughput_bps(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): Long
 fun uniffi_ziptv_core_fn_method_lanserver_tv_url(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_clone_provider(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
@@ -1242,13 +1376,19 @@ fun uniffi_ziptv_core_fn_method_provider_episode_url(`ptr`: Pointer,`episodeId`:
 ): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_method_provider_episodes(`ptr`: Pointer,`seriesId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_ziptv_core_fn_method_provider_fetch_categories(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_method_provider_live_url(`ptr`: Pointer,`streamId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_method_provider_load(`ptr`: Pointer,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
 fun uniffi_ziptv_core_fn_method_provider_login(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_ziptv_core_fn_method_provider_match_titles(`ptr`: Pointer,`kind`: RustBuffer.ByValue,`titles`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_method_provider_movie_url(`ptr`: Pointer,`streamId`: RustBuffer.ByValue,`extension`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_ziptv_core_fn_method_provider_movie_versions(`ptr`: Pointer,`streamId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_method_provider_movies(`ptr`: Pointer,`categoryId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1268,6 +1408,8 @@ fun uniffi_ziptv_core_fn_method_provider_series_by_ids(`ptr`: Pointer,`ids`: Rus
 ): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_method_provider_set_logo_index(`ptr`: Pointer,`json`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_ziptv_core_fn_method_provider_similar_movies(`ptr`: Pointer,`related`: RustBuffer.ByValue,`excludeId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_method_provider_sync(`ptr`: Pointer,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_clone_recorder(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
@@ -1291,6 +1433,8 @@ fun uniffi_ziptv_core_fn_free_tmdb(`ptr`: Pointer,uniffi_out_err: UniffiRustCall
 fun uniffi_ziptv_core_fn_constructor_tmdb_new(`token`: RustBuffer.ByValue,`cachePath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Pointer
 fun uniffi_ziptv_core_fn_method_tmdb_lookup(`ptr`: Pointer,`kind`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`year`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_ziptv_core_fn_method_tmdb_person_movies(`ptr`: Pointer,`personId`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_ziptv_core_fn_clone_userstore(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Pointer
@@ -1334,7 +1478,15 @@ fun uniffi_ziptv_core_fn_method_userstore_toggle_pin(`ptr`: Pointer,`kind`: Rust
 ): Byte
 fun uniffi_ziptv_core_fn_init_callback_vtable_synclistener(`vtable`: UniffiVTableCallbackInterfaceSyncListener,
 ): Unit
+fun uniffi_ziptv_core_fn_init_callback_vtable_tvsourcefinder(`vtable`: UniffiVTableCallbackInterfaceTvSourceFinder,
+): Unit
 fun uniffi_ziptv_core_fn_func_check_update(`current`: RustBuffer.ByValue,`platform`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_ziptv_core_fn_func_clean_name(`raw`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_ziptv_core_fn_func_lineup_sources(`candidates`: RustBuffer.ByValue,`screen4k`: Byte,`durationSecs`: Int,`bandwidthBps`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_ziptv_core_fn_func_qr_code(`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun ffi_ziptv_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1465,6 +1617,33 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_func_check_update() != 64264.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_ziptv_core_checksum_func_clean_name() != 42609.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_func_lineup_sources() != 40282.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_func_qr_code() != 21886.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_method_adblock_hide_css() != 53441.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_method_adblock_load() != 40502.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_method_adblock_set_allowed_hosts() != 33478.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_method_adblock_set_enabled() != 52746.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_method_adblock_should_block() != 57567.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_method_adblock_start_proxy() != 10697.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ziptv_core_checksum_method_caster_active_name() != 825.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1492,7 +1671,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_method_caster_volume() != 45191.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_ziptv_core_checksum_method_cloud_add_playlist() != 42687.toShort()) {
+    if (lib.uniffi_ziptv_core_checksum_method_cloud_add_playlist() != 63789.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_cloud_companion_history() != 39450.toShort()) {
@@ -1522,6 +1701,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_method_cloud_unpair() != 55225.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_ziptv_core_checksum_method_cloud_update_playlist() != 18941.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ziptv_core_checksum_method_cloud_watch_create() != 21744.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1540,7 +1722,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_base_url() != 5752.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_ziptv_core_checksum_method_lanserver_idle_secs() != 61637.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_port() != 8267.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_method_lanserver_probe_source() != 25309.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_set_provider() != 63390.toShort()) {
@@ -1549,10 +1737,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_set_recorder() != 58261.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_ziptv_core_checksum_method_lanserver_set_source_finder() != 26038.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_set_tmdb() != 34337.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_share_link() != 36472.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_method_lanserver_throughput_bps() != 20259.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_lanserver_tv_url() != 63219.toShort()) {
@@ -1579,6 +1773,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_method_provider_episodes() != 33806.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_ziptv_core_checksum_method_provider_fetch_categories() != 63395.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ziptv_core_checksum_method_provider_live_url() != 57677.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1588,7 +1785,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_method_provider_login() != 64911.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_ziptv_core_checksum_method_provider_match_titles() != 58628.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ziptv_core_checksum_method_provider_movie_url() != 40476.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_method_provider_movie_versions() != 37100.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_provider_movies() != 53730.toShort()) {
@@ -1618,6 +1821,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_method_provider_set_logo_index() != 63076.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_ziptv_core_checksum_method_provider_similar_movies() != 25287.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ziptv_core_checksum_method_provider_sync() != 33470.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1634,6 +1840,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_tmdb_lookup() != 31593.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_method_tmdb_person_movies() != 48415.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_userstore_add_recent() != 27222.toShort()) {
@@ -1687,6 +1896,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_ziptv_core_checksum_method_userstore_toggle_pin() != 62678.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_ziptv_core_checksum_constructor_adblock_new() != 3434.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_ziptv_core_checksum_constructor_caster_new() != 30913.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1709,6 +1921,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_ziptv_core_checksum_method_synclistener_on_progress() != 3434.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_ziptv_core_checksum_method_tvsourcefinder_find() != 32803.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1883,6 +2098,52 @@ private class JavaLangRefCleanable(
     val cleanable: java.lang.ref.Cleaner.Cleanable
 ) : UniffiCleaner.Cleanable {
     override fun clean() = cleanable.clean()
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterUByte: FfiConverter<UByte, Byte> {
+    override fun lift(value: Byte): UByte {
+        return value.toUByte()
+    }
+
+    override fun read(buf: ByteBuffer): UByte {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: UByte): Byte {
+        return value.toByte()
+    }
+
+    override fun allocationSize(value: UByte) = 1UL
+
+    override fun write(value: UByte, buf: ByteBuffer) {
+        buf.put(value.toByte())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterByte: FfiConverter<Byte, Byte> {
+    override fun lift(value: Byte): Byte {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Byte {
+        return buf.get()
+    }
+
+    override fun lower(value: Byte): Byte {
+        return value
+    }
+
+    override fun allocationSize(value: Byte) = 1UL
+
+    override fun write(value: Byte, buf: ByteBuffer) {
+        buf.put(value)
+    }
 }
 
 /**
@@ -2100,6 +2361,350 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
         val byteBuf = toUtf8(value)
         buf.putInt(byteBuf.limit())
         buf.put(byteBuf)
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a Pointer/Arc<T>
+// to the live Rust struct on the other side of the FFI.
+//
+// Each instance implements core operations for working with the Rust `Arc<T>` and the
+// Kotlin Pointer to work with the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque pointer to the underlying Rust struct.
+//     Method calls need to read this pointer from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its pointer should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the pointer, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the pointer, but is interrupted
+//      before it can pass the pointer over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read pointer value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+public interface AdBlockInterface {
+    
+    /**
+     * CSS hiding this page's known ad slots ("" when none), injected after load.
+     */
+    fun `hideCss`(`pageUrl`: kotlin.String): kotlin.String
+    
+    /**
+     * Downloads (when stale) and parses the lists. Blocking: call off the UI thread. Until it
+     * finishes nothing is blocked.
+     */
+    fun `load`()
+    
+    /**
+     * Hosts the proxy must never block: the web tabs' own addresses.
+     */
+    fun `setAllowedHosts`(`hosts`: List<kotlin.String>)
+    
+    fun `setEnabled`(`on`: kotlin.Boolean)
+    
+    /**
+     * `kind`: script, image, stylesheet, xmlhttprequest, media, font, sub_frame, document, other.
+     */
+    fun `shouldBlock`(`url`: kotlin.String, `pageUrl`: kotlin.String, `kind`: kotlin.String): kotlin.Boolean
+    
+    /**
+     * Starts a local HTTP proxy (127.0.0.1, free port) that refuses ad/tracker servers and tunnels
+     * everything else; returns the port. HTTPS stays end-to-end encrypted: only the host name is seen.
+     */
+    fun `startProxy`(): kotlin.UShort
+    
+    companion object
+}
+
+open class AdBlock: Disposable, AutoCloseable, AdBlockInterface
+{
+
+    constructor(pointer: Pointer) {
+        this.pointer = pointer
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(pointer))
+    }
+
+    /**
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noPointer: NoPointer) {
+        this.pointer = null
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(pointer))
+    }
+    constructor(`dir`: kotlin.String) :
+        this(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_constructor_adblock_new(
+        FfiConverterString.lower(`dir`),_status)
+}
+    )
+
+    protected val pointer: Pointer?
+    protected val cleanable: UniffiCleaner.Cleanable
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithPointer(block: (ptr: Pointer) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the pointer being freed concurrently.
+        try {
+            return block(this.uniffiClonePointer())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val pointer: Pointer?) : Runnable {
+        override fun run() {
+            pointer?.let { ptr ->
+                uniffiRustCall { status ->
+                    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_free_adblock(ptr, status)
+                }
+            }
+        }
+    }
+
+    fun uniffiClonePointer(): Pointer {
+        return uniffiRustCall() { status ->
+            UniffiLib.INSTANCE.uniffi_ziptv_core_fn_clone_adblock(pointer!!, status)
+        }
+    }
+
+    
+    /**
+     * CSS hiding this page's known ad slots ("" when none), injected after load.
+     */override fun `hideCss`(`pageUrl`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_adblock_hide_css(
+        it, FfiConverterString.lower(`pageUrl`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Downloads (when stale) and parses the lists. Blocking: call off the UI thread. Until it
+     * finishes nothing is blocked.
+     */override fun `load`()
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_adblock_load(
+        it, _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Hosts the proxy must never block: the web tabs' own addresses.
+     */override fun `setAllowedHosts`(`hosts`: List<kotlin.String>)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_adblock_set_allowed_hosts(
+        it, FfiConverterSequenceString.lower(`hosts`),_status)
+}
+    }
+    
+    
+
+    override fun `setEnabled`(`on`: kotlin.Boolean)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_adblock_set_enabled(
+        it, FfiConverterBoolean.lower(`on`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * `kind`: script, image, stylesheet, xmlhttprequest, media, font, sub_frame, document, other.
+     */override fun `shouldBlock`(`url`: kotlin.String, `pageUrl`: kotlin.String, `kind`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_adblock_should_block(
+        it, FfiConverterString.lower(`url`),FfiConverterString.lower(`pageUrl`),FfiConverterString.lower(`kind`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Starts a local HTTP proxy (127.0.0.1, free port) that refuses ad/tracker servers and tunnels
+     * everything else; returns the port. HTTPS stays end-to-end encrypted: only the host name is seen.
+     */override fun `startProxy`(): kotlin.UShort {
+            return FfiConverterUShort.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_adblock_start_proxy(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+    
+    companion object
+    
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAdBlock: FfiConverter<AdBlock, Pointer> {
+
+    override fun lower(value: AdBlock): Pointer {
+        return value.uniffiClonePointer()
+    }
+
+    override fun lift(value: Pointer): AdBlock {
+        return AdBlock(value)
+    }
+
+    override fun read(buf: ByteBuffer): AdBlock {
+        // The Rust code always writes pointers as 8 bytes, and will
+        // fail to compile if they don't fit.
+        return lift(Pointer(buf.getLong()))
+    }
+
+    override fun allocationSize(value: AdBlock) = 8UL
+
+    override fun write(value: AdBlock, buf: ByteBuffer) {
+        // The Rust code always expects pointers written as 8 bytes,
+        // and will fail to compile if they don't fit.
+        buf.putLong(Pointer.nativeValue(lower(value)))
     }
 }
 
@@ -2584,8 +3189,9 @@ public interface CloudInterface {
     
     /**
      * Mirrors a manually added playlist to this device's cloud record. Returns its id.
+     * `hidden_categories`: category ids left out (chosen when adding), kept on the cloud copy.
      */
-    fun `addPlaylist`(`name`: kotlin.String, `serverUrl`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String): kotlin.String
+    fun `addPlaylist`(`name`: kotlin.String, `serverUrl`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `hiddenCategories`: List<kotlin.String>): kotlin.String
     
     /**
      * The paired companion's Continue Watching (newest first); empty when unpaired/offline.
@@ -2613,6 +3219,11 @@ public interface CloudInterface {
     fun `removePlaylist`(`remoteId`: kotlin.String)
     
     fun `unpair`()
+    
+    /**
+     * Edits this device's cloud copy of a playlist (name, categories left out).
+     */
+    fun `updatePlaylist`(`remoteId`: kotlin.String, `name`: kotlin.String, `hiddenCategories`: List<kotlin.String>)
     
     /**
      * Host: opens a room for `content` on the playlist at `server`. Returns the 4-letter code.
@@ -2732,13 +3343,14 @@ open class Cloud: Disposable, AutoCloseable, CloudInterface
     
     /**
      * Mirrors a manually added playlist to this device's cloud record. Returns its id.
+     * `hidden_categories`: category ids left out (chosen when adding), kept on the cloud copy.
      */
-    @Throws(CoreException::class)override fun `addPlaylist`(`name`: kotlin.String, `serverUrl`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String): kotlin.String {
+    @Throws(CoreException::class)override fun `addPlaylist`(`name`: kotlin.String, `serverUrl`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `hiddenCategories`: List<kotlin.String>): kotlin.String {
             return FfiConverterString.lift(
     callWithPointer {
     uniffiRustCallWithError(CoreException) { _status ->
     UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_cloud_add_playlist(
-        it, FfiConverterString.lower(`name`),FfiConverterString.lower(`serverUrl`),FfiConverterString.lower(`username`),FfiConverterString.lower(`password`),_status)
+        it, FfiConverterString.lower(`name`),FfiConverterString.lower(`serverUrl`),FfiConverterString.lower(`username`),FfiConverterString.lower(`password`),FfiConverterSequenceString.lower(`hiddenCategories`),_status)
 }
     }
     )
@@ -2857,6 +3469,21 @@ open class Cloud: Disposable, AutoCloseable, CloudInterface
     uniffiRustCallWithError(CoreException) { _status ->
     UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_cloud_unpair(
         it, _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Edits this device's cloud copy of a playlist (name, categories left out).
+     */
+    @Throws(CoreException::class)override fun `updatePlaylist`(`remoteId`: kotlin.String, `name`: kotlin.String, `hiddenCategories`: List<kotlin.String>)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_cloud_update_playlist(
+        it, FfiConverterString.lower(`remoteId`),FfiConverterString.lower(`name`),FfiConverterSequenceString.lower(`hiddenCategories`),_status)
 }
     }
     
@@ -3076,9 +3703,21 @@ public interface LanServerInterface {
     fun `baseUrl`(`peer`: kotlin.String?): kotlin.String
     
     /**
+     * Seconds since a TV browser or cast receiver last asked for anything (u64::MAX = never).
+     * Android keeps its "ZIPTV is on your TV" foreground service up while this is recent.
+     */
+    fun `idleSecs`(): kotlin.ULong
+    
+    /**
      * 0 = could not listen.
      */
     fun `port`(): kotlin.UShort
+    
+    /**
+     * Probes a candidate stream URL (`headers` = newline-separated `"Name: value"` lines) for reachability,
+     * total byte size, and sustained host throughput.
+     */
+    fun `probeSource`(`url`: kotlin.String, `headers`: kotlin.String, `probeBytes`: kotlin.UInt, `timeoutMs`: kotlin.UInt): SourceProbe
     
     /**
      * The active playlist: its catalog, the user's progress/favorites, its display name.
@@ -3091,6 +3730,11 @@ public interface LanServerInterface {
     fun `setRecorder`(`recorder`: Recorder?)
     
     /**
+     * The app's Auto search, for the TV page's fallback sources (`/api/tv/sources`).
+     */
+    fun `setSourceFinder`(`finder`: TvSourceFinder)
+    
+    /**
      * TMDB for the TV page's details (backdrop, plot, cast). Same cache as the app.
      */
     fun `setTmdb`(`tmdb`: Tmdb?)
@@ -3099,6 +3743,11 @@ public interface LanServerInterface {
      * The link to open away from home: the tunnel's public URL plus this launch's share token.
      */
     fun `shareLink`(`tunnelUrl`: kotlin.String): kotlin.String
+    
+    /**
+     * Rolling download throughput measured across proxied VOD and HLS segments (bits/sec, 0 = idle).
+     */
+    fun `throughputBps`(): kotlin.ULong
     
     /**
      * The address to type into the TV's browser.
@@ -3217,6 +3866,22 @@ open class LanServer: Disposable, AutoCloseable, LanServerInterface
 
     
     /**
+     * Seconds since a TV browser or cast receiver last asked for anything (u64::MAX = never).
+     * Android keeps its "ZIPTV is on your TV" foreground service up while this is recent.
+     */override fun `idleSecs`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_lanserver_idle_secs(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * 0 = could not listen.
      */override fun `port`(): kotlin.UShort {
             return FfiConverterUShort.lift(
@@ -3224,6 +3889,22 @@ open class LanServer: Disposable, AutoCloseable, LanServerInterface
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_lanserver_port(
         it, _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Probes a candidate stream URL (`headers` = newline-separated `"Name: value"` lines) for reachability,
+     * total byte size, and sustained host throughput.
+     */override fun `probeSource`(`url`: kotlin.String, `headers`: kotlin.String, `probeBytes`: kotlin.UInt, `timeoutMs`: kotlin.UInt): SourceProbe {
+            return FfiConverterTypeSourceProbe.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_lanserver_probe_source(
+        it, FfiConverterString.lower(`url`),FfiConverterString.lower(`headers`),FfiConverterUInt.lower(`probeBytes`),FfiConverterUInt.lower(`timeoutMs`),_status)
 }
     }
     )
@@ -3260,6 +3941,20 @@ open class LanServer: Disposable, AutoCloseable, LanServerInterface
 
     
     /**
+     * The app's Auto search, for the TV page's fallback sources (`/api/tv/sources`).
+     */override fun `setSourceFinder`(`finder`: TvSourceFinder)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_lanserver_set_source_finder(
+        it, FfiConverterTypeTvSourceFinder.lower(`finder`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * TMDB for the TV page's details (backdrop, plot, cast). Same cache as the app.
      */override fun `setTmdb`(`tmdb`: Tmdb?)
         = 
@@ -3281,6 +3976,21 @@ open class LanServer: Disposable, AutoCloseable, LanServerInterface
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_lanserver_share_link(
         it, FfiConverterString.lower(`tunnelUrl`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Rolling download throughput measured across proxied VOD and HLS segments (bits/sec, 0 = idle).
+     */override fun `throughputBps`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_lanserver_throughput_bps(
+        it, _status)
 }
     }
     )
@@ -3470,6 +4180,12 @@ public interface ProviderInterface {
      */
     fun `episodes`(`seriesId`: kotlin.String): List<Episode>
     
+    /**
+     * The provider's categories (live, movies, series; counts 0) without the big lists: picked before a
+     * new playlist is added. Plain M3U playlists have none here.
+     */
+    fun `fetchCategories`(): List<Category>
+    
     fun `liveUrl`(`streamId`: kotlin.String): kotlin.String
     
     /**
@@ -3482,7 +4198,18 @@ public interface ProviderInterface {
      */
     fun `login`(): AccountInfo
     
+    /**
+     * For each title, the id of this playlist's movie (or series) with the same cleaned title and,
+     * when both have one, year. None = the playlist doesn't have it. Used to drop duplicates.
+     */
+    fun `matchTitles`(`kind`: ContentKind, `titles`: List<RelatedTitle>): List<kotlin.String?>
+    
     fun `movieUrl`(`streamId`: kotlin.String, `extension`: kotlin.String?): kotlin.String
+    
+    /**
+     * Every copy of this movie on the playlist (same cleaned title and year, e.g. "Dune" and "Dune 4K"), itself first.
+     */
+    fun `movieVersions`(`streamId`: kotlin.String): List<Movie>
     
     fun `movies`(`categoryId`: kotlin.String?): List<Movie>
     
@@ -3511,6 +4238,12 @@ public interface ProviderInterface {
      * channels that have no provider logo.
      */
     fun `setLogoIndex`(`json`: kotlin.String)
+    
+    /**
+     * TMDB's related titles (collection + recommendations, Meta.related) that this playlist has, in that
+     * order. Matched on the cleaned title (letters/digits only) and, when both sides have one, the year.
+     */
+    fun `similarMovies`(`related`: List<RelatedTitle>, `excludeId`: kotlin.String): List<Movie>
     
     /**
      * Downloads the whole catalog, one big list at a time, each retried 3x.
@@ -3712,6 +4445,23 @@ open class Provider: Disposable, AutoCloseable, ProviderInterface
     }
     
 
+    
+    /**
+     * The provider's categories (live, movies, series; counts 0) without the big lists: picked before a
+     * new playlist is added. Plain M3U playlists have none here.
+     */
+    @Throws(CoreException::class)override fun `fetchCategories`(): List<Category> {
+            return FfiConverterSequenceTypeCategory.lift(
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_provider_fetch_categories(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
     override fun `liveUrl`(`streamId`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     callWithPointer {
@@ -3755,12 +4505,43 @@ open class Provider: Disposable, AutoCloseable, ProviderInterface
     }
     
 
+    
+    /**
+     * For each title, the id of this playlist's movie (or series) with the same cleaned title and,
+     * when both have one, year. None = the playlist doesn't have it. Used to drop duplicates.
+     */override fun `matchTitles`(`kind`: ContentKind, `titles`: List<RelatedTitle>): List<kotlin.String?> {
+            return FfiConverterSequenceOptionalString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_provider_match_titles(
+        it, FfiConverterTypeContentKind.lower(`kind`),FfiConverterSequenceTypeRelatedTitle.lower(`titles`),_status)
+}
+    }
+    )
+    }
+    
+
     override fun `movieUrl`(`streamId`: kotlin.String, `extension`: kotlin.String?): kotlin.String {
             return FfiConverterString.lift(
     callWithPointer {
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_provider_movie_url(
         it, FfiConverterString.lower(`streamId`),FfiConverterOptionalString.lower(`extension`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Every copy of this movie on the playlist (same cleaned title and year, e.g. "Dune" and "Dune 4K"), itself first.
+     */override fun `movieVersions`(`streamId`: kotlin.String): List<Movie> {
+            return FfiConverterSequenceTypeMovie.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_provider_movie_versions(
+        it, FfiConverterString.lower(`streamId`),_status)
 }
     }
     )
@@ -3883,6 +4664,22 @@ open class Provider: Disposable, AutoCloseable, ProviderInterface
 }
     }
     
+    
+
+    
+    /**
+     * TMDB's related titles (collection + recommendations, Meta.related) that this playlist has, in that
+     * order. Matched on the cleaned title (letters/digits only) and, when both sides have one, the year.
+     */override fun `similarMovies`(`related`: List<RelatedTitle>, `excludeId`: kotlin.String): List<Movie> {
+            return FfiConverterSequenceTypeMovie.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_provider_similar_movies(
+        it, FfiConverterSequenceTypeRelatedTitle.lower(`related`),FfiConverterString.lower(`excludeId`),_status)
+}
+    }
+    )
+    }
     
 
     
@@ -4342,6 +5139,12 @@ public interface TmdbInterface {
      */
     fun `lookup`(`kind`: ContentKind, `title`: kotlin.String, `year`: kotlin.String?): Meta?
     
+    /**
+     * Every film the person acted in, newest first (Library::similar_movies keeps what the playlist has).
+     * Empty when offline / no token; failures aren't remembered.
+     */
+    fun `personMovies`(`personId`: kotlin.Long): List<RelatedTitle>
+    
     companion object
 }
 
@@ -4446,6 +5249,22 @@ open class Tmdb: Disposable, AutoCloseable, TmdbInterface
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_tmdb_lookup(
         it, FfiConverterTypeContentKind.lower(`kind`),FfiConverterString.lower(`title`),FfiConverterOptionalString.lower(`year`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Every film the person acted in, newest first (Library::similar_movies keeps what the playlist has).
+     * Empty when offline / no token; failures aren't remembered.
+     */override fun `personMovies`(`personId`: kotlin.Long): List<RelatedTitle> {
+            return FfiConverterSequenceTypeRelatedTitle.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_method_tmdb_person_movies(
+        it, FfiConverterLong.lower(`personId`),_status)
 }
     }
     )
@@ -5075,6 +5894,10 @@ public object FfiConverterTypeCastDevice: FfiConverterRustBuffer<CastDevice> {
 
 
 data class CastMember (
+    /**
+     * TMDB person id (0 = unknown): Tmdb::person_movies.
+     */
+    var `id`: kotlin.Long, 
     var `name`: kotlin.String, 
     var `character`: kotlin.String, 
     var `profile`: kotlin.String?
@@ -5089,6 +5912,7 @@ data class CastMember (
 public object FfiConverterTypeCastMember: FfiConverterRustBuffer<CastMember> {
     override fun read(buf: ByteBuffer): CastMember {
         return CastMember(
+            FfiConverterLong.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -5096,12 +5920,14 @@ public object FfiConverterTypeCastMember: FfiConverterRustBuffer<CastMember> {
     }
 
     override fun allocationSize(value: CastMember) = (
+            FfiConverterLong.allocationSize(value.`id`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterString.allocationSize(value.`character`) +
             FfiConverterOptionalString.allocationSize(value.`profile`)
     )
 
     override fun write(value: CastMember, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`id`, buf)
             FfiConverterString.write(value.`name`, buf)
             FfiConverterString.write(value.`character`, buf)
             FfiConverterOptionalString.write(value.`profile`, buf)
@@ -5307,7 +6133,8 @@ data class DeviceState (
     var `notice`: kotlin.String, 
     var `playlists`: List<CloudPlaylist>, 
     var `companion`: PairedDevice?, 
-    var `vpn`: VpnConfig?
+    var `vpn`: VpnConfig?, 
+    var `webTabs`: List<WebTab>
 ) {
     
     companion object
@@ -5327,6 +6154,7 @@ public object FfiConverterTypeDeviceState: FfiConverterRustBuffer<DeviceState> {
             FfiConverterSequenceTypeCloudPlaylist.read(buf),
             FfiConverterOptionalTypePairedDevice.read(buf),
             FfiConverterOptionalTypeVpnConfig.read(buf),
+            FfiConverterSequenceTypeWebTab.read(buf),
         )
     }
 
@@ -5338,7 +6166,8 @@ public object FfiConverterTypeDeviceState: FfiConverterRustBuffer<DeviceState> {
             FfiConverterString.allocationSize(value.`notice`) +
             FfiConverterSequenceTypeCloudPlaylist.allocationSize(value.`playlists`) +
             FfiConverterOptionalTypePairedDevice.allocationSize(value.`companion`) +
-            FfiConverterOptionalTypeVpnConfig.allocationSize(value.`vpn`)
+            FfiConverterOptionalTypeVpnConfig.allocationSize(value.`vpn`) +
+            FfiConverterSequenceTypeWebTab.allocationSize(value.`webTabs`)
     )
 
     override fun write(value: DeviceState, buf: ByteBuffer) {
@@ -5350,6 +6179,7 @@ public object FfiConverterTypeDeviceState: FfiConverterRustBuffer<DeviceState> {
             FfiConverterSequenceTypeCloudPlaylist.write(value.`playlists`, buf)
             FfiConverterOptionalTypePairedDevice.write(value.`companion`, buf)
             FfiConverterOptionalTypeVpnConfig.write(value.`vpn`, buf)
+            FfiConverterSequenceTypeWebTab.write(value.`webTabs`, buf)
     }
 }
 
@@ -5434,7 +6264,16 @@ data class Meta (
     /**
      * YouTube video key of the best trailer.
      */
-    var `trailerKey`: kotlin.String?
+    var `trailerKey`: kotlin.String?, 
+    /**
+     * Movies only: the rest of its collection (release order), then TMDB recommendations.
+     * Library::similar_movies keeps the ones this playlist has.
+     */
+    var `related`: List<RelatedTitle>, 
+    /**
+     * TMDB id (0 = unknown): what the built-in sources search by.
+     */
+    var `tmdbId`: kotlin.Long
 ) {
     
     companion object
@@ -5463,6 +6302,8 @@ public object FfiConverterTypeMeta: FfiConverterRustBuffer<Meta> {
             FfiConverterOptionalString.read(buf),
             FfiConverterSequenceTypeCastMember.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceTypeRelatedTitle.read(buf),
+            FfiConverterLong.read(buf),
         )
     }
 
@@ -5483,7 +6324,9 @@ public object FfiConverterTypeMeta: FfiConverterRustBuffer<Meta> {
             FfiConverterOptionalString.allocationSize(value.`poster`) +
             FfiConverterOptionalString.allocationSize(value.`backdrop`) +
             FfiConverterSequenceTypeCastMember.allocationSize(value.`cast`) +
-            FfiConverterOptionalString.allocationSize(value.`trailerKey`)
+            FfiConverterOptionalString.allocationSize(value.`trailerKey`) +
+            FfiConverterSequenceTypeRelatedTitle.allocationSize(value.`related`) +
+            FfiConverterLong.allocationSize(value.`tmdbId`)
     )
 
     override fun write(value: Meta, buf: ByteBuffer) {
@@ -5504,6 +6347,8 @@ public object FfiConverterTypeMeta: FfiConverterRustBuffer<Meta> {
             FfiConverterOptionalString.write(value.`backdrop`, buf)
             FfiConverterSequenceTypeCastMember.write(value.`cast`, buf)
             FfiConverterOptionalString.write(value.`trailerKey`, buf)
+            FfiConverterSequenceTypeRelatedTitle.write(value.`related`, buf)
+            FfiConverterLong.write(value.`tmdbId`, buf)
     }
 }
 
@@ -5644,6 +6489,83 @@ public object FfiConverterTypeProgramme: FfiConverterRustBuffer<Programme> {
 
 
 
+/**
+ * QR code for `text` (the share link): `size` x `size` modules, row by row, true = dark.
+ */
+data class QrCode (
+    var `size`: kotlin.UInt, 
+    var `modules`: List<kotlin.Boolean>
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeQrCode: FfiConverterRustBuffer<QrCode> {
+    override fun read(buf: ByteBuffer): QrCode {
+        return QrCode(
+            FfiConverterUInt.read(buf),
+            FfiConverterSequenceBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: QrCode) = (
+            FfiConverterUInt.allocationSize(value.`size`) +
+            FfiConverterSequenceBoolean.allocationSize(value.`modules`)
+    )
+
+    override fun write(value: QrCode, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`size`, buf)
+            FfiConverterSequenceBoolean.write(value.`modules`, buf)
+    }
+}
+
+
+
+data class RankedSource (
+    var `url`: kotlin.String, 
+    /**
+     * Estimated sustained bitrate required (with 25% headroom) in bits/sec.
+     */
+    var `requiredBps`: kotlin.ULong, 
+    /**
+     * True when probed/rolling bandwidth indicates this link can play without buffering.
+     */
+    var `sustainable`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRankedSource: FfiConverterRustBuffer<RankedSource> {
+    override fun read(buf: ByteBuffer): RankedSource {
+        return RankedSource(
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RankedSource) = (
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterULong.allocationSize(value.`requiredBps`) +
+            FfiConverterBoolean.allocationSize(value.`sustainable`)
+    )
+
+    override fun write(value: RankedSource, buf: ByteBuffer) {
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterULong.write(value.`requiredBps`, buf)
+            FfiConverterBoolean.write(value.`sustainable`, buf)
+    }
+}
+
+
+
 data class Recording (
     var `id`: kotlin.String, 
     var `title`: kotlin.String, 
@@ -5705,6 +6627,38 @@ public object FfiConverterTypeRecording: FfiConverterRustBuffer<Recording> {
             FfiConverterULong.write(value.`bytes`, buf)
             FfiConverterTypeRecordingStatus.write(value.`status`, buf)
             FfiConverterOptionalString.write(value.`error`, buf)
+    }
+}
+
+
+
+data class RelatedTitle (
+    var `title`: kotlin.String, 
+    var `year`: kotlin.String?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRelatedTitle: FfiConverterRustBuffer<RelatedTitle> {
+    override fun read(buf: ByteBuffer): RelatedTitle {
+        return RelatedTitle(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RelatedTitle) = (
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterOptionalString.allocationSize(value.`year`)
+    )
+
+    override fun write(value: RelatedTitle, buf: ByteBuffer) {
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterOptionalString.write(value.`year`, buf)
     }
 }
 
@@ -5838,6 +6792,142 @@ public object FfiConverterTypeSeries: FfiConverterRustBuffer<Series> {
 
 
 
+data class SourceCandidate (
+    var `url`: kotlin.String, 
+    var `height`: kotlin.UInt, 
+    /**
+     * 2 = preferred audio language, 1 = unspecified, 0 = other language.
+     */
+    var `langTier`: kotlin.UByte, 
+    /**
+     * Format richness score (Dolby Vision / HDR10+ / HDR10 / HEVC / Atmos) for tie-breaking within a rung.
+     */
+    var `formatScore`: kotlin.UInt, 
+    /**
+     * Known file size in bytes (from release label or probe Content-Range), 0 = unknown.
+     */
+    var `sizeBytes`: kotlin.ULong, 
+    /**
+     * Declared HLS master variant bandwidth in bps, 0 = unknown.
+     */
+    var `declaredBps`: kotlin.ULong, 
+    /**
+     * Measured download throughput for this host in bps (0 = not probed yet).
+     */
+    var `probedBps`: kotlin.ULong, 
+    /**
+     * -1 = failed probe, 0 = unprobed, 1 = verified reachable.
+     */
+    var `probeState`: kotlin.Byte, 
+    var `isProvider`: kotlin.Boolean, 
+    /**
+     * Original discovery/scraper priority index (lower = higher priority).
+     */
+    var `order`: kotlin.UInt
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSourceCandidate: FfiConverterRustBuffer<SourceCandidate> {
+    override fun read(buf: ByteBuffer): SourceCandidate {
+        return SourceCandidate(
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterByte.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SourceCandidate) = (
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterUInt.allocationSize(value.`height`) +
+            FfiConverterUByte.allocationSize(value.`langTier`) +
+            FfiConverterUInt.allocationSize(value.`formatScore`) +
+            FfiConverterULong.allocationSize(value.`sizeBytes`) +
+            FfiConverterULong.allocationSize(value.`declaredBps`) +
+            FfiConverterULong.allocationSize(value.`probedBps`) +
+            FfiConverterByte.allocationSize(value.`probeState`) +
+            FfiConverterBoolean.allocationSize(value.`isProvider`) +
+            FfiConverterUInt.allocationSize(value.`order`)
+    )
+
+    override fun write(value: SourceCandidate, buf: ByteBuffer) {
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterUInt.write(value.`height`, buf)
+            FfiConverterUByte.write(value.`langTier`, buf)
+            FfiConverterUInt.write(value.`formatScore`, buf)
+            FfiConverterULong.write(value.`sizeBytes`, buf)
+            FfiConverterULong.write(value.`declaredBps`, buf)
+            FfiConverterULong.write(value.`probedBps`, buf)
+            FfiConverterByte.write(value.`probeState`, buf)
+            FfiConverterBoolean.write(value.`isProvider`, buf)
+            FfiConverterUInt.write(value.`order`, buf)
+    }
+}
+
+
+
+/**
+ * Result of probing a candidate stream URL from the details page or before an ABR upgrade.
+ */
+data class SourceProbe (
+    var `ok`: kotlin.Boolean, 
+    var `bps`: kotlin.ULong, 
+    var `totalBytes`: kotlin.ULong, 
+    var `isHls`: kotlin.Boolean, 
+    var `maxHeight`: kotlin.UInt, 
+    var `declaredBps`: kotlin.ULong
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSourceProbe: FfiConverterRustBuffer<SourceProbe> {
+    override fun read(buf: ByteBuffer): SourceProbe {
+        return SourceProbe(
+            FfiConverterBoolean.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SourceProbe) = (
+            FfiConverterBoolean.allocationSize(value.`ok`) +
+            FfiConverterULong.allocationSize(value.`bps`) +
+            FfiConverterULong.allocationSize(value.`totalBytes`) +
+            FfiConverterBoolean.allocationSize(value.`isHls`) +
+            FfiConverterUInt.allocationSize(value.`maxHeight`) +
+            FfiConverterULong.allocationSize(value.`declaredBps`)
+    )
+
+    override fun write(value: SourceProbe, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`ok`, buf)
+            FfiConverterULong.write(value.`bps`, buf)
+            FfiConverterULong.write(value.`totalBytes`, buf)
+            FfiConverterBoolean.write(value.`isHls`, buf)
+            FfiConverterUInt.write(value.`maxHeight`, buf)
+            FfiConverterULong.write(value.`declaredBps`, buf)
+    }
+}
+
+
+
 data class SyncSummary (
     var `live`: kotlin.UInt, 
     var `movies`: kotlin.UInt, 
@@ -5876,6 +6966,53 @@ public object FfiConverterTypeSyncSummary: FfiConverterRustBuffer<SyncSummary> {
             FfiConverterUInt.write(value.`movies`, buf)
             FfiConverterUInt.write(value.`series`, buf)
             FfiConverterSequenceString.write(value.`skipped`, buf)
+    }
+}
+
+
+
+/**
+ * One of Auto's links for the TV page. `headers` = the "Name: value" lines the host checks.
+ */
+data class TvSource (
+    var `url`: kotlin.String, 
+    var `headers`: kotlin.String, 
+    var `label`: kotlin.String, 
+    var `height`: kotlin.UInt, 
+    var `hls`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTvSource: FfiConverterRustBuffer<TvSource> {
+    override fun read(buf: ByteBuffer): TvSource {
+        return TvSource(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TvSource) = (
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterString.allocationSize(value.`headers`) +
+            FfiConverterString.allocationSize(value.`label`) +
+            FfiConverterUInt.allocationSize(value.`height`) +
+            FfiConverterBoolean.allocationSize(value.`hls`)
+    )
+
+    override fun write(value: TvSource, buf: ByteBuffer) {
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterString.write(value.`headers`, buf)
+            FfiConverterString.write(value.`label`, buf)
+            FfiConverterUInt.write(value.`height`, buf)
+            FfiConverterBoolean.write(value.`hls`, buf)
     }
 }
 
@@ -6151,6 +7288,50 @@ public object FfiConverterTypeWatchState: FfiConverterRustBuffer<WatchState> {
 
 
 
+/**
+ * A website added as a tab from /connect. `nav`: "cursor" (on-screen pointer) or "focus"
+ * (remote jumps between links and buttons); touch and mouse just use the page.
+ */
+data class WebTab (
+    var `id`: kotlin.String, 
+    var `name`: kotlin.String, 
+    var `url`: kotlin.String, 
+    var `nav`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeWebTab: FfiConverterRustBuffer<WebTab> {
+    override fun read(buf: ByteBuffer): WebTab {
+        return WebTab(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: WebTab) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterString.allocationSize(value.`nav`)
+    )
+
+    override fun write(value: WebTab, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterString.write(value.`nav`, buf)
+    }
+}
+
+
+
 
 enum class ContentKind {
     
@@ -6320,6 +7501,73 @@ internal object uniffiCallbackInterfaceSyncListener {
  * @suppress
  */
 public object FfiConverterTypeSyncListener: FfiConverterCallbackInterface<SyncListener>()
+
+
+
+
+
+/**
+ * The app's Auto source search, lent to the LAN server so the TV page can fall back to it
+ * when the provider's copy won't play in the TV browser.
+ */
+public interface TvSourceFinder {
+    
+    /**
+     * Best first, for what this TV browser plays. `caps` = what the page detected, comma-separated
+     * ("4k,hevc10,hdr10,hlg,dv,av1"). Blocking (the scrapers take ~10-30 s); runs on a request thread.
+     */
+    fun `find`(`title`: kotlin.String, `year`: kotlin.String, `series`: kotlin.Boolean, `season`: kotlin.UInt, `episode`: kotlin.UInt, `id`: kotlin.String, `caps`: kotlin.String): List<TvSource>
+    
+    companion object
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceTvSourceFinder {
+    internal object `find`: UniffiCallbackInterfaceTvSourceFinderMethod0 {
+        override fun callback(`uniffiHandle`: Long,`title`: RustBuffer.ByValue,`year`: RustBuffer.ByValue,`series`: Byte,`season`: Int,`episode`: Int,`id`: RustBuffer.ByValue,`caps`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeTvSourceFinder.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`find`(
+                    FfiConverterString.lift(`title`),
+                    FfiConverterString.lift(`year`),
+                    FfiConverterBoolean.lift(`series`),
+                    FfiConverterUInt.lift(`season`),
+                    FfiConverterUInt.lift(`episode`),
+                    FfiConverterString.lift(`id`),
+                    FfiConverterString.lift(`caps`),
+                )
+            }
+            val writeReturn = { value: List<TvSource> -> uniffiOutReturn.setValue(FfiConverterSequenceTypeTvSource.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeTvSourceFinder.handleMap.remove(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceTvSourceFinder.UniffiByValue(
+        `find`,
+        uniffiFree,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_ziptv_core_fn_init_callback_vtable_tvsourcefinder(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypeTvSourceFinder: FfiConverterCallbackInterface<TvSourceFinder>()
 
 
 
@@ -6615,6 +7863,38 @@ public object FfiConverterOptionalTypePairedDevice: FfiConverterRustBuffer<Paire
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeQrCode: FfiConverterRustBuffer<QrCode?> {
+    override fun read(buf: ByteBuffer): QrCode? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeQrCode.read(buf)
+    }
+
+    override fun allocationSize(value: QrCode?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeQrCode.allocationSize(value)
+        }
+    }
+
+    override fun write(value: QrCode?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeQrCode.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeUpdateInfo: FfiConverterRustBuffer<UpdateInfo?> {
     override fun read(buf: ByteBuffer): UpdateInfo? {
         if (buf.get().toInt() == 0) {
@@ -6733,6 +8013,34 @@ public object FfiConverterOptionalTypeWatchProgress: FfiConverterRustBuffer<Watc
         } else {
             buf.put(1)
             FfiConverterTypeWatchProgress.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceBoolean: FfiConverterRustBuffer<List<kotlin.Boolean>> {
+    override fun read(buf: ByteBuffer): List<kotlin.Boolean> {
+        val len = buf.getInt()
+        return List<kotlin.Boolean>(len) {
+            FfiConverterBoolean.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.Boolean>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterBoolean.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.Boolean>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterBoolean.write(it, buf)
         }
     }
 }
@@ -6995,6 +8303,34 @@ public object FfiConverterSequenceTypeProgramme: FfiConverterRustBuffer<List<Pro
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeRankedSource: FfiConverterRustBuffer<List<RankedSource>> {
+    override fun read(buf: ByteBuffer): List<RankedSource> {
+        val len = buf.getInt()
+        return List<RankedSource>(len) {
+            FfiConverterTypeRankedSource.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RankedSource>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRankedSource.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RankedSource>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRankedSource.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeRecording: FfiConverterRustBuffer<List<Recording>> {
     override fun read(buf: ByteBuffer): List<Recording> {
         val len = buf.getInt()
@@ -7013,6 +8349,34 @@ public object FfiConverterSequenceTypeRecording: FfiConverterRustBuffer<List<Rec
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeRecording.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRelatedTitle: FfiConverterRustBuffer<List<RelatedTitle>> {
+    override fun read(buf: ByteBuffer): List<RelatedTitle> {
+        val len = buf.getInt()
+        return List<RelatedTitle>(len) {
+            FfiConverterTypeRelatedTitle.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RelatedTitle>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRelatedTitle.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RelatedTitle>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRelatedTitle.write(it, buf)
         }
     }
 }
@@ -7079,6 +8443,62 @@ public object FfiConverterSequenceTypeSeries: FfiConverterRustBuffer<List<Series
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeSourceCandidate: FfiConverterRustBuffer<List<SourceCandidate>> {
+    override fun read(buf: ByteBuffer): List<SourceCandidate> {
+        val len = buf.getInt()
+        return List<SourceCandidate>(len) {
+            FfiConverterTypeSourceCandidate.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SourceCandidate>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSourceCandidate.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SourceCandidate>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSourceCandidate.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTvSource: FfiConverterRustBuffer<List<TvSource>> {
+    override fun read(buf: ByteBuffer): List<TvSource> {
+        val len = buf.getInt()
+        return List<TvSource>(len) {
+            FfiConverterTypeTvSource.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TvSource>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTvSource.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TvSource>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTvSource.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeWatchProgress: FfiConverterRustBuffer<List<WatchProgress>> {
     override fun read(buf: ByteBuffer): List<WatchProgress> {
         val len = buf.getInt()
@@ -7100,6 +8520,62 @@ public object FfiConverterSequenceTypeWatchProgress: FfiConverterRustBuffer<List
         }
     }
 }
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeWebTab: FfiConverterRustBuffer<List<WebTab>> {
+    override fun read(buf: ByteBuffer): List<WebTab> {
+        val len = buf.getInt()
+        return List<WebTab>(len) {
+            FfiConverterTypeWebTab.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<WebTab>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeWebTab.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<WebTab>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeWebTab.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceOptionalString: FfiConverterRustBuffer<List<kotlin.String?>> {
+    override fun read(buf: ByteBuffer): List<kotlin.String?> {
+        val len = buf.getInt()
+        return List<kotlin.String?>(len) {
+            FfiConverterOptionalString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.String?>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterOptionalString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.String?>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterOptionalString.write(it, buf)
+        }
+    }
+}
         /**
          * `platform`: "pc" (wants .msi/.exe) or "apk" (wants .apk). None = up to date / offline.
          */ fun `checkUpdate`(`current`: kotlin.String, `platform`: kotlin.String): UpdateInfo? {
@@ -7107,6 +8583,41 @@ public object FfiConverterSequenceTypeWatchProgress: FfiConverterRustBuffer<List
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_ziptv_core_fn_func_check_update(
         FfiConverterString.lower(`current`),FfiConverterString.lower(`platform`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * "EN - The Drop (2024) 1080p" -> ("The Drop", "2024"): the core's title cleaner, for the app's source search.
+         */ fun `cleanName`(`raw`: kotlin.String): RelatedTitle {
+            return FfiConverterTypeRelatedTitle.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_func_clean_name(
+        FfiConverterString.lower(`raw`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Ranks every candidate (provider copies + scraped sources in one unified pool) for Auto playback:
+         * reachable links first, preferred audio language first, screen-capped highest resolution first,
+         * then bandwidth sustainability on that host, format richness, and discovery priority.
+         */ fun `lineupSources`(`candidates`: List<SourceCandidate>, `screen4k`: kotlin.Boolean, `durationSecs`: kotlin.UInt, `bandwidthBps`: kotlin.ULong): List<RankedSource> {
+            return FfiConverterSequenceTypeRankedSource.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_func_lineup_sources(
+        FfiConverterSequenceTypeSourceCandidate.lower(`candidates`),FfiConverterBoolean.lower(`screen4k`),FfiConverterUInt.lower(`durationSecs`),FfiConverterULong.lower(`bandwidthBps`),_status)
+}
+    )
+    }
+    
+ fun `qrCode`(`text`: kotlin.String): QrCode? {
+            return FfiConverterOptionalTypeQrCode.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_ziptv_core_fn_func_qr_code(
+        FfiConverterString.lower(`text`),_status)
 }
     )
     }

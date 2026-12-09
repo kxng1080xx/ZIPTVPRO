@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.widthIn
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +39,8 @@ import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -112,19 +117,17 @@ fun LiveScreen(model: AppModel) {
     }
 
     val phone = model.platform.device == DeviceClass.Touch
-    if (phone) model.platform.BackHandler(enabled = showChannels && !model.fullscreen) { showChannels = false }
+    model.platform.BackHandler(enabled = showChannels && !model.fullscreen) { showChannels = false }
     if (wide && !phone) {
         Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            // Narrow lists, wide player (v9 proportions).
-            CategoryColumn(model, ContentKind.LIVE, categories, categoryId, Modifier.width(200.dp).fillMaxHeight()) { categoryId = it }
-            // List and preview share the rest, so a big window doesn't make the video huge.
-            Column(Modifier.weight(1f).widthIn(min = 320.dp).fillMaxHeight()) {
-                if (categoryId != CAT_ALL) GuideButton(model) // the guide shows one category, so pick one first
-                ChannelList(model, channels, selected, Modifier.weight(1f), ::choose)
-            }
+            // One panel like phones: categories, then that category's channels with a back arrow.
+            val playingId = model.nowPlaying?.takeIf { it.live }?.streamId
+            LivePanel(model, categories, categoryId, channels, selected ?: channels.firstOrNull { it.streamId == playingId },
+                showChannels, { showChannels = it }, { categoryId = it }, ::choose,
+                Modifier.weight(1f).widthIn(min = 320.dp, max = 520.dp).fillMaxHeight().clip(RoundedCornerShape(16.dp)).background(Z.surface.copy(alpha = 0.5f)))
             // Started elsewhere (Home, mini player)? Show the playing channel's info anyway.
             val shown = selected ?: model.nowPlaying?.takeIf { it.live }?.let { p -> model.zapList.firstOrNull { it.streamId == p.streamId } }
-            PreviewPane(model, shown, Modifier.weight(1.25f).fillMaxHeight())
+            PreviewPane(model, shown, Modifier.weight(1.6f).fillMaxHeight())
         }
     } else {
         // Phones: the page's player plus one panel (categories, then that category's channels):
@@ -134,28 +137,15 @@ fun LiveScreen(model: AppModel) {
             LivePanel(model, categories, categoryId, channels, selected ?: channels.firstOrNull { it.streamId == playingId },
                 showChannels, { showChannels = it }, { categoryId = it }, ::choose, m)
         }
-        if (wide) Row(Modifier.fillMaxSize().padding(end = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                InlinePlayer(model, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)))
-            }
-            panel(Modifier.width(340.dp).fillMaxHeight())
+        // Landscape: same order as desktop (rail, channels, player); video on the right edge with its schedule under it.
+        if (wide) Row(Modifier.fillMaxSize().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            panel(Modifier.width(300.dp).fillMaxHeight().clip(RoundedCornerShape(16.dp)).background(Z.surface.copy(alpha = 0.5f)))
+            val shown = selected ?: model.nowPlaying?.takeIf { it.live }?.let { p -> model.zapList.firstOrNull { it.streamId == p.streamId } }
+            PreviewPane(model, shown, Modifier.weight(1f).fillMaxHeight())
         } else Column(Modifier.fillMaxSize()) {
             InlinePlayer(model, Modifier.fillMaxWidth())
             panel(Modifier.weight(1f).fillMaxWidth())
         }
-    }
-}
-
-@Composable
-private fun GuideButton(model: AppModel) {
-    Row(
-        Modifier.padding(start = 8.dp, bottom = 8.dp).focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
-            .background(Z.surfaceHigh).clickable { model.showGuide = true }.padding(horizontal = 16.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Rounded.CalendarViewWeek, null, tint = Z.focus, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("Show full guide", style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -240,16 +230,24 @@ private fun LivePanel(
         (androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInHorizontally { dir * it / 3 }) togetherWith
             (androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutHorizontally { -dir * it / 3 })
     }, label = "livePanel") { channelsMode ->
-        Column(Modifier.fillMaxSize()) {
+        // TV remote: the focused row disappears with the swap, so hand focus to the new list.
+        val fr = remember { androidx.compose.ui.focus.FocusRequester() }
+        if (model.platform.device == DeviceClass.Tv) LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+        Column(Modifier.fillMaxSize().focusRequester(fr).focusGroup()) {
             if (channelsMode) {
-                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                var query by remember(categoryId) { mutableStateOf("") }
+                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconAction(Icons.Rounded.ArrowBack, "Back to categories") { setShowChannels(false) }
-                    Text(categories.firstOrNull { it.id == categoryId }?.name ?: "Channels", Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (categoryId != CAT_ALL) IconAction(Icons.Rounded.CalendarViewWeek, "Full guide") { model.showGuide = true }
+                    ChannelSearch(query, "Search ${categories.firstOrNull { it.id == categoryId }?.name ?: "channels"}",
+                        Modifier.weight(1f).padding(end = 8.dp)) { query = it }
+                    if (categoryId != CAT_ALL) Text("Guide", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50)).background(Z.surfaceHigh)
+                            .clickable { model.showGuide = true }.padding(horizontal = 16.dp, vertical = 8.dp))
                 }
-                ChannelList(model, channels, current, Modifier.weight(1f).padding(horizontal = 6.dp), choose)
+                val q = fold(query.trim())
+                val shown = remember(channels, q) { if (q.isEmpty()) channels else channels.filter { fold(it.name).contains(q) } }
+                if (shown.isEmpty()) Text("No channels match", Modifier.padding(20.dp), color = Z.textMuted)
+                ChannelList(model, shown, current, Modifier.weight(1f).padding(horizontal = 6.dp), choose)
             } else {
                 Text("Categories", Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp),
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -261,6 +259,34 @@ private fun LivePanel(
     }
 }
 
+/** Filters the open category's channels by name (accents and case ignored). */
+@Composable
+private fun ChannelSearch(query: String, hint: String, modifier: Modifier, onChange: (String) -> Unit) {
+    androidx.compose.foundation.text.BasicTextField(
+        value = query, onValueChange = onChange, singleLine = true,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = Z.text),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(Z.focus),
+        keyboardOptions = tvKeyboard(),
+        modifier = modifier.okOpensKeyboard().focusRing(RoundedCornerShape(50)),
+        decorationBox = { inner ->
+            Row(Modifier.clip(RoundedCornerShape(50)).background(Z.surfaceHigh).padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Search, null, tint = Z.textMuted, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) Text(hint, color = Z.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    inner()
+                }
+                if (query.isNotEmpty()) Icon(Icons.Rounded.Close, "Clear", tint = Z.textMuted,
+                    modifier = Modifier.size(20.dp).clip(RoundedCornerShape(50)).clickable { onChange("") })
+            }
+        },
+    )
+}
+
+private fun fold(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
+    .replace(Regex("""\p{M}+"""), "").lowercase()
+
 /** The page's own player (phone Live): video + the same controls as the preview pane. */
 @Composable
 private fun InlinePlayer(model: AppModel, modifier: Modifier) {
@@ -268,6 +294,7 @@ private fun InlinePlayer(model: AppModel, modifier: Modifier) {
         val playing = model.nowPlaying
         if (playing != null && !model.fullscreen && !model.pip) {
             model.player.Surface(Modifier.fillMaxSize())
+            PlayerStatus(model)
             PlayerChrome(model, playing, inFullscreen = false)
         } else if (playing == null) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -292,16 +319,18 @@ private fun PreviewPane(model: AppModel, channel: Channel?, modifier: Modifier) 
             else Text("Pick a channel", Modifier.align(Alignment.Center), color = Z.textMuted)
             val playing = model.nowPlaying
             // Same controls as fullscreen (v9): NOW/NEXT, Go Live, Volume, More (⋯), Fullscreen.
-            if (playing != null && !model.fullscreen && !model.pip) PlayerChrome(model, playing, inFullscreen = false)
+            if (playing != null && !model.fullscreen && !model.pip) { PlayerStatus(model); PlayerChrome(model, playing, inFullscreen = false) }
         }
         if (channel == null) return@Column
-        Row(Modifier.padding(start = 18.dp, end = 8.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(channel.name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val short = LocalShort.current // landscape phone: every dp under the video counts
+        Row(Modifier.padding(start = if (short) 12.dp else 18.dp, end = 4.dp, top = if (short) 2.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(channel.name, Modifier.weight(1f), style = if (short) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val fav = model.userVersion.let { model.isFavorite(ContentKind.LIVE, channel.streamId) }
             IconAction(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (fav) "Remove favorite" else "Add favorite",
                 if (fav) Z.gold else Z.textMuted) { model.toggleFavorite(ContentKind.LIVE, channel.streamId) }
         }
-        GuideList(model, channel, guide, Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 8.dp))
+        GuideList(model, channel, guide, Modifier.verticalScroll(rememberScrollState()).padding(horizontal = if (short) 6.dp else 10.dp, vertical = if (short) 2.dp else 8.dp))
     }
 }
 

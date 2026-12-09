@@ -34,9 +34,13 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Devices
@@ -64,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.rounded.Stream
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Minimize
@@ -71,9 +76,20 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -93,9 +109,10 @@ private enum class Section(val title: String, val icon: ImageVector) {
     Application("Application", Icons.Rounded.Apps),
 }
 
-/** v9 layout: sections on the left, cards on the right. Phones: section list, tap to open. */
+/** v9 layout: sections on the left, cards on the right. Phones: section list, tap to open. TV: [TvSettings]. */
 @Composable
 fun SettingsScreen(model: AppModel) {
+    if (LocalDevice.current == DeviceClass.Tv) return TvSettings(model)
     val wide = LocalWide.current
     var section by remember { mutableStateOf<Section?>(if (wide) Section.Account else null) }
     if (wide && section == null) section = Section.Account
@@ -146,13 +163,60 @@ fun SettingsScreen(model: AppModel) {
     }
 }
 
+/** Inside a TV's overscan-safe area (5% of the 960dp-wide 10-foot canvas). */
+private val TV_SAFE = 48.dp
+
+/**
+ * TV: the sections are pills under the app's own pill bar, so the remote only ever goes up / down between bar,
+ * sections and page, and left / right along a row. Landing on a section opens it (no OK); coming back up from
+ * the page returns to the section it shows (focusRestorer), never a neighbour that would switch the page.
+ */
 @Composable
-private fun SectionPage(model: AppModel, s: Section, back: (() -> Unit)?) {
+private fun TvSettings(model: AppModel) {
+    var section by remember { mutableStateOf(Section.Account) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(start = TV_SAFE, end = TV_SAFE, top = 6.dp, bottom = 4.dp).focusRestorer().focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Section.entries.forEach { s ->
+                val on = s == section
+                Row(
+                    Modifier.focusRing(RoundedCornerShape(50)).onFocusChanged { if (it.isFocused) section = s }
+                        .clip(RoundedCornerShape(50)).background(if (on) Z.accentGradient else SolidColor(Z.surfaceHigh))
+                        .clickable { section = s }.padding(start = 16.dp, end = 20.dp, top = 11.dp, bottom = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(s.icon, null, tint = if (on) Color.White else Z.textMuted, modifier = Modifier.size(20.dp))
+                    Text(s.title, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleMedium,
+                        color = if (on) Color.White else Z.textMuted)
+                }
+            }
+        }
+        AnimatedContent(section, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(90)) },
+            modifier = Modifier.weight(1f)) { s -> SectionPage(model, s, back = null, tv = true) }
+    }
+}
+
+@Composable
+private fun SectionPage(model: AppModel, s: Section, back: (() -> Unit)?, tv: Boolean = false) {
+    val scroll = rememberScrollState()
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val scope = rememberCoroutineScope()
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = if (back == null) 28.dp else 14.dp).padding(bottom = 32.dp).widthIn(max = 760.dp),
+        Modifier.fillMaxSize()
+            // TV: text after the last button (notes, the QR code) can't take focus, so Down past it scrolls instead.
+            .then(if (!tv) Modifier else Modifier.onKeyEvent { e ->
+                val down = when (e.key) { Key.DirectionDown -> true; Key.DirectionUp -> false; else -> return@onKeyEvent false }
+                if (e.type == KeyEventType.KeyDown &&
+                    !focusManager.moveFocus(if (down) FocusDirection.Down else FocusDirection.Up))
+                    scope.launch { scroll.animateScrollBy(if (down) 260f else -260f) }
+                true
+            })
+            .verticalScroll(scroll)
+            .padding(horizontal = if (tv) TV_SAFE else if (back == null) 28.dp else 14.dp).padding(bottom = 32.dp)
+            .widthIn(max = if (tv) 860.dp else 760.dp),
     ) {
-        Row(Modifier.padding(top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // TV: the selected pill already names the page.
+        if (!tv) Row(Modifier.padding(top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             back?.let { IconAction(Icons.Rounded.ArrowBack, "Back", onClick = it) }
             Text(s.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         }
@@ -168,15 +232,28 @@ private fun SectionPage(model: AppModel, s: Section, back: (() -> Unit)?) {
 @Composable
 private fun AccountSection(model: AppModel) {
     var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<String?>(null) }
     var confirmRemoveAll by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(model.playlists) { model.loadAccounts() }
+    // Activation set on the ZIPTV Pro website (/connect).
+    model.device?.expiresAt?.let { exp ->
+        Group(null) { SettingRow(Icons.Rounded.Cloud, "Activation", "Expires ${shortDate(exp)}") }
+    }
     Group("Playlists") {
         model.playlists.forEachIndexed { i, p ->
             if (i > 0) Divider()
             val isActive = model.active?.id == p.id
-            SettingRow(Icons.Rounded.PlaylistPlay, p.name, if (isActive) "Playing from this playlist" else "Tap to switch",
+            // The provider's own account expiry, checked when this page opens.
+            val exp = model.accounts[p.id]?.expiresAt?.let { "Expires " + shortDate(it) }
+            SettingRow(Icons.Rounded.PlaylistPlay, p.name,
+                listOfNotNull(if (isActive) "Playing from this playlist" else null, exp).joinToString(" · ").ifEmpty { null },
                 onClick = { if (!isActive) model.open(p) }) {
                 if (isActive) Icon(Icons.Rounded.CheckCircle, "Active", tint = Z.focus, modifier = Modifier.size(22.dp))
+                IconAction(Icons.Rounded.Edit, "Edit ${p.name}", Z.textMuted) { editing = if (editing == p.id) null else p.id }
                 IconAction(Icons.Rounded.Delete, "Remove ${p.name}", Z.textMuted) { model.remove(p) }
+            }
+            AnimatedVisibility(editing == p.id, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                Box(Modifier.padding(16.dp)) { PlaylistEditor(model, p) { editing = null } }
             }
         }
         if (model.playlists.isNotEmpty()) Divider()
@@ -234,9 +311,9 @@ private fun CompanionGroup(model: AppModel) {
             SettingRow(Icons.Rounded.Devices, "Pair a phone and a PC", "Continue watching across PC & mobile")
             Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(pairCode, { pairCode = it.uppercase().take(8) }, singleLine = true,
-                    label = { Text("Other device's code") },
+                    label = { Text("Other device's code") }, keyboardOptions = tvKeyboard(),
                     colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Z.focus, unfocusedBorderColor = Z.surfaceHigh),
-                    modifier = Modifier.weight(1f))
+                    modifier = Modifier.weight(1f).okOpensKeyboard())
                 Spacer(Modifier.width(10.dp))
                 Chip("Pair", pairCode.length >= 4) {
                     if (pairCode.length >= 4) scope.launch {
@@ -261,6 +338,14 @@ private fun PlaybackSection(model: AppModel) {
     }
     Text("Switch to HLS if channels won't start on your provider. Applies to the next channel you open.",
         color = Z.textMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
+    Group("Movies & series") {
+        val lang = model.userVersion.let { model.audioLanguage }
+        SettingRow(Icons.Rounded.Translate, "Audio language", com.ziptv.sources.SourceLanguage.labelOf(lang))
+        Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            com.ziptv.sources.SourceLanguage.OPTIONS.forEach { (code, name) -> Chip(name, code == lang) { model.setAudioLanguage(code) } }
+        }
+    }
     Group("Sleep timer") {
         val left = model.sleepAt?.let { ((it - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) }
         SettingRow(Icons.Rounded.Bedtime, "Stop playback after", left?.let { "$it min left" } ?: "Off")
@@ -274,8 +359,22 @@ private fun PlaybackSection(model: AppModel) {
         val deint = model.userVersion.let { model.user?.setting("deinterlace") == "1" }
         SettingRow(Icons.Rounded.Bolt, "Deinterlace (60fps)", "Smoother sports and news on interlaced channels",
             onClick = { model.toggleDeinterlace() }) {
-            Switch(checked = deint, onCheckedChange = { model.toggleDeinterlace() },
+            Switch(checked = deint, onCheckedChange = null,
                 colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
+        }
+        Divider()
+        val up = model.userVersion.let { model.user?.setting("upscale") == "1" }
+        SettingRow(Icons.Rounded.HighQuality, "Upscaler", "Sharper picture on SD and 720p channels. Uses more processing power",
+            onClick = { model.toggleUpscale() }) {
+            Switch(checked = up, onCheckedChange = null,
+                colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
+        }
+        if (model.webTabs.isNotEmpty()) {
+            Divider()
+            SettingRow(Icons.Rounded.Block, "Ad blocker", "Web tabs", onClick = { model.toggleAdblock() }) {
+                Switch(checked = model.adblockOn, onCheckedChange = null,
+                    colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
+            }
         }
     }
 }
@@ -294,19 +393,28 @@ private fun NetworkSection(model: AppModel) {
             Column(horizontalAlignment = Alignment.End) {
                 Text(d?.status?.replaceFirstChar { it.uppercase() } ?: "Offline", fontWeight = FontWeight.SemiBold,
                     color = if (d == null) Z.live else Z.text)
-                d?.expiresAt?.let { Text("Expires ${it.take(10)}", color = Z.textMuted, style = MaterialTheme.typography.labelMedium) }
+                d?.expiresAt?.let { Text("Expires ${shortDate(it)}", color = Z.textMuted, style = MaterialTheme.typography.labelMedium) }
             }
         }
     }
     Text("Enter this code on the ZIPTV Pro website to send playlists to this device.", color = Z.textMuted,
         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
     // v9's Smart TV Access: any TV browser on this Wi-Fi (Samsung, LG...) opens the app served from here.
-    Group("Smart TV access") {
-        val url = remember { model.lan.tvUrl() }
-        SettingRow(Icons.Rounded.Tv, url ?: "Unavailable", if (url != null) "Open this in your TV's web browser" else "Couldn't start the TV server")
+    // PC and phones/tablets; not on a TV box (it is the TV).
+    if (model.platform.device != DeviceClass.Tv) {
+        Group("Smart TV access") {
+            val url = remember { model.lan.tvUrl() }
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            var copied by remember(url) { mutableStateOf(false) }
+            androidx.compose.runtime.LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(1500); copied = false } }
+            SettingRow(Icons.Rounded.Tv, url ?: "Unavailable",
+                if (url == null) "Couldn't start the TV server" else if (copied) "Copied" else "Copy the address to open in your TV's browser",
+                onClick = url?.let { address -> { clipboard.setText(androidx.compose.ui.text.AnnotatedString(address)); copied = true } })
+        }
+        Text(if (model.platform.device == DeviceClass.Desktop) "Works while ZIPTV Pro is open on this device. Recordings started on the TV are saved here."
+            else "Open the address in your TV's web browser. Movies stream straight to the TV; once the TV is in use you can lock this phone or use other apps.", color = Z.textMuted,
+            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
     }
-    Text("Works while ZIPTV Pro is open on this device. Recordings started on the TV are saved here.", color = Z.textMuted,
-        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
     model.platform.tunnel?.let { AwayFromHome(model, it) }
 }
 
@@ -321,7 +429,7 @@ private fun AwayFromHome(model: AppModel, t: ShareTunnel) {
         SettingRow(Icons.Rounded.Public, "Private internet link",
             note ?: when { link != null -> "On"; on -> "Connecting…"; else -> "Watch this library from anywhere, in any browser" },
             onClick = { if (on) t.stop() else t.start(model.lan.port().toInt()) }) {
-            Switch(checked = on, onCheckedChange = { if (it) t.start(model.lan.port().toInt()) else t.stop() },
+            Switch(checked = on, onCheckedChange = null,
                 colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
         }
         if (link != null) {
@@ -331,6 +439,12 @@ private fun AwayFromHome(model: AppModel, t: ShareTunnel) {
             SettingRow(Icons.Rounded.Link, link, "Open it on your phone or any browser. A new link each time the app starts",
                 onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(link)); copied = true }) {
                 Text(if (copied) "Copied" else "Copy", color = Z.focus, style = MaterialTheme.typography.labelLarge)
+            }
+            Divider()
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                QrImage(link, Modifier.size(168.dp))
+                Text("Or scan this with your phone's camera", Modifier.padding(start = 20.dp), color = Z.textMuted,
+                    style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
@@ -358,13 +472,13 @@ private fun ApplicationSection(model: AppModel) {
         Group("Startup") {
             SettingRow(Icons.Rounded.PowerSettingsNew, "Run at startup", "Open ZIPTV Pro when Windows starts",
                 onClick = { set(!auto.first, auto.second) }) {
-                Switch(checked = auto.first, onCheckedChange = { set(it, auto.second) },
+                Switch(checked = auto.first, onCheckedChange = null,
                     colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
             }
             Divider()
             SettingRow(Icons.Rounded.Minimize, "Start minimized", "When opened at startup",
                 onClick = { if (auto.first) set(true, !auto.second) }) {
-                Switch(checked = auto.second, enabled = auto.first, onCheckedChange = { set(true, it) },
+                Switch(checked = auto.second, enabled = auto.first, onCheckedChange = null,
                     colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
             }
         }
@@ -387,6 +501,18 @@ private fun ApplicationSection(model: AppModel) {
             })
         Divider()
         SettingRow(Icons.Rounded.Info, "ZIPTV Pro ${model.platform.appVersion}", "${model.platform.device.name} layout")
+        var crash by remember { mutableStateOf(CrashLog.read()) }
+        crash?.let { report ->
+            val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+            var copied by remember { mutableStateOf(false) }
+            Divider()
+            SettingRow(Icons.Rounded.BugReport, "Crash report", report.lineSequence().drop(1).firstOrNull { it.isNotBlank() },
+                tint = Z.live, onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(report)); copied = true }) {
+                Text(if (copied) "Copied" else "Copy", color = Z.focus, style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.width(6.dp))
+                androidx.compose.material3.TextButton(onClick = { CrashLog.clear(); crash = null }) { Text("Clear", color = Z.textMuted) }
+            }
+        }
     }
 }
 
@@ -431,3 +557,61 @@ private fun SettingRow(
         Row(verticalAlignment = Alignment.CenterVertically) { trailing() }
     }
 }
+
+/** QR code of [text], dark on a white card with the quiet zone scanners need. */
+@Composable
+fun QrImage(text: String, modifier: Modifier) {
+    val qr = remember(text) { runCatching { com.ziptv.core.qrCode(text) }.getOrNull() } ?: return
+    androidx.compose.foundation.Canvas(modifier.clip(RoundedCornerShape(12.dp)).background(Color.White)) {
+        val n = qr.size.toInt()
+        val cell = size.minDimension / (n + 4) // 2-module quiet zone each side
+        for (y in 0 until n) for (x in 0 until n) if (qr.modules[y * n + x])
+            drawRect(Color.Black, androidx.compose.ui.geometry.Offset((x + 2) * cell, (y + 2) * cell),
+                androidx.compose.ui.geometry.Size(cell + 0.5f, cell + 0.5f)) // +0.5: no hairline gaps
+    }
+}
+
+/** Header shortcut for "Watch away from home": turns the link on and shows it with its QR. */
+@Composable
+fun ShareDialog(model: AppModel, t: ShareTunnel, onDismiss: () -> Unit) {
+    val url by t.url.collectAsState()
+    val note by t.note.collectAsState()
+    val link = url?.takeIf { it.isNotEmpty() }?.let { model.lan.shareLink(it) }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(Modifier.widthIn(max = 440.dp).clip(RoundedCornerShape(16.dp)).background(Z.surface).padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Watch away from home", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("Scan on your phone, or open the link in any browser.", Modifier.padding(top = 4.dp, bottom = 16.dp),
+                color = Z.textMuted, style = MaterialTheme.typography.bodyMedium)
+            if (link != null) {
+                QrImage(link, Modifier.size(220.dp))
+                val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+                var copied by remember(link) { mutableStateOf(false) }
+                Text(link, Modifier.padding(top = 14.dp), style = MaterialTheme.typography.bodySmall, color = Z.textMuted,
+                    maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    androidx.compose.material3.TextButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(link)); copied = true }) {
+                        Text(if (copied) "Copied" else "Copy link")
+                    }
+                    androidx.compose.material3.TextButton(onClick = { t.stop(); onDismiss() }) { Text("Turn off", color = Z.live) }
+                    androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Done") }
+                }
+            } else {
+                Box(Modifier.size(220.dp).clip(RoundedCornerShape(12.dp)).background(Z.surfaceHigh), contentAlignment = Alignment.Center) {
+                    Text(note ?: "Connecting…", Modifier.padding(16.dp), color = Z.textMuted,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+                androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.padding(top = 10.dp)) { Text("Close") }
+            }
+        }
+    }
+}
+
+/** "2027-01-12…" -> "12 Jan 2027" (unparseable: as given). java.text: Android 7 has no java.time. */
+internal fun shortDate(iso: String): String = runCatching {
+    val d = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ENGLISH).parse(iso.take(10))!!
+    java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.ENGLISH).format(d)
+}.getOrElse { iso.take(10) }
+
+internal fun shortDate(epochSeconds: Long): String =
+    java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.ENGLISH).format(java.util.Date(epochSeconds * 1000))

@@ -4,26 +4,40 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZIPTV Pro</title>
+<meta name="theme-color" content="#090B11">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="ZIPTV">
 <link rel="stylesheet" href="/tv/app.css">
+<link rel="stylesheet" href="/tv/web.css">
 </head>
-<body>
-<nav id="rail">
+<body class="over">
+<div id="shade"></div>
+<header id="nav">
   <div class="brand">ZIPTV <b>PRO</b></div>
-  <a class="nav f" data-view="home" tabindex="0">Home</a>
-  <a class="nav f" data-view="live" tabindex="0">Live TV</a>
-  <a class="nav f" data-view="movies" tabindex="0">Movies</a>
-  <a class="nav f" data-view="series" tabindex="0">Series</a>
-  <a class="nav f" data-view="search" tabindex="0">Search</a>
-  <a class="nav f" data-view="recordings" tabindex="0">Recordings</a>
-  <div class="clock" id="clock"></div>
-</nav>
+  <nav class="pill" role="tablist">
+    <a class="tab" data-view="home" role="tab" tabindex="0">Home</a>
+    <a class="tab" data-view="live" role="tab" tabindex="0">Live TV</a>
+    <a class="tab" data-view="movies" role="tab" tabindex="0">Movies</a>
+    <a class="tab" data-view="series" role="tab" tabindex="0">Series</a>
+    <a class="tab" data-view="anime" role="tab" tabindex="0">Anime</a>
+  </nav>
+  <div class="acts">
+    <a class="ia dim f nav-act" data-view="search" tabindex="0" aria-label="Search"></a>
+    <a class="ia dim f nav-act" id="fsnav" tabindex="0" aria-label="Full screen"></a>
+    <a class="ia dim f nav-act" data-view="settings" tabindex="0" aria-label="Settings"></a>
+  </div>
+</header>
 <main id="main"></main>
 <div id="player" class="hidden">
   <video id="video" playsinline></video>
   <div id="loading" class="loading"><div class="spinner"></div><div class="lt"></div></div>
   <div id="osd" class="osd off"></div>
 </div>
+<div id="pop" class="hidden"></div>
 <div id="toast" class="toast hidden"></div>
+<script src="/tv/pc.js"></script>
 <script src="/tv/app.js"></script>
 </body>
 </html>

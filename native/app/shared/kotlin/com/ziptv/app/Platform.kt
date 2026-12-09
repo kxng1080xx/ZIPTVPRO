@@ -23,14 +23,51 @@ sealed interface PlayerState {
     data class Failed(val message: String) : PlayerState
 }
 
+/** How the picture fills the screen: whole picture (black bars), zoomed to fill (edges cut), or stretched. */
+enum class PictureSize { Fit, Fill, Stretch }
+
 /** An audio or subtitle track. id -1 = "off" (subtitles). */
 data class Track(val id: Int, val name: String)
+
+/**
+ * VLC's audio-language option only matches tracks tagged with a language; dual-audio rips often aren't, so the first
+ * track (Hindi, Russian…) plays. When the track on isn't in [lang] but another one's name says it is ("Track 2 -
+ * [English]", "ENG 5.1"), that one. null = keep the current track.
+ */
+internal fun preferredAudioTrack(tracks: List<Track>, current: Int, lang: String): Int? {
+    val locale = java.util.Locale(lang)
+    val words = setOf(lang, runCatching { locale.isO3Language }.getOrDefault(""), locale.getDisplayLanguage(java.util.Locale.ENGLISH))
+        .map { it.lowercase() }.filter { it.isNotBlank() }.toSet()
+    fun speaks(t: Track) = Regex("[a-z]+").findAll(t.name.lowercase()).any { it.value in words }
+    if (tracks.size < 2 || tracks.firstOrNull { it.id == current }?.let(::speaks) == true) return null
+    return tracks.firstOrNull(::speaks)?.id
+}
+
+/** A resume seek can jump from zero to the requested time before the decoder starts. */
+internal class SwitchProgress(resumeMs: Long) {
+    private val earliest = (resumeMs - 2_000).coerceAtLeast(0)
+    private var previous: Long? = null
+
+    fun advanced(playing: Boolean, positionMs: Long): Boolean {
+        val last = previous
+        previous = positionMs.takeIf { playing && it >= earliest }
+        return previous != null && last != null && positionMs > last
+    }
+}
+
+data class PlaybackDiagnostics(val bufferingMs: Long, val droppedFrames: Int?)
 
 /** libVLC on Android, vlcj (VLC 3) on desktop. */
 interface VideoPlayer {
     val state: StateFlow<PlayerState>
     /** Deinterlace (yadif2x = smooth 50/60 fps on interlaced sports/news). Applies on the next play(). */
     var deinterlace: Boolean
+    /** Upscaler: sharpen filter (+ high-quality scaling on PC). Applies on the next play(). */
+    var upscale: Boolean
+    /** Applies at once. */
+    var pictureSize: PictureSize
+    /** Preferred audio language (ISO code, "en"): files with several audio tracks start on it. Next play(). */
+    var audioLanguage: String
     /** startMs > 0 resumes a movie/episode where the user left off. */
     fun play(url: String, startMs: Long = 0)
     fun togglePause()
@@ -38,11 +75,35 @@ interface VideoPlayer {
     fun release()
     fun positionMs(): Long
     fun durationMs(): Long
+    /** The picture's real size (width to height) once playing; null = not known yet. */
+    fun videoSize(): Pair<Int, Int>? = null
+    fun diagnostics(): PlaybackDiagnostics? = null
     fun seekTo(ms: Long)
     fun audioTracks(): List<Track>
     fun subtitleTracks(): List<Track>
     fun selectAudio(id: Int)
     fun selectSubtitle(id: Int)
+    /** The audio / subtitle track on now (-1 = none / unknown). */
+    fun audioTrack(): Int = -1
+    fun subtitleTrack(): Int = -1
+    /** Adds a subtitle file (http URL) to what's playing; [select] turns it on. */
+    fun addSubtitle(url: String, select: Boolean) {}
+    /**
+     * Cross-cuts to [url] (another quality rung of the same movie/episode): pre-buffers a muted standby decoder
+     * slightly ahead on desktop (or pre-warms the upstream stream on Android's hardware SurfaceView), verifies
+     * duration compatibility within [maxDurationDiffMs] so Extended/Director's Cuts don't jump mid-scene, and swaps.
+     */
+    fun switchSeamless(
+        url: String,
+        subtitles: List<Pair<String, Boolean>> = emptyList(),
+        maxDurationDiffMs: Long = 20_000L,
+        urgent: Boolean = false,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        play(url, positionMs())
+        subtitles.forEach { (u, sel) -> addSubtitle(u, sel) }
+        onResult(true)
+    }
     /** 0..100 */
     var volume: Int
     var muted: Boolean
@@ -73,13 +134,22 @@ interface Platform {
      *  Blocking; null = installer opened, else an error to show. Unsupported -> open the link instead. */
     val inAppUpdate: Boolean get() = false
     fun downloadAndInstall(url: String, progress: (Float) -> Unit): String? = "unsupported"
+    /** Android: Update was pressed, sent to "install unknown apps", and allowing it restarted the app. True once. */
+    fun takeUpdateResume(): Boolean = false
     /** Launch with the OS (desktop). null = not supported here; else (on, minimized). */
     fun autostart(): Pair<Boolean, Boolean>? = null
     fun setAutostart(on: Boolean, minimized: Boolean) {}
     /** Internet tunnel to this device's LAN server (desktop: Cloudflare quick tunnel). null = not here. */
     val tunnel: ShareTunnel? get() = null
+    /** The screen can show 4K (3840 px or more): built-in sources then pick 4K links first. */
+    val screen4k: Boolean get() = false
+    /** Screen HDR + hardware decoders, for Auto's pick. Default (PC): decodes everything, SDR picture (the frame
+     *  callback is 8-bit, so HDR is tone-mapped). */
+    val caps: com.ziptv.sources.DeviceCaps get() = com.ziptv.sources.DeviceCaps(screen4k = screen4k)
     /** Picture-in-picture where the OS supports it; false = not available. */
     fun enterPip(): Boolean = false
+    /** PC: model.pip opens a floating always-on-top window instead of the in-app mini player. */
+    val ownPipWindow: Boolean get() = false
 
     /** Space to keep clear of a camera cut-out (Android full-screen); zero elsewhere. */
     @Composable
@@ -88,6 +158,12 @@ interface Platform {
     /** Android: system back / remote BACK. Desktop: Escape. */
     @Composable
     fun BackHandler(enabled: Boolean, onBack: () -> Unit)
+
+    /** A web tab's page (Android WebView, PC Edge WebView2). Fills [controls]; [blockAds] = Settings switch. */
+    @Composable
+    fun WebPage(tab: com.ziptv.core.WebTab, adblock: com.ziptv.core.AdBlock, blockAds: Boolean, controls: WebControls, modifier: Modifier) {
+        androidx.compose.material3.Text("Web tabs aren't available on this device", modifier)
+    }
 }
 
 /** "Watch away from home": exposes the LAN server (Smart TV page) on a public HTTPS URL. */

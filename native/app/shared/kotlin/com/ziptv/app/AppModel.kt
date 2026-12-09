@@ -3,11 +3,13 @@ package com.ziptv.app
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.ziptv.sources.Sources
 import com.ziptv.core.Channel
 import com.ziptv.core.Cloud
 import com.ziptv.core.ContentKind
 import com.ziptv.core.CoreException
 import com.ziptv.core.DeviceState
+import com.ziptv.core.Movie
 import com.ziptv.core.Provider
 import com.ziptv.core.Reminder
 import com.ziptv.core.SyncListener
@@ -15,12 +17,21 @@ import com.ziptv.core.UserStore
 import com.ziptv.core.WatchProgress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A saved playlist. remoteId != null = it lives on this device's cloud record
@@ -59,12 +70,38 @@ class PlaylistStore(dir: String) {
     }
 }
 
-enum class Tab { Home, Live, Movies, Series, Search, Settings }
+enum class Tab { Home, Live, Movies, Series, Anime, Search, Settings, Web }
 
 sealed interface Screen {
     data object Welcome : Screen
+    /** Launch with a saved playlist: logo while the cached catalog loads (was a flash of the activation code). */
+    data object Loading : Screen
     data class Syncing(val message: String) : Screen
     data object Main : Screen
+}
+
+private const val MAX_RETRIES = 4
+private const val LOAD_TIMEOUT_MS = 20_000L // loading this long with no picture counts as a failed attempt
+private const val VOD_TIMEOUT_MS = 12_000L  // movies/episodes have a backup (the built-in sources), so give up on a link sooner
+private const val INITIAL_LINEUP_MS = 3_000L // brief window for top-rung discovery when Play is pressed outside Details
+private const val LINEUP_TTL_MS = 20 * 60_000L
+private const val THROTTLE_COOLDOWN_MS = 75_000L
+private const val UPGRADE_STABLE_MS = 45_000L
+
+/** A source can keep reporting Playing after its media clock stops. */
+internal class PlaybackTimeout(private val seekable: Boolean, startedAt: Long) {
+    var lastProgress = startedAt
+        private set
+    private var lastPosition = -1L
+
+    fun expired(state: PlayerState, position: Long, now: Long, limit: Long): Boolean {
+        if (state == PlayerState.Paused || (state == PlayerState.Playing && (!seekable || position != lastPosition))) {
+            lastProgress = now
+        }
+        lastPosition = position
+        return (state == PlayerState.Playing || state is PlayerState.Buffering || state == PlayerState.Idle) &&
+            now - lastProgress > limit
+    }
 }
 
 enum class PlayKind { Live, Catchup, Movie, Episode, Recording }
@@ -79,6 +116,14 @@ data class Playable(
     val image: String? = null,
     val extension: String? = null,
     val seriesId: String? = null,
+    /** Movies and episodes: what the built-in sources look for (and Auto lines up alongside provider copies). */
+    val source: SourceQuery? = null,
+    /** An episode's own description (the pause screen; movies use TMDB's). */
+    val plot: String? = null,
+    /** Known runtime in seconds (0 = unknown), used by Rust's `lineupSources` to estimate file bitrate. */
+    val durationSecs: Int = 0,
+    /** All copies the IPTV provider has of this title/episode: `(streamUrl, rawTitle)`. */
+    val providerCopies: List<Pair<String, String>> = emptyList(),
 ) {
     val live get() = kind == PlayKind.Live
     val seekable get() = kind != PlayKind.Live
@@ -89,8 +134,24 @@ data class Playable(
     }
 }
 
+/** A title for the built-in sources: the show's name + season/episode for an episode. [imdb] = extra (Cinemeta) titles. */
+data class SourceQuery(
+    val title: String,
+    val year: String?,
+    val series: Boolean,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val imdb: String? = null,
+)
+
 class AppModel(val platform: Platform, val scope: CoroutineScope) {
-    private val store = PlaylistStore(platform.dataDir)
+    private val store = PlaylistStore(platform.dataDir).also {
+        CrashLog.install(platform.dataDir, platform.appVersion)
+        Extras.useCacheDir(File(platform.dataDir, "cinemeta"))
+        useRowStore(File(platform.dataDir, "rows"))
+        com.ziptv.sources.AnimeSources.dir = File(platform.dataDir) // anime source scripts are kept here
+        if (platform.device == DeviceClass.Desktop) com.ziptv.plugins.configureDesktopQuickJs(File(platform.dataDir))
+    }
     val recorder by lazy { com.ziptv.core.Recorder(File(platform.dataDir, "recordings").path) }
     /** Bumped when recordings change; the list also refreshes on a timer while one is running. */
     var recordingsVersion by mutableStateOf(0); private set
@@ -113,10 +174,37 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     var user: UserStore?
         get() = userState
         private set(v) { userState = v; syncLan() }
-    var screen by mutableStateOf<Screen>(Screen.Welcome); private set
+    var screen by mutableStateOf<Screen>(if (playlists.isEmpty()) Screen.Welcome else Screen.Loading); private set
     var device by mutableStateOf<DeviceState?>(null); private set
     var error by mutableStateOf<String?>(null)
     var tab by mutableStateOf(Tab.Home)
+
+    // ------------------------------------------------------------ web tabs
+    // Websites added on /connect, shown as tabs (one per site); kept on disk so they show offline.
+    private val webTabsFile = File(platform.dataDir, "web_tabs.tsv")
+    var webTabs by mutableStateOf(runCatching {
+        webTabsFile.readLines().mapNotNull { l -> l.split('\t').takeIf { it.size == 4 }?.let { com.ziptv.core.WebTab(it[0], it[1], it[2], it[3]) } }
+    }.getOrDefault(emptyList())); private set
+    var webTabId by mutableStateOf<String?>(null); private set
+    val webTab get() = webTabs.firstOrNull { it.id == webTabId }
+
+    fun openWebTab(id: String) {
+        // The page has its own sound; the channel would play underneath it.
+        if (nowPlaying != null && !fullscreen) stop()
+        webTabId = id; tab = Tab.Web
+    }
+
+    /** Ad blocker for web tabs, on unless turned off in Settings (per device). */
+    private val adblockOffFile = File(platform.dataDir, "adblock_off")
+    var adblockOn by mutableStateOf(!adblockOffFile.exists()); private set
+    val adblock: com.ziptv.core.AdBlock by lazy {
+        com.ziptv.core.AdBlock(File(platform.dataDir, "adblock").path).also { a -> scope.launch(Dispatchers.IO) { a.load() } }
+    }
+    fun toggleAdblock() {
+        adblockOn = !adblockOn
+        if (adblockOn) adblockOffFile.delete() else adblockOffFile.writeText("1")
+        error = if (adblockOn) "Ad blocker on" else "Ad blocker off"
+    }
     /** Bumped after every sync so screens re-read the catalog. */
     var catalogVersion by mutableStateOf(0); private set
     /** Bumped when favorites/pins/progress change so lists re-read the store. */
@@ -126,8 +214,14 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     val watch = WatchTogether(this)
     var nowPlaying by mutableStateOf<Playable?>(null); private set
     var fullscreen by mutableStateOf(false)
+    /** A web tab's page is fullscreen (its video): rail, header and toolbar hide, the window goes fullscreen. */
+    var webFullscreen by mutableStateOf(false)
     /** Detail pages opened from elsewhere (Home, Search). */
     var openMovie by mutableStateOf<com.ziptv.core.Movie?>(null)
+    /** Movie playlist page (Movies tab). */
+    var openList by mutableStateOf<String?>(null)
+    /** Actor page (Movies tab): their movies on this playlist. */
+    var openPerson by mutableStateOf<com.ziptv.core.CastMember?>(null)
     var openSeries by mutableStateOf<com.ziptv.core.Series?>(null)
     var showGuide by mutableStateOf(false)
     /** Live TV's selected category; the full guide opens on the same one. */
@@ -150,6 +244,8 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     var dueReminder by mutableStateOf<Reminder?>(null)
     /** Set when GitHub has a newer v10 release for this platform. */
     var update by mutableStateOf<com.ziptv.core.UpdateInfo?>(null)
+    private var dismissedUpdate: String? = null
+    fun dismissUpdate() { dismissedUpdate = update?.version; update = null }
     /** Channels the live player zaps through (the list it was started from). */
     var zapList by mutableStateOf<List<Channel>>(emptyList()); private set
     private var progressJob: Job? = null
@@ -160,43 +256,80 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     var upNextIn by mutableStateOf(0); private set
     private var upNextJob: Job? = null
     private var upNextCancelled = false
+    /** Set when "Up next" comes up: this item then saves as watched (off Continue Watching, "Watched" in its season). */
+    private var watchedKey: String? = null
+
+    /** Time left when this item last played (the watchdog updates it). VLC reports a source that fails to open as
+     *  Ended, which played the next episode: Ended only means finished when playback really got near the end. */
+    private var lastLeftMs = Long.MAX_VALUE
+    private fun endedForReal() = player.state.value == PlayerState.Ended && lastLeftMs <= 60_000
 
     private fun watchForNext(item: Playable) {
-        upNextJob?.cancel(); upNext = null; upNextCancelled = false
-        if (item.kind != PlayKind.Episode || item.seriesId == null) return
+        upNextJob?.cancel(); upNext = null; upNextCancelled = false; watchedKey = null
+        if (!(item.kind == PlayKind.Episode && item.seriesId != null) && !(item.kind == PlayKind.Movie && queue.isNotEmpty())) return
         upNextJob = scope.launch {
             var next: Playable? = null
             var looked = false
             while (isActive && nowPlaying === item) {
                 delay(1000)
                 val dur = player.durationMs(); val left = dur - player.positionMs()
-                val ended = player.state.value == PlayerState.Ended
-                if (!looked && dur > 0 && (left <= 25_000 || ended)) {
+                val ended = endedForReal()
+                // Position and length can come from two different streams while a source changes.
+                val playing = player.state.value == PlayerState.Playing && !switching
+                // Credits marked (IntroDB / AniSkip): "Up next" comes up when they start, like Nuvio; else the last 25 s.
+                val credits = segments.firstOrNull { it.kind == Segment.Kind.Credits }?.startMs
+                val inCredits = credits != null && dur > 0 && player.positionMs() >= credits && credits < dur
+                if (!looked && dur > 0 && (left <= 25_000 || ended || inCredits)) {
                     looked = true
                     next = withContext(Dispatchers.IO) { runCatching { nextEpisode(item) }.getOrNull() }
                 }
                 val n = next ?: continue
                 if (upNextCancelled) continue
-                if (left > 26_000 && !ended) { upNext = null; continue } // seeked back: hide until the end again
+                if (left > 26_000 && !ended && !inCredits) { upNext = null; continue } // seeked back: hide until the end again
                 upNext = n
+                if (watchedKey == null) { watchedKey = item.progressKey; saveProgress() }
                 upNextIn = (left / 1000).toInt().coerceAtLeast(0)
-                if (ended || left <= 800) { playUpNext(); break }
+                if (ended || (playing && left <= 800)) { playUpNext(); break }
             }
         }
     }
 
     private fun nextEpisode(item: Playable): Playable? {
         val lib = library ?: return null
-        val eps = lib.episodes(item.seriesId ?: return null).sortedWith(compareBy({ it.season }, { it.number }))
+        if (item.kind == PlayKind.Movie) return queue.firstOrNull()?.let { moviePlayable(lib, it) }
+        val sid = item.seriesId ?: return null
+        val eps = episodes(lib, sid, item.title.substringBefore(" · "), item.source?.year)
         val e = eps.getOrNull(eps.indexOfFirst { it.id == item.streamId }.takeIf { it >= 0 }?.plus(1) ?: return null) ?: return null
-        val show = item.title.substringBefore(" · ")
-        return Playable("$show · S${e.season}E${e.number}", e.title.ifBlank { "Episode ${e.number}" },
-            lib.episodeUrl(e.id, e.extension), PlayKind.Episode, e.id, e.image ?: item.image, e.extension, item.seriesId)
+        return episodePlayable(lib, item.title.substringBefore(" · "), sid, item.source?.year, item.image, e, e.title.ifBlank { "Episode ${e.number}" })
+    }
+
+    /** A series' episodes, labelled as on IMDb/TMDB: the provider's (relabelled, gaps filled from Cinemeta), or Cinemeta's for an extra series. */
+    fun episodes(lib: Provider, seriesId: String, name: String, year: String?): List<com.ziptv.core.Episode> {
+        if (Extras.isExt(seriesId)) return Extras.episodes(seriesId)
+        // Provider down or blocking this network: IMDb's episodes still list, and play through the built-in sources.
+        val own = runCatching { lib.episodes(seriesId) }
+        val imdb = runCatching { Extras.imdbByTitle(name, year, series = true) }.getOrNull() ?: return own.getOrThrow()
+        return Extras.relabel(own.getOrDefault(emptyList()), runCatching { Extras.episodes(Extras.extId(imdb)) }.getOrDefault(emptyList()))
+            .ifEmpty { own.getOrThrow() }
+    }
+
+    fun episodePlayable(lib: Provider, show: String, seriesId: String, year: String?, cover: String?, e: com.ziptv.core.Episode, subtitle: String): Playable {
+        val ext = Extras.isExt(e.id)
+        val url = if (ext) e.id else lib.episodeUrl(e.id, e.extension)
+        val copies = if (ext) emptyList() else listOf(url to "$show ${e.title}")
+        return Playable(
+            "$show · S${e.season}E${e.number}", subtitle, url, PlayKind.Episode, e.id, e.image ?: cover, e.extension, seriesId,
+            SourceQuery(show, year, series = true, season = e.season.toInt(), episode = e.number.toInt(), imdb = Extras.imdbOf(seriesId) ?: Extras.imdbOf(e.id)),
+            plot = e.plot.ifBlank { null },
+            durationSecs = e.durationSecs.toInt(),
+            providerCopies = copies,
+        )
     }
 
     fun playUpNext() {
         val n = upNext ?: return
         upNext = null
+        if (n.kind == PlayKind.Movie) { queue = queue.drop(1); keepQueue = true }
         play(n, full = true)
     }
 
@@ -207,14 +340,28 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     fun start() {
         lan.setRecorder(recorder) // "Record" on the TV page records here
         lan.setTmdb(tmdb)         // TV page details: backdrop, plot, cast
+        lan.setSourceFinder(TvSources(this)) // TV page Auto: other copies when the provider's won't play there
         playlists.firstOrNull()?.let { open(it) }
-        // Waiting on the activation screen: check every 3 s so a playlist added on /connect shows up
-        // right away (5 min looked like "cloud sync doesn't work"). Set up: every 5 min.
-        scope.launch { while (isActive) { heartbeat(); delay(if (playlists.isEmpty()) 3_000 else 5 * 60_000) } }
+        // Cloud check-in. Every 3 s while there is no playlist yet or Settings is open (someone is adding one
+        // on /connect and expects it now), else once a minute. ponytail: polling; a push channel if the
+        // check-in volume ever matters (Pages free tier: 100k requests/day across all devices).
+        scope.launch {
+            var since = 60_000L
+            while (isActive) {
+                if (playlists.isEmpty() || tab == Tab.Settings || since >= 60_000L) { heartbeat(); since = 0 }
+                delay(3_000); since += 3_000
+            }
+        }
         scope.launch { while (isActive) { tick(); delay(15_000) } }
+        // Update check: 20 s after start, then every 30 min, so an app left open (PC, TV) still hears about
+        // a release. "Later" silences that version until the next launch. 2 calls/hour: GitHub allows 60.
         scope.launch {
             delay(20_000) // after startup work
-            update = withContext(Dispatchers.IO) { runCatching { com.ziptv.core.checkUpdate(platform.appVersion, platform.cloudPlatform) }.getOrNull() }
+            while (isActive) {
+                val u = withContext(Dispatchers.IO) { runCatching { com.ziptv.core.checkUpdate(platform.appVersion, platform.cloudPlatform) }.getOrNull() }
+                if (u != null && u.version != dismissedUpdate) update = u
+                delay(30 * 60_000L)
+            }
         }
     }
 
@@ -227,6 +374,15 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     private suspend fun heartbeat() {
         val s = withContext(Dispatchers.IO) { runCatching { cloud.heartbeat() }.getOrNull() } ?: return
         device = s
+        if (s.webTabs != webTabs) {
+            webTabs = s.webTabs
+            runCatching {
+                webTabsFile.writeText(s.webTabs.joinToString("\n") { t ->
+                    listOf(t.id, t.name, t.url, t.nav).joinToString("\t") { it.replace('\t', ' ').replace('\n', ' ') }
+                })
+            }
+            if (tab == Tab.Web && webTab == null) tab = Tab.Home // removed on /connect
+        }
         if (s.expired) {
             // Same rule as v9: an expired device loses its playlists until renewed.
             player.stop(); nowPlaying = null; fullscreen = false
@@ -244,10 +400,13 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             .distinctBy { Triple(it.server.trim().trimEnd('/').lowercase(), it.username.trim(), it.password) }
         if (merged != playlists) {
             val wasEmpty = playlists.isEmpty()
+            // Just sent from /connect (not on this device a moment ago): switch to it, like v9.
+            val added = merged.firstOrNull { m -> m.remoteId != null && playlists.none { it.id == m.id } }
             playlists = merged
             store.save(merged)
             val act = active
             when {
+                added != null && !wasEmpty && added.id != act?.id -> { open(added); error = "Switched to ${added.name}" }
                 act == null || merged.none { it.id == act.id } -> merged.firstOrNull()?.let { open(it) } ?: run {
                     player.stop(); library = null; user = null; active = null; screen = Screen.Welcome
                 }
@@ -270,19 +429,52 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         library = lib
         user = UserStore(fileFor(p, "user"))
         player.deinterlace = user?.setting("deinterlace") == "1"
+        player.upscale = user?.setting("upscale") == "1"
+        player.pictureSize = PictureSize.entries.firstOrNull { it.name == user?.setting("picture") } ?: PictureSize.Fit
+        player.audioLanguage = audioLanguage
         liveCategoryState.value = user?.setting("live_cat") ?: CAT_ALL
         userVersion++
+        // Read the saved catalog right away on IO: queued on the UI thread it waited for the window to
+        // finish drawing (~1 s at launch) before starting.
+        val reading = scope.async(Dispatchers.IO) {
+            logoIndex?.let { runCatching { lib.setLogoIndex(it) } }
+            lib.load(fileFor(p, "catalog"))
+        }
         scope.launch {
-            val cached = withContext(Dispatchers.IO) {
-                logoIndex?.let { runCatching { lib.setLogoIndex(it) } }
-                lib.load(fileFor(p, "catalog"))
-            }
+            val cached = reading.await()
             if (cached) {
                 catalogVersion++
                 screen = Screen.Main
                 sync(background = true)
             } else {
                 sync(background = false)
+            }
+        }
+    }
+
+    /** Step 1 of adding: checks the login and lists the provider's categories to choose from.
+     *  Empty list = nothing to choose (plain M3U, or the categories didn't load); error = bad login. */
+    fun checkPlaylist(p: Playlist, onDone: (List<com.ziptv.core.Category>, String?) -> Unit) {
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                try {
+                    val prov = Provider(p.server, p.username, p.password)
+                    prov.login()
+                    Result.success(runCatching { prov.fetchCategories() }.getOrDefault(emptyList()))
+                } catch (e: CoreException) { Result.failure(e) }
+            }
+            r.onSuccess { onDone(it, null) }.onFailure { onDone(emptyList(), it.message ?: "Could not sign in") }
+        }
+    }
+
+    /** Provider account (expiry, connections) per playlist id, for Settings. null = couldn't check. */
+    val accounts = androidx.compose.runtime.mutableStateMapOf<String, com.ziptv.core.AccountInfo?>()
+
+    fun loadAccounts() {
+        for (p in playlists) if (p.id !in accounts && p.username.isNotBlank()) {
+            accounts[p.id] = null
+            scope.launch {
+                accounts[p.id] = withContext(Dispatchers.IO) { runCatching { Provider(p.server, p.username, p.password).login() }.getOrNull() }
             }
         }
     }
@@ -294,7 +486,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 try {
                     Provider(p.server, p.username, p.password).login()
                     // Mirror to the cloud so the admin panel sees it (best-effort).
-                    val rid = runCatching { cloud.addPlaylist(p.name, p.server, p.username, p.password) }.getOrNull()
+                    val rid = runCatching { cloud.addPlaylist(p.name, p.server, p.username, p.password, p.hiddenCategories) }.getOrNull()
                     Result.success(p.copy(remoteId = rid?.ifBlank { null }))
                 } catch (e: CoreException) {
                     Result.failure(e)
@@ -306,6 +498,34 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 open(saved)
                 onDone(null)
             }.onFailure { onDone(it.message ?: "Could not sign in") }
+        }
+    }
+
+    /** A playlist's categories to choose from: the loaded catalog's when it's the open one, else the provider's. */
+    fun categoriesOf(p: Playlist, onDone: (List<com.ziptv.core.Category>?) -> Unit) {
+        scope.launch {
+            val lib = library.takeIf { active?.id == p.id }
+            onDone(withContext(Dispatchers.IO) {
+                runCatching {
+                    lib?.let { l -> listOf(ContentKind.LIVE, ContentKind.MOVIE, ContentKind.SERIES).flatMap { l.categories(it) } }
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: Provider(p.server, p.username, p.password).fetchCategories()
+                }.getOrNull()
+            })
+        }
+    }
+
+    /** Rename / change which categories show. Saved here and on the cloud copy (so check-ins keep it). */
+    fun editPlaylist(p: Playlist, name: String, hidden: List<String>) {
+        val edited = p.copy(name = name.ifBlank { p.name }, hiddenCategories = hidden)
+        playlists = playlists.map { if (it.id == p.id) edited else it }
+        store.save(playlists)
+        if (active?.id == p.id) { active = edited; catalogVersion++ }
+        edited.remoteId?.let { rid ->
+            scope.launch {
+                withContext(Dispatchers.IO) { runCatching { cloud.updatePlaylist(rid, edited.name, edited.hiddenCategories) } }
+                    .onFailure { error = "Saved on this device; the server didn't take it (${it.message})" }
+            }
         }
     }
 
@@ -406,26 +626,870 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     }
 
     fun play(item: Playable, full: Boolean) {
+        if (!keepQueue) queue = emptyList() // anything picked by hand ends a playlist run
+        keepQueue = false
         // Same stream already running (preview -> fullscreen): just resize, never reconnect —
         // a restart costs a provider connection and is often refused on busy accounts.
-        if (nowPlaying?.url == item.url && player.state.value !is PlayerState.Failed) { fullscreen = full; return }
+        if (nowPlaying?.url == item.url && player.state.value !is PlayerState.Failed && playError == null) { fullscreen = full; return }
+        sourceSearchJob?.cancel(); searchingSources = false
+        lineupCollectJob?.cancel()
         progressJob?.cancel()
         saveProgress() // the item being replaced
+        val previousLineup = playbackLineup
         nowPlaying = item
         fullscreen = full
-        val resume = item.progressKey?.let { user?.progress(it) }?.positionMs ?: 0L
-        player.play(item.url, resume)
+        retry = 0; playError = null; link = null; finding = null; sourceOptions = null
+        autoQuality = true; switching = false; lastLeftMs = Long.MAX_VALUE
+        deadUrls.clear(); throttledUntil.clear(); incompatibleUpgradeUrls.clear()
+        loadSegments(item)
+        val session = if (item.source != null) prepareLineup(item) else null
+        playbackLineup = session
+        previousLineup?.let { releaseUnusedLineup(it) }
+        if (session == null) startStream(item) // live, catch-up, local recording: open immediately
         item.progressKey?.let { startProgressSaver() }
         watchForNext(item)
+        watchPlayback(item, session)
+    }
+
+    /** Intro / recap / credits of what's playing (empty until known, or when nobody marked it). */
+    var segments by mutableStateOf<List<Segment>>(emptyList()); private set
+
+    private fun loadSegments(item: Playable) {
+        segments = emptyList()
+        val q = item.source ?: return
+        scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                runCatching {
+                    val imdb = q.imdb ?: Extras.imdbByTitle(q.title, q.year, q.series) ?: return@runCatching emptyList()
+                    SkipTimes.of(imdb, q.season, q.episode)
+                }.getOrDefault(emptyList())
+            }
+            if (nowPlaying === item) segments = found
+        }
+    }
+
+    /** "Skip intro" / "Skip recap": jump to where it ends. */
+    fun skip(s: Segment) { player.seekTo(s.endMs) }
+
+    // ------------------------------------------------------ loading / retry / adaptive quality
+    // Live / catch-up / recordings: loading, then up to MAX_RETRIES automatic retries.
+    // Movies / episodes: unified source pool (provider copies + scraped sources), lined up on the
+    // Details page via the Rust engine (`lineupSources` + `probeSource`), defaulting to Auto quality
+    // (highest sustainable rung first, seamless step-down on stalls and step-up when bandwidth recovers).
+
+    /** 0 = first attempt; 1..MAX_RETRIES = which retry is loading now (live / catch-up). */
+    var retry by mutableStateOf(0); private set
+    /** Set once every retry or source failed. */
+    var playError by mutableStateOf<String?>(null); private set
+    private var watchJob: Job? = null
+    private var lineupCollectJob: Job? = null
+
+    /** True when Auto (Adaptive) quality mode is active; false when the user manually pinned a source. */
+    var autoQuality by mutableStateOf(true); private set
+    /** True while a standby decoder / pre-warm swap is in flight. */
+    var switching by mutableStateOf(false); private set
+
+    /** "Finding best quality…" while initial VOD sources are being lined up; null once playing. */
+    var finding by mutableStateOf<String?>(null); private set
+    /** The source link playing now (provider copy or scraped source, unified). */
+    var link by mutableStateOf<com.ziptv.sources.SourceLink?>(null); private set
+    /** Every link lined up for what's playing, ranked best-first by the Rust engine. */
+    var sourceOptions by mutableStateOf<List<com.ziptv.sources.SourceLink>?>(null); private set
+    var searchingSources by mutableStateOf(false); private set
+
+    /** Broken / 404 / HTML links for the active playback session (never retried). */
+    private val deadUrls = ConcurrentHashMap.newKeySet<String>()
+    /** Links stepped down from due to slow throughput -> epoch ms when eligible to try again. */
+    private val throttledUntil = ConcurrentHashMap<String, Long>()
+    /** Links whose total duration didn't match the active cut -> excluded from voluntary smooth upgrades. */
+    private val incompatibleUpgradeUrls = ConcurrentHashMap.newKeySet<String>()
+
+    private fun startStream(item: Playable, resumeMs: Long? = null) {
+        val url = link?.let { viaProxy(it) } ?: item.url.takeUnless { Extras.isExt(it) } ?: return
+        // A watched episode (kept so it shows as Watched) starts over, not at its end.
+        player.play(url, resumeMs ?: item.progressKey?.let { user?.progress(it) }
+            ?.takeIf { it.durationMs <= 0 || it.positionMs * 100 < it.durationMs * 95 }?.positionMs ?: 0L)
+        link?.let { addSubtitles(item, it) }
+    }
+
+    /** Proxied external subtitle specs `(url, selectNow)` for [l] (anime SUB streams & external VTTs). */
+    private fun subtitleSpecs(l: com.ziptv.sources.SourceLink): List<Pair<String, Boolean>> {
+        if (l.subtitles.isEmpty()) return emptyList()
+        val pref = audioLanguage
+        val pref3 = runCatching { java.util.Locale(pref).isO3Language }.getOrDefault(pref)
+        val on = (l.subtitles.firstOrNull { it.lang == pref || it.lang == pref3 }
+            ?: l.subtitles.firstOrNull { it.lang == "eng" || it.lang == "en" || it.label.startsWith("English") })
+            ?.takeIf { l.audio?.endsWith("(Sub)") != false }
+        return l.subtitles.map { s -> viaProxy(s.url, s.headers, "sub.vtt") to (s === on) }
+    }
+
+    /**
+     * A source link's own subtitle files (anime SUB streams), added once it plays (VLC drops ones added before).
+     * English comes on for a subbed link; the rest are in the Subtitles menu.
+     */
+    private fun addSubtitles(item: Playable, l: com.ziptv.sources.SourceLink) {
+        val specs = subtitleSpecs(l)
+        if (specs.isEmpty()) return
+        scope.launch {
+            val until = System.currentTimeMillis() + 30_000
+            while (player.state.value != PlayerState.Playing) { if (System.currentTimeMillis() > until || link !== l) return@launch; delay(300) }
+            if (nowPlaying !== item || link !== l) return@launch
+            for ((u, sel) in specs) player.addSubtitle(u, select = sel)
+        }
+    }
+
+    /**
+     * The anime audio picker (CinemaOS): one choice per audio language among the links found ("Japanese (Sub)",
+     * "English (Dub)"…), each backed by the best link for it (same source, then the closest quality). Empty unless a
+     * source link with an audio label is playing and there's more than one choice. Japanese first, then English.
+     */
+    fun audioChoices(): List<Pair<String, com.ziptv.sources.SourceLink>> {
+        val cur = link?.takeIf { it.audio != null } ?: return emptyList()
+        val byAudio = (sourceOptions.orEmpty() + cur).filter { it.audio != null }.groupBy { it.audio!! }
+        if (byAudio.size < 2) return emptyList()
+        val curSource = cur.source.substringBefore(" ·")
+        return byAudio.map { (audio, ls) ->
+            audio to (if (audio == cur.audio) cur else ls.sortedWith(compareByDescending<com.ziptv.sources.SourceLink> { it.source.substringBefore(" ·") == curSource }
+                .thenBy { kotlin.math.abs(it.height - cur.height) }).first())
+        }.sortedWith(compareByDescending<Pair<String, com.ziptv.sources.SourceLink>> { it.first.startsWith("Japanese") }
+            .thenByDescending { it.first.startsWith("English") }.thenBy { it.first })
+    }
+
+    /** Through the LAN server: sends custom headers, enables VodReader byte-resume, and feeds the Rust bandwidth meter. */
+    private fun viaProxy(l: com.ziptv.sources.SourceLink): String = viaProxy(l.url, l.headers)
+
+    /** [name] gives the player a file name to go by (subtitles: "sub.vtt"). */
+    private fun viaProxy(url: String, headers: Map<String, String>, name: String? = null): String {
+        val port = lan.port().toInt()
+        if (port == 0) return url
+        fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+        return "http://127.0.0.1:$port/src/play${name?.let { "/$it" } ?: ""}?u=${enc(url)}&h=${enc(headersText(headers))}"
+    }
+
+    private fun headersText(headers: Map<String, String>): String =
+        headers.entries.joinToString("\n") { "${it.key}: ${it.value}" }
+
+    /** Rolling proxy download speed in Mbps (null when idle / unmeasured). */
+    fun throughputMbps(): Double? = lan.throughputBps().toLong().takeIf { it > 0L }?.let { it / 1_000_000.0 }
+
+    private fun formatFileBytes(bytes: Long): String =
+        if (bytes >= 1_073_741_824L) String.format(java.util.Locale.US, "%.1f GB", bytes / 1_073_741_824.0)
+        else String.format(java.util.Locale.US, "%d MB", (bytes / 1_048_576L).coerceAtLeast(1L))
+
+    /** Cached per-title lineup session shared between the Details page and the Player. */
+    class LineupSession(
+        val createdAt: Long = System.currentTimeMillis(),
+        val ranked: MutableStateFlow<List<com.ziptv.sources.SourceLink>> = MutableStateFlow(emptyList()),
+        val finished: MutableStateFlow<Boolean> = MutableStateFlow(false),
+    ) {
+        @Volatile internal var providerLinks: List<com.ziptv.sources.SourceLink> = emptyList()
+        @Volatile internal var scrapedLinks: List<com.ziptv.sources.SourceLink> = emptyList()
+        internal val probes = ConcurrentHashMap<String, com.ziptv.core.SourceProbe>()
+        internal val probing = ConcurrentHashMap.newKeySet<String>()
+        @Volatile internal var durationSecs: Int = 0
+        internal var detailObservers = 0
+        @Volatile internal var job: Job? = null
+    }
+
+    private val lineups = ConcurrentHashMap<String, LineupSession>()
+
+    private val probeBudget = Semaphore(2)
+    @Volatile private var playbackLineup: LineupSession? = null
+
+    suspend fun observeDetailLineup(item: Playable, onUpdate: (List<com.ziptv.sources.SourceLink>) -> Unit) {
+        val session = prepareLineup(item)
+        session.detailObservers++
+        try {
+            session.ranked.collect { onUpdate(it) }
+        } finally {
+            session.detailObservers--
+            releaseUnusedLineup(session)
+        }
+    }
+
+    private fun releaseUnusedLineup(session: LineupSession) {
+        if (session === playbackLineup || session.detailObservers > 0) return
+        if (session.job?.isActive == true) {
+            session.job?.cancel()
+            if (!session.finished.value) lineups.entries.removeIf { it.value === session }
+        }
+    }
+
+    private fun lineupKey(item: Playable): String {
+        val q = item.source ?: return item.url
+        return "${active?.id.orEmpty()}:${q.series}:${q.imdb ?: q.title.lowercase().trim()}:${q.year.orEmpty()}:${q.season ?: 0}:${q.episode ?: 0}:${audioLanguage}"
+    }
+
+    private val linkMemory = LinkMemory(platform.dataDir)
+
+    /** One key per series (any episode), for picking the next episode from the same release. */
+    private fun seriesKey(item: Playable): String? {
+        val q = item.source?.takeIf { it.series && it.episode != null } ?: return null
+        return "${active?.id.orEmpty()}:${q.imdb ?: q.title.lowercase().trim()}:${q.year.orEmpty()}:${audioLanguage}"
+    }
+
+    /** The link [item] last played on (< 24 h ago): tried first, so reopening starts at once. True = it plays. */
+    private suspend fun tryRememberedLink(item: Playable): Boolean {
+        val key = lineupKey(item)
+        val cached = linkMemory.get(key)?.takeIf { it.url !in deadUrls } ?: return false
+        link = cached
+        startStream(item)
+        val s = withTimeoutOrNull(15_000L) { player.state.first { it == PlayerState.Playing || it is PlayerState.Failed } }
+        if (nowPlaying !== item) return false
+        if (s == PlayerState.Playing) return true
+        deadUrls += cached.url
+        withContext(Dispatchers.IO) { linkMemory.remove(key) }
+        link = null
+        player.stop()
+        return false
+    }
+
+    /** The next episode's sibling of the series' last link (same release file, else same source/quality/audio),
+     *  only among links in the best audio-language tier on offer. */
+    private fun bingeLink(item: Playable, pool: List<com.ziptv.sources.SourceLink>): com.ziptv.sources.SourceLink? {
+        val q = item.source ?: return null
+        val (prev, ps, pe) = seriesKey(item)?.let { linkMemory.binge(it) } ?: return null
+        val alive = pool.filter { it.url !in deadUrls && it.probeState >= 0 }
+        val tier = alive.maxOfOrNull { it.langTier(audioLanguage) } ?: return null
+        return LinkMemory.bingeMatch(alive.filter { it.langTier(audioLanguage) == tier }, prev, ps, pe, q.season, q.episode ?: return null)
+    }
+
+    private fun rememberLink(item: Playable, l: com.ziptv.sources.SourceLink) {
+        val key = lineupKey(item)
+        val series = seriesKey(item)
+        val q = item.source
+        scope.launch(Dispatchers.IO) {
+            linkMemory.put(key, l)
+            if (series != null && q?.episode != null) linkMemory.putBinge(series, l, q.season, q.episode)
+        }
+    }
+
+    @Volatile private var cachedMaxCons: Int = -1
+    @Volatile private var cachedMaxConsFor: String? = null
+
+    private suspend fun isSingleConnectionPlan(): Boolean {
+        val pid = active?.id ?: return false
+        if (cachedMaxConsFor == pid && cachedMaxCons >= 0) return cachedMaxCons == 1
+        val lib = library ?: return false
+        val mc = withContext(Dispatchers.IO) { runCatching { lib.login().maxConnections.toInt() }.getOrDefault(0) }
+        cachedMaxCons = mc
+        cachedMaxConsFor = pid
+        return mc == 1
+    }
+
+    /**
+     * Starts lining up, probing, and Rust-ranking all sources (provider copies + scrapers) immediately —
+     * called as soon as the user opens a Movie or Series details page so the quality ladder is ready before Play.
+     */
+    fun prepareLineup(item: Playable): LineupSession {
+        val key = lineupKey(item)
+        val now = System.currentTimeMillis()
+        lineups[key]?.let { existing ->
+            val stale = now - existing.createdAt >= LINEUP_TTL_MS
+            val emptyDone = existing.finished.value && existing.ranked.value.isEmpty()
+            if (!stale && !emptyDone) {
+                if (item.providerCopies.size > existing.providerLinks.size) {
+                    existing.providerLinks = item.providerCopies.map { (u, n) -> com.ziptv.sources.Sources.providerLink(u, n) }
+                    recomputeLineup(existing)
+                }
+                return existing
+            }
+        }
+        val session = LineupSession().apply { durationSecs = item.durationSecs }
+        if (item.providerCopies.isNotEmpty()) {
+            session.providerLinks = item.providerCopies.map { (u, n) -> com.ziptv.sources.Sources.providerLink(u, n) }
+            recomputeLineup(session)
+        } else if (!Extras.isExt(item.url) && item.url.startsWith("http")) {
+            session.providerLinks = listOf(com.ziptv.sources.Sources.providerLink(item.url, item.title))
+            recomputeLineup(session)
+        }
+        lineups[key] = session
+
+        session.job = scope.launch(Dispatchers.IO) {
+            // Discover any extra provider versions ("Dune 4K" + "Dune") when Play started outside MovieDetail.
+            val lib = library
+            if (item.kind == PlayKind.Movie && !Extras.isExt(item.streamId) && lib != null && session.providerLinks.size <= 1) {
+                val versions = runCatching { lib.movieVersions(item.streamId) }.getOrDefault(emptyList())
+                if (versions.isNotEmpty()) {
+                    session.providerLinks = versions.map { v ->
+                        com.ziptv.sources.Sources.providerLink(lib.movieUrl(v.streamId, v.extension), v.name)
+                    }
+                    recomputeLineup(session)
+                }
+            }
+            probeTopCandidates(session)
+
+            val q = item.source
+            val search = if (q != null) runCatching { sourceSearch(q) }.getOrNull() else null
+            if (search == null) {
+                session.finished.value = true
+                return@launch
+            }
+            val lineupScope = this
+            val collector = launch {
+                search.found.collect { list ->
+                    session.scrapedLinks = list
+                    recomputeLineup(session)
+                    lineupScope.probeTopCandidates(session)
+                }
+            }
+            val finalScraped = runCatching { search.result.await() }.getOrDefault(emptyList())
+            collector.cancel()
+            session.scrapedLinks = finalScraped
+            recomputeLineup(session)
+            probeTopCandidates(session)
+            session.finished.value = true
+        }
+        return session
+    }
+
+    @Synchronized
+    private fun recomputeLineup(session: LineupSession) {
+        val merged = (session.providerLinks + session.scrapedLinks).distinctBy { it.url }.map { l ->
+            val p = session.probes[l.url] ?: return@map l
+            val measuredHeight = p.maxHeight.toInt().takeIf { it > 0 }
+            val totalB = p.totalBytes.toLong().takeIf { it > 0L }
+            l.copy(
+                height = measuredHeight ?: l.height,
+                heightAdvertised = l.heightAdvertised || measuredHeight != null,
+                sizeBytes = totalB ?: l.sizeBytes,
+                fileSize = l.fileSize ?: totalB?.takeIf { it >= 10_000_000L }?.let { formatFileBytes(it) },
+                declaredBps = p.declaredBps.toLong().takeIf { it > 0L } ?: l.declaredBps,
+                probedBps = p.bps.toLong(),
+                probeState = if (p.ok) 1 else -1,
+            )
+        }
+        session.ranked.value = com.ziptv.sources.Sources.ranked(
+            merged,
+            platform.screen4k,
+            audioLanguage,
+            session.durationSecs,
+            lan.throughputBps().toLong(),
+            platform.caps,
+        )
+    }
+
+    /** Probes the top unprobed candidates in the background so dead hosts sink and sustainable hosts win before Play. */
+    private fun CoroutineScope.probeTopCandidates(session: LineupSession) {
+        val candidates = session.ranked.value
+            .filter { it.probeState == 0 && it.langTier(audioLanguage) > 0 }
+            .take(3)
+        for (c in candidates) {
+            if (!session.probing.add(c.url)) continue
+            launch(Dispatchers.IO) {
+                try {
+                    probeBudget.withPermit {
+                        val cur = link
+                        if (playbackLineup === session && cur != null && isTopRung(cur) &&
+                            player.state.value == PlayerState.Playing &&
+                            session.ranked.value.any { it.probeState == 1 && it.url != cur.url &&
+                                it.audio == cur.audio && it.langTier(audioLanguage) > 0 && it.sustainable &&
+                                (it.height in 1 until cur.height || (it.height == cur.height && it.requiredBps < cur.requiredBps)) }
+                        ) return@withPermit
+                        if (c.isProvider && nowPlaying != null && isSingleConnectionPlan()) return@withPermit
+                        val p = lan.probeSource(c.url, headersText(c.headers), 196_608u, 4_500u)
+                        ensureActive()
+                        session.probes[c.url] = p
+                        recomputeLineup(session)
+                    }
+                } finally {
+                    session.probing.remove(c.url)
+                }
+            }
+        }
+    }
+
+    /** The sources' links for a title (shared with the details page). */
+    suspend fun sourceLinks(q: SourceQuery): List<com.ziptv.sources.SourceLink> = sourceSearch(q)?.result?.await().orEmpty()
+
+    /** The (shared, cached) search for a title; null = no TMDB id to search by. */
+    suspend fun sourceSearch(q: SourceQuery): com.ziptv.sources.SourceSearch? {
+        val id = withContext(Dispatchers.IO) {
+            q.imdb?.let { Extras.tmdbId(it, q.series) }
+                ?: runCatching { tmdb.lookup(if (q.series) ContentKind.SERIES else ContentKind.MOVIE, q.title, q.year) }.getOrNull()
+                    ?.tmdbId?.takeIf { it > 0 }?.toString()
+                ?: Extras.tmdbIdByTitle(q.title, q.year, q.series)
+        } ?: return null
+        return com.ziptv.sources.Sources.lookup(id, !q.series, q.season, q.episode)
+    }
+
+    private var sourceSearchJob: Job? = null
+
+    /** Sources panel: ensure the lineup is synced to [sourceOptions]. */
+    fun findSources() {
+        val item = nowPlaying ?: return
+        if (item.source == null) return
+        val session = prepareLineup(item)
+        sourceOptions = session.ranked.value
+        searchingSources = !session.finished.value
+    }
+
+    /** Re-enables Auto (Adaptive) quality mode from the Sources menu and upgrades if a better sustainable rung exists. */
+    fun enableAutoQuality() {
+        val item = nowPlaying ?: return
+        autoQuality = true
+        throttledUntil.clear()
+        val session = if (item.source != null) prepareLineup(item) else return
+        val top = bestPlayable(session.ranked.value)
+        val cur = link
+        if (top != null && cur != null && top.url != cur.url && top.height > cur.height) {
+            scope.launch {
+                val conflict = cur.isProvider && top.isProvider && isSingleConnectionPlan()
+                if (!conflict) swapSeamlessTo(item, top, urgent = false, maxDurationDiffMs = 20_000L)
+            }
+        }
+    }
+
+    /** Sources panel: manually pin [l] (turns Auto off) and cross-cut from the current position. */
+    fun useSource(l: com.ziptv.sources.SourceLink?) {
+        val item = nowPlaying ?: return
+        val target = l ?: sourceOptions?.firstOrNull { it.isProvider } ?: return
+        autoQuality = false
+        applyManualSwitch(item, target)
+    }
+
+    /** Anime audio picker ("Japanese (Sub)" / "English (Dub)"): switches audio stream while keeping Auto setting intact. */
+    fun selectAnimeAudio(l: com.ziptv.sources.SourceLink) {
+        val item = nowPlaying ?: return
+        applyManualSwitch(item, l)
+    }
+
+    private fun applyManualSwitch(item: Playable, target: com.ziptv.sources.SourceLink) {
+        saveProgress()
+        retry = 0; playError = null
+        // Picked by hand: say so at once (the old source keeps playing underneath until the new one has a frame).
+        finding = "Switching…"
+        val cur = link
+        val isPlaying = player.state.value == PlayerState.Playing || player.state.value == PlayerState.Paused
+        scope.launch {
+            val conflict = cur != null && cur.isProvider && target.isProvider && isSingleConnectionPlan()
+            if (cur != null && isPlaying && !conflict) {
+                // urgent: take over on the first decoded frame, not after the 4 s run-ahead Auto's smooth swaps use.
+                val ok = swapSeamlessTo(item, target, urgent = true, maxDurationDiffMs = 600_000L)
+                if (nowPlaying === item) finding = null
+                if (!ok && nowPlaying === item) {
+                    link = target
+                    startStream(item, player.positionMs().takeIf { it > 0L })
+                }
+            } else {
+                finding = null
+                link = target
+                startStream(item, player.positionMs().takeIf { it > 0L })
+                watchPlayback(item, item.source?.let { prepareLineup(item) })
+            }
+        }
+    }
+
+    private suspend fun swapSeamlessTo(
+        item: Playable,
+        target: com.ziptv.sources.SourceLink,
+        urgent: Boolean,
+        maxDurationDiffMs: Long,
+    ): Boolean {
+        if (nowPlaying !== item) return false
+        switching = true
+        return try {
+            val done = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            player.switchSeamless(
+                url = viaProxy(target),
+                subtitles = subtitleSpecs(target),
+                maxDurationDiffMs = maxDurationDiffMs,
+                urgent = urgent,
+            ) { ok -> done.complete(ok) }
+            val ok = withTimeoutOrNull(14_000L) { done.await() } ?: false
+            if (ok && nowPlaying === item) {
+                link = target
+                saveProgress()
+            }
+            ok
+        } finally {
+            switching = false
+        }
+    }
+
+    private fun isTopRung(l: com.ziptv.sources.SourceLink): Boolean =
+        if (platform.screen4k) l.height >= 2160 else l.height in 1080 until 2160
+
+    private fun bestPlayable(pool: List<com.ziptv.sources.SourceLink>, nowMs: Long = System.currentTimeMillis()): com.ziptv.sources.SourceLink? {
+        val alive = pool.filter { it.url !in deadUrls && it.probeState >= 0 }
+        return Sources.preferredAutoSource(alive.filter { (throttledUntil[it.url] ?: 0L) <= nowMs }, audioLanguage, platform.caps)
+            ?: alive.firstOrNull()
+            ?: pool.firstOrNull { it.url !in deadUrls }
+    }
+
+    private fun pickStepDown(
+        cur: com.ziptv.sources.SourceLink,
+        pool: List<com.ziptv.sources.SourceLink>,
+        measuredBps: Long,
+        nowMs: Long,
+    ): com.ziptv.sources.SourceLink? {
+        val minLang = cur.langTier(audioLanguage).coerceAtMost(1)
+        val candidates = pool.filter { c ->
+            c.url != cur.url &&
+                c.url !in deadUrls &&
+                c.probeState >= 0 &&
+                (throttledUntil[c.url] ?: 0L) <= nowMs &&
+                c.audio == cur.audio &&
+                c.langTier(audioLanguage) >= minLang &&
+                (cur.langTier(audioLanguage) == 0 || c.langTier(audioLanguage) > 0) &&
+                ((c.height in 1 until cur.height) || (c.height == cur.height && cur.requiredBps > 0L && c.requiredBps in 1L until cur.requiredBps))
+        }
+        return candidates.sortedWith(
+            compareByDescending<com.ziptv.sources.SourceLink> { platform.caps.decodes(it.formats) }
+                .thenByDescending { measuredBps <= 0L || it.requiredBps <= measuredBps }
+                .thenByDescending { it.height }
+                .thenByDescending { it.hasKnownSize }
+                .thenBy { it.requiredBps }
+                .thenByDescending { it.family == cur.family }
+                .thenByDescending { it.probeState }
+        ).firstOrNull()
+    }
+
+    private fun pickStepUp(
+        cur: com.ziptv.sources.SourceLink,
+        ceiling: Int,
+        pool: List<com.ziptv.sources.SourceLink>,
+        nowMs: Long,
+    ): com.ziptv.sources.SourceLink? {
+        val curLang = cur.langTier(audioLanguage)
+        return Sources.preferredAutoSource(pool.filter { c ->
+            c.url != cur.url &&
+                c.url !in deadUrls &&
+                c.url !in incompatibleUpgradeUrls &&
+                c.probeState >= 0 &&
+                (throttledUntil[c.url] ?: 0L) <= nowMs &&
+                c.audio == cur.audio &&
+                c.langTier(audioLanguage) >= curLang &&
+                c.height > cur.height &&
+                platform.caps.decodes(c.formats) &&
+                (platform.screen4k || c.height <= ceiling)
+        }, audioLanguage, platform.caps)
+    }
+
+    private fun watchPlayback(item: Playable, session: LineupSession? = null) {
+        watchJob?.cancel()
+        lineupCollectJob?.cancel()
+        if (session != null) {
+            sourceOptions = session.ranked.value
+            searchingSources = !session.finished.value
+            lineupCollectJob = scope.launch {
+                launch {
+                    session.ranked.collect { list ->
+                        if (nowPlaying === item) sourceOptions = list
+                    }
+                }
+                session.finished.collect { done ->
+                    if (nowPlaying === item) searchingSources = !done
+                }
+            }
+        }
+
+        watchJob = scope.launch {
+            val playStartedAt = System.nanoTime() / 1_000_000
+            if (session != null && link == null && !tryRememberedLink(item) && nowPlaying === item) {
+                val what = if (item.kind == PlayKind.Episode) "episode" else "movie"
+                val hasTopAlready = session.ranked.value.any { it.probeState >= 0 && it.langTier(audioLanguage) > 0 && isTopRung(it) && it.hasKnownSize } ||
+                    bingeLink(item, session.ranked.value) != null
+                if (!hasTopAlready && !session.finished.value) {
+                    finding = if (session.ranked.value.isEmpty()) "Finding your $what…" else "Lining up best quality…"
+                    val waitMs = if (session.ranked.value.isNotEmpty()) INITIAL_LINEUP_MS else 28_000L
+                    runCatching {
+                        withTimeoutOrNull(waitMs) {
+                            session.ranked.first { list ->
+                                val haveTop = list.any { it.probeState >= 0 && it.langTier(audioLanguage) > 0 && isTopRung(it) && it.hasKnownSize }
+                                haveTop || bingeLink(item, list) != null ||
+                                    (session.finished.value && list.isNotEmpty()) || (waitMs > INITIAL_LINEUP_MS && list.isNotEmpty())
+                            }
+                        }
+                    }
+                    if (!isActive || nowPlaying !== item) return@launch
+                    finding = null
+                }
+                val initial = bingeLink(item, session.ranked.value) ?: bestPlayable(session.ranked.value)
+                if (initial == null) {
+                    // Wait until search finishes completely before declaring nothing found.
+                    if (!session.finished.value) {
+                        finding = "Finding your $what…"
+                        runCatching { session.finished.first { it } }
+                        finding = null
+                    }
+                    val retryInitial = bestPlayable(session.ranked.value)
+                    if (retryInitial == null) {
+                        if (nowPlaying === item) { playError = "Not found on any source right now."; player.stop() }
+                        return@launch
+                    }
+                    link = retryInitial
+                } else {
+                    link = initial
+                }
+                startStream(item)
+            }
+
+            fun newTimeout() = PlaybackTimeout(item.seekable, System.nanoTime() / 1_000_000)
+            var timeout = newTimeout()
+            var playingSince = 0L
+            var measuredRuntime = false
+            var hasPlayed = false
+            var continuousPlaySince = 0L
+            var bufferingSince = 0L
+            var lowSpeedSince = 0L
+            var lastSwitchAt = playStartedAt
+            var rememberedUrl: String? = null
+            var audioCheckedFor: String? = null
+            val recentStalls = ArrayDeque<Long>()
+
+            var upgradeProbe: kotlinx.coroutines.Deferred<com.ziptv.core.SourceProbe?>? = null
+            var upgradeFrom: String? = null
+            var upgradeTo: String? = null
+
+            fun cancelUpgradeProbe() {
+                upgradeProbe?.cancel()
+                upgradeProbe = null
+                upgradeFrom = null
+                upgradeTo = null
+            }
+
+            while (isActive && nowPlaying === item) {
+                delay(500)
+                if (switching) {
+                    cancelUpgradeProbe()
+                    timeout = newTimeout()
+                    continue
+                }
+                val s = player.state.value
+                val t = System.nanoTime() / 1_000_000
+                val nowWall = System.currentTimeMillis()
+                // Untagged dual-audio files start on track 1: switch to the preferred language's track once per stream
+                // (anime links pick Sub/Dub on purpose; a later pick in the Audio menu is the user's).
+                val streamUrl = link?.url ?: item.url
+                if (s == PlayerState.Playing && audioCheckedFor != streamUrl && link?.audio == null) {
+                    val tracks = player.audioTracks()
+                    if (tracks.isNotEmpty()) {
+                        audioCheckedFor = streamUrl
+                        preferredAudioTrack(tracks, player.audioTrack(), audioLanguage)?.let(player::selectAudio)
+                    }
+                }
+                val limit = if (item.source != null) VOD_TIMEOUT_MS else LOAD_TIMEOUT_MS
+                val stuck = timeout.expired(s, if (item.seekable) player.positionMs() else 0L, t, limit)
+
+                if (!autoQuality || s != PlayerState.Playing || stuck || upgradeFrom != link?.url) {
+                    cancelUpgradeProbe()
+                }
+                // Update duration in LineupSession once VLC knows the exact runtime so bitrate estimates sharpen.
+                if (session != null && !measuredRuntime && s == PlayerState.Playing) {
+                    val durS = (player.durationMs() / 1000L).toInt()
+                    if (durS >= 180) {
+                        measuredRuntime = true
+                        if (session.durationSecs != durS) {
+                            session.durationSecs = durS
+                            recomputeLineup(session)
+                        }
+                    }
+                }
+
+                // ---- Adaptive Bitrate (ABR) for VOD in Auto mode ----
+                val cur = link?.let { active -> session?.ranked?.value?.firstOrNull { it.url == active.url } ?: active }
+                if (session != null && autoQuality && cur != null && !stuck && s !is PlayerState.Failed) {
+                    if (s == PlayerState.Playing) {
+                        hasPlayed = true
+                        bufferingSince = 0L
+                        if (continuousPlaySince == 0L) continuousPlaySince = t
+                        val bps = lan.throughputBps().toLong()
+                        if (session.probes[cur.url]?.isHls != true && cur.requiredBps > 0L && bps in 1L until (cur.requiredBps * 78L / 100L)) {
+                            if (lowSpeedSince == 0L) lowSpeedSince = t
+                        } else {
+                            lowSpeedSince = 0L
+                        }
+                    } else if (s is PlayerState.Buffering && hasPlayed) {
+                        if (bufferingSince == 0L) {
+                            bufferingSince = t
+                            probeTopCandidates(session)
+                            recentStalls.addLast(t)
+                            while (recentStalls.isNotEmpty() && t - recentStalls.first() > 25_000L) recentStalls.removeFirst()
+                        }
+                        continuousPlaySince = 0L
+                    } else if (s == PlayerState.Paused) {
+                        bufferingSince = 0L
+                        lowSpeedSince = 0L
+                    }
+
+                    // 1. Step down seamlessly if the network cannot sustain the current quality rung.
+                    val stallLong = hasPlayed && bufferingSince > 0L && (t - bufferingSince) >= 2_800L
+                    val multiStall = hasPlayed && recentStalls.size >= 2
+                    val slowDrain = hasPlayed && lowSpeedSince > 0L && (t - lowSpeedSince) >= 5_500L && (t - lastSwitchAt) >= 12_000L
+                    if (stallLong || multiStall || slowDrain) {
+                        cancelUpgradeProbe()
+                        val bps = lan.throughputBps().toLong()
+                        val lower = pickStepDown(cur, session.ranked.value, bps, nowWall)
+                        if (lower != null) {
+                            throttledUntil[cur.url] = nowWall + THROTTLE_COOLDOWN_MS
+                            bufferingSince = 0L; lowSpeedSince = 0L; recentStalls.clear()
+                            val conflict = cur.isProvider && lower.isProvider && isSingleConnectionPlan()
+                            val ok = if (conflict) {
+                                val pos = player.positionMs().takeIf { it > 0L }
+                                link = lower
+                                startStream(item, pos)
+                                true
+                            } else {
+                                swapSeamlessTo(item, lower, urgent = s is PlayerState.Buffering, maxDurationDiffMs = 22_000L)
+                            }
+                            if (ok) {
+                                lastSwitchAt = System.nanoTime() / 1_000_000
+                                continuousPlaySince = lastSwitchAt
+                                timeout = newTimeout()
+                                continue
+                            } else {
+                                deadUrls += lower.url
+                            }
+                        }
+                    }
+
+                    // 2. Step up seamlessly when a higher rung finishes scraping or after sustained smooth playback.
+                    val ceiling = if (platform.screen4k) 2160 else 1080
+                    if (hasPlayed && s == PlayerState.Playing && !multiStall && !slowDrain && cur.height < ceiling && (t - lastSwitchAt) >= 12_000L) {
+                        val higher = pickStepUp(cur, ceiling, session.ranked.value, nowWall)
+                        if (upgradeTo != higher?.url) cancelUpgradeProbe()
+                        if (higher != null) {
+                            val wasThrottledBefore = throttledUntil.containsKey(higher.url)
+                            val lateDiscovery = !wasThrottledBefore && (t - playStartedAt) <= 30_000L
+                            val neededStable = if (lateDiscovery) 4_000L else UPGRADE_STABLE_MS
+                            if (continuousPlaySince > 0L && (t - continuousPlaySince) >= neededStable) {
+                                val pending = upgradeProbe
+                                if (pending == null) {
+                                    val conflict = cur.isProvider && higher.isProvider && isSingleConnectionPlan()
+                                    if (!conflict) {
+                                        upgradeFrom = cur.url
+                                        upgradeTo = higher.url
+                                        upgradeProbe = async(Dispatchers.IO) {
+                                            probeBudget.withPermit {
+                                                try {
+                                                    lan.probeSource(higher.url, headersText(higher.headers), 1_048_576u, 6_000u)
+                                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                    throw cancelled
+                                                } catch (_: Exception) {
+                                                    null
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else if (pending.isCompleted) {
+                                    val probe = pending.await()
+                                    cancelUpgradeProbe()
+                                    if (probe == null) {
+                                        throttledUntil[higher.url] = nowWall + 90_000L
+                                        continue
+                                    }
+                                    session.probes[higher.url] = probe
+                                    recomputeLineup(session)
+                                    if (!probe.ok) {
+                                        deadUrls += higher.url
+                                    } else if (probe.bps > 0uL && probe.bps.toLong() < (higher.requiredBps * 125L / 100L)) {
+                                        throttledUntil[higher.url] = System.currentTimeMillis() + 90_000L
+                                    } else if (nowPlaying === item && autoQuality) {
+                                        val ok = swapSeamlessTo(item, higher, urgent = false, maxDurationDiffMs = 3_500L)
+                                        if (ok) {
+                                            lastSwitchAt = System.nanoTime() / 1_000_000
+                                            continuousPlaySince = lastSwitchAt
+                                            timeout = newTimeout()
+                                            continue
+                                        } else {
+                                            incompatibleUpgradeUrls += higher.url
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!stuck && (s == PlayerState.Playing || s == PlayerState.Paused)) {
+                    if (s == PlayerState.Playing) player.durationMs().takeIf { it > 0 }?.let { lastLeftMs = it - player.positionMs() }
+                    if (playingSince == 0L) playingSince = t
+                    if (timeout.lastProgress - playingSince > 10_000) {
+                        retry = 0
+                        // Played cleanly for 10 s: reopen on it next time, and the next episode follows it.
+                        link?.takeIf { session != null && it.url != rememberedUrl }?.let { rememberedUrl = it.url; rememberLink(item, it) }
+                    }
+                    continue
+                }
+                playingSince = 0
+                // A live stream never "ends": Ended there is the provider dropping the connection. A movie/episode that
+                // "ends" far from its end (or before it ever played) is a source that failed to open: try the next one.
+                // ponytail: a VOD whose length VLC never reports counts as failed too; none seen so far.
+                val earlyEnd = s == PlayerState.Ended && (item.live || lastLeftMs > 60_000)
+                if (s !is PlayerState.Failed && !earlyEnd && !stuck) continue
+                if (session != null) {
+                    saveProgress()
+                    link?.url?.let { failed ->
+                        deadUrls += failed
+                        val key = lineupKey(item)
+                        launch(Dispatchers.IO) { if (linkMemory.get(key)?.url == failed) linkMemory.remove(key) }
+                    }
+                    var next = bestPlayable(session.ranked.value)
+                    // The provider's copy can fail before the other sources are found: wait for them instead of
+                    // showing "Try again" while the search is still running.
+                    if (next == null && !session.finished.value) {
+                        player.stop()
+                        finding = "Finding another source…"
+                        withTimeoutOrNull(60_000L) {
+                            while (bestPlayable(session.ranked.value) == null && !session.finished.value) delay(500)
+                        }
+                        finding = null
+                        if (nowPlaying !== item) break
+                        next = bestPlayable(session.ranked.value)
+                    }
+                    if (next != null) {
+                        link = next
+                        startStream(item, player.positionMs().takeIf { it > 0L })
+                        timeout = newTimeout()
+                        hasPlayed = false; continuousPlaySince = 0L; bufferingSince = 0L; lowSpeedSince = 0L; recentStalls.clear()
+                        continue
+                    }
+                    if (nowPlaying === item) {
+                        playError = if (Extras.isExt(item.url)) "Not found on any source right now." else "Your provider and the other sources couldn't play it."
+                        player.stop()
+                    }
+                    break
+                }
+                if (retry >= MAX_RETRIES) {
+                    playError = "Tried 5 times. " + ((s as? PlayerState.Failed)?.message ?: "The stream did not start.")
+                    player.stop()
+                    break
+                }
+                retry++
+                delay(1_000L * retry)
+                if (nowPlaying !== item) break
+                saveProgress()
+                startStream(item)
+                timeout = newTimeout()
+            }
+        }
+    }
+
+    /** "Try again" on the failure message: a fresh round of attempts. */
+    fun retryNow() {
+        val item = nowPlaying ?: return
+        retry = 0; playError = null; link = null
+        deadUrls.clear(); throttledUntil.clear()
+        val session = item.source?.let { prepareLineup(item) }
+        if (session == null) startStream(item)
+        watchPlayback(item, session)
     }
 
     fun stop() {
         pip = false
+        sourceSearchJob?.cancel(); searchingSources = false
+        lineupCollectJob?.cancel()
         upNextJob?.cancel(); upNext = null
         progressJob?.cancel()
+        watchJob?.cancel(); retry = 0; playError = null; link = null; finding = null; sourceOptions = null
+        switching = false; deadUrls.clear(); throttledUntil.clear(); incompatibleUpgradeUrls.clear()
         saveProgress()
         player.stop()
         nowPlaying = null
+        val previousLineup = playbackLineup
+        playbackLineup = null
+        previousLineup?.let { releaseUnusedLineup(it) }
         fullscreen = false
     }
 
@@ -440,7 +1504,9 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     private fun saveProgress() {
         val item = nowPlaying ?: return
         val key = item.progressKey ?: return
-        val pos = player.positionMs(); val dur = player.durationMs()
+        val dur = player.durationMs()
+        // ponytail: once "Up next" showed, seeking back still counts as watched; clears on the next play.
+        val pos = if (key == watchedKey) dur else player.positionMs()
         if (pos < 5_000 || dur <= 0) return
         val kind = if (item.kind == PlayKind.Movie) ContentKind.MOVIE else ContentKind.SERIES
         val p = WatchProgress(key, kind, item.title, item.subtitle, item.image, item.streamId, item.extension, item.seriesId,
@@ -448,7 +1514,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         user?.setProgress(p); userVersion++
         val now = System.currentTimeMillis()
         val pid = active?.remoteId ?: active?.id ?: ""
-        if (now - lastCloudBackup > 30_000) { // companion hand-off mirror, throttled
+        if (now - lastCloudBackup > 30_000 && !Extras.isExt(item.streamId)) { // companion hand-off mirror, throttled (extras: this device only)
             lastCloudBackup = now
             scope.launch(Dispatchers.IO) { cloud.recordHistory(pid, p) }
         }
@@ -456,6 +1522,14 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     fun resume(p: WatchProgress) {
         val lib = library ?: return
+        val movie = p.kind == ContentKind.MOVIE
+        val se = Regex("""S(\d+)E(\d+)""").find(p.title.substringAfter(" · ", ""))
+        val q = SourceQuery(p.title.substringBefore(" · "), p.subtitle.takeIf { movie && it.matches(Regex("""\d{4}.*""")) }, !movie,
+            se?.groupValues?.get(1)?.toInt(), se?.groupValues?.get(2)?.toInt(), Extras.imdbOf(if (movie) p.streamId else p.seriesId) ?: Extras.imdbOf(p.streamId))
+        if (Extras.isExt(p.streamId)) {
+            play(Playable(p.title, p.subtitle, p.streamId, if (movie) PlayKind.Movie else PlayKind.Episode, p.streamId, p.image, null, p.seriesId, q), full = true)
+            return
+        }
         // From the other device: the cloud keeps no file type, so find it in this catalog first.
         if (p.extension == null) {
             scope.launch {
@@ -471,13 +1545,72 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         }
         val url = if (p.kind == ContentKind.MOVIE) lib.movieUrl(p.streamId, p.extension) else lib.episodeUrl(p.streamId, p.extension)
         play(Playable(p.title, p.subtitle, url, if (p.kind == ContentKind.MOVIE) PlayKind.Movie else PlayKind.Episode,
-            p.streamId, p.image, p.extension, p.seriesId), full = true)
+            p.streamId, p.image, p.extension, p.seriesId, q), full = true)
     }
 
     fun playCatchup(ch: Channel, title: String, start: Long, end: Long) {
         val lib = library ?: return
         val minutes = ((end - start) / 60).toUInt().coerceAtLeast(1u)
         play(Playable(title, "Catch-up · ${ch.name}", lib.catchupUrl(ch.streamId, start, minutes), PlayKind.Catchup, ch.streamId, ch.logo), true)
+    }
+
+    // ------------------------------------------------------- movie playlists
+    // "Transformers marathon": movies played back to back. Kept per playlist in the user store as
+    // "name<TAB>id,id,..." lines (ponytail: plain text, no core change; move to the core if the TV page needs them).
+
+    /** Movies still to come in the playlist that's playing (the current one excluded). */
+    private var queue: List<Movie> = emptyList()
+    private var keepQueue = false
+
+    fun movieLists(): List<Pair<String, List<String>>> = userVersion.let {
+        user?.setting("movie_lists").orEmpty().lines().filter { it.contains('\t') }.map { l ->
+            l.substringBefore('\t') to l.substringAfter('\t').split(',').filter { it.isNotBlank() }
+        }
+    }
+
+    private fun saveLists(lists: List<Pair<String, List<String>>>) =
+        setSetting("movie_lists", lists.filter { it.second.isNotEmpty() }.joinToString("\n") { "${it.first}\t${it.second.joinToString(",")}" }.ifEmpty { null })
+
+    /** Adds the movie to the list (creating it), or takes it out if it's already there. */
+    fun toggleInList(name: String, movieId: String) {
+        val n = name.replace(Regex("[\t\n\r]"), " ").trim().ifEmpty { return }
+        val lists = movieLists().toMutableList()
+        val i = lists.indexOfFirst { it.first.equals(n, ignoreCase = true) }
+        if (i < 0) lists += n to listOf(movieId)
+        else lists[i] = lists[i].first to lists[i].second.let { if (movieId in it) it - movieId else it + movieId }
+        saveLists(lists)
+    }
+
+    fun deleteList(name: String) { if (openList == name) openList = null; saveLists(movieLists().filterNot { it.first == name }) }
+
+    /** Moves the movie at [from] one place up (-1) or down (+1): play order. */
+    fun moveInList(name: String, from: Int, by: Int) = saveLists(movieLists().map { (n, ids) ->
+        if (n != name || from + by !in ids.indices) n to ids
+        else n to ids.toMutableList().apply { add(from + by, removeAt(from)) }
+    })
+
+    /** Plays the list from [startAt]; each movie resumes where it was left, the next starts when it ends. */
+    fun playList(name: String, startAt: Int = 0) {
+        val lib = library ?: return
+        val ids = movieLists().firstOrNull { it.first == name }?.second ?: return
+        val movies = lib.moviesByIds(ids).associateBy { it.streamId }.let { by -> ids.mapNotNull { by[it] } }
+        val first = movies.getOrNull(startAt) ?: return
+        keepQueue = true
+        queue = movies.drop(startAt + 1)
+        play(moviePlayable(lib, first), full = true)
+    }
+
+    fun moviePlayable(lib: Provider, m: Movie, copies: List<Movie> = emptyList()): Playable {
+        val ext = Extras.isExt(m.streamId)
+        val url = if (ext) m.streamId else lib.movieUrl(m.streamId, m.extension)
+        val provCopies = if (ext) emptyList() else (copies.ifEmpty { listOf(m) }).map { c ->
+            lib.movieUrl(c.streamId, c.extension) to c.name
+        }
+        return Playable(
+            m.name, m.year ?: "Movie", url, PlayKind.Movie, m.streamId, m.poster, m.extension,
+            source = SourceQuery(m.name, m.year, series = false, imdb = Extras.imdbOf(m.streamId)),
+            providerCopies = provCopies,
+        )
     }
 
     fun setSetting(key: String, value: String?) { user?.setSetting(key, value); userVersion++ }
@@ -495,6 +1628,33 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         userVersion++
         nowPlaying?.let { item -> val full = fullscreen; nowPlaying = null; play(item, full) }
         error = if (on) "Deinterlace on (smooth 60fps)" else "Deinterlace off"
+    }
+
+    /** Upscaler, remembered per playlist; restarts the current stream so it takes effect now. */
+    fun toggleUpscale() {
+        val on = !player.upscale
+        player.upscale = on
+        user?.setSetting("upscale", if (on) "1" else null)
+        userVersion++
+        nowPlaying?.let { item -> val full = fullscreen; nowPlaying = null; play(item, full) }
+        error = if (on) "Upscaler on (sharper picture)" else "Upscaler off"
+    }
+
+    /** Settings > Playback > Audio language (ISO code); English unless changed. Sources in it play first. */
+    val audioLanguage: String get() = user?.setting("audio_lang") ?: "en"
+
+    fun setAudioLanguage(code: String) {
+        setSetting("audio_lang", code.takeIf { it != "en" })
+        player.audioLanguage = code
+        lineups.clear()
+    }
+
+    /** Picture size button: Fit -> Fill -> Stretch, remembered per playlist like the other picture settings. */
+    fun nextPictureSize() {
+        val next = PictureSize.entries[(player.pictureSize.ordinal + 1) % PictureSize.entries.size]
+        player.pictureSize = next
+        setSetting("picture", next.name.takeIf { next != PictureSize.Fit })
+        error = when (next) { PictureSize.Fit -> "Fit"; PictureSize.Fill -> "Fill"; PictureSize.Stretch -> "Stretch" }
     }
 
     /** Records the live channel until the current show ends (1h when there's no guide). */
@@ -581,7 +1741,8 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     }
 
     fun playRecording(r: com.ziptv.core.Recording) {
-        val url = java.io.File(r.path).toURI().toString()
+        // file:///C:/… (VLC rejects File.toURI's single-slash "file:/C:/…").
+        val url = java.io.File(r.path).toPath().toUri().toString()
         play(Playable(r.title, "Recording · ${r.channel}", url, PlayKind.Recording, r.id), full = true)
     }
 

@@ -4,12 +4,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,6 +60,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -90,6 +93,31 @@ fun PlayerScreen(model: AppModel) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
 
+    // TV remote (Fire TV): the D-pad can't move from this full-screen box into the controls inside
+    // it (nothing lies left/right/up/down of a full-screen box), and a focused button that fades out
+    // with the controls takes focus with it, leaving every key dead. So on TV focus follows the
+    // controls: shown -> Play/Pause (first button while loading), hidden -> this box (shortcuts).
+    val tv = LocalDevice.current == DeviceClass.Tv
+    val primary = remember { FocusRequester() }
+    var focusAt by remember { mutableStateOf(0) } // 0 = elsewhere, 1 = this box, 2 = a control inside it
+    // Movies/series: Left/Right with the controls hidden start scrubbing, and focus lands on the seek bar
+    // (not Play/Pause) so the next presses keep seeking.
+    val scrub = remember { SeekScrub() }
+    val seekBar = remember { FocusRequester() }
+    var toSeekBar by remember { mutableStateOf(false) }
+    // PC keyboard: once a key is pressed, focus follows the controls exactly like a TV remote (arrows move between
+    // buttons, Enter presses); moving the mouse goes back to mouse mode.
+    var keys by remember { mutableStateOf(false) }
+    LaunchedEffect(tv, keys, controls, focusAt, popOpen, state, toSeekBar) {
+        if (!(tv || keys) || popOpen) return@LaunchedEffect // menus/sheets manage their own focus
+        if (controls && toSeekBar) {
+            toSeekBar = false
+            if (runCatching { seekBar.requestFocus() }.isSuccess) return@LaunchedEffect
+        }
+        if (controls && focusAt != 2) runCatching { primary.requestFocus() }
+        else if (!controls && focusAt != 1) runCatching { focus.requestFocus() }
+    }
+
     // Wide layouts keep playing in the preview pane; compact has no preview, so leaving stops playback.
     val wide = LocalWide.current
     val exit = { if (wide) model.fullscreen = false else model.stop() }
@@ -97,10 +125,21 @@ fun PlayerScreen(model: AppModel) {
 
     Box(
         Modifier.fillMaxSize().background(Color.Black)
+            .onFocusChanged { focusAt = when { it.isFocused -> 1; it.hasFocus -> 2; else -> 0 } }
             .focusRequester(focus).focusable()
             .onPreviewKeyEvent { e ->
                 poke++
+                if (!tv && e.type == KeyEventType.KeyDown) keys = true
+                if (e.type == KeyEventType.KeyUp) scrub.release() // a held arrow speeds scrubbing up; letting go resets it
                 if (e.type != KeyEventType.KeyDown || controls) return@onPreviewKeyEvent false
+                // TV: the arrows are how you reach the on-screen controls, so with the controls hidden Up/Down
+                // only bring them up (poke above; focus lands on Play/Pause). On a movie/series Left/Right
+                // seek (like any TV player) and hand focus to the seek bar. CH+/CH-/play-pause stay shortcuts.
+                if (tv && item.seekable && (e.key == Key.DirectionLeft || e.key == Key.DirectionRight)) {
+                    scrub.nudge(model, e.key == Key.DirectionRight); toSeekBar = true
+                    return@onPreviewKeyEvent true
+                }
+                if (tv && e.key in setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)) return@onPreviewKeyEvent true
                 // Controls hidden: remote/keyboard shortcuts (v9 parity).
                 when (e.key) {
                     Key.DirectionUp, Key.ChannelUp, Key.PageUp -> { model.zap(-1); true }
@@ -115,7 +154,7 @@ fun PlayerScreen(model: AppModel) {
                 awaitPointerEventScope {
                     while (true) {
                         val e = awaitPointerEvent()
-                        if (e.type == PointerEventType.Move || e.type == PointerEventType.Press) poke++
+                        if (e.type == PointerEventType.Move || e.type == PointerEventType.Press) { poke++; keys = false }
                     }
                 }
             }
@@ -123,24 +162,59 @@ fun PlayerScreen(model: AppModel) {
     ) {
         model.player.Surface(Modifier.fillMaxSize())
 
-        when (val s = state) {
-            is PlayerState.Buffering, PlayerState.Idle ->
-                CircularProgressIndicator(Modifier.align(Alignment.Center), color = Z.focus)
-            is PlayerState.Failed ->
-                Text("Couldn't play this stream. ${s.message}", Modifier.align(Alignment.Center).padding(24.dp), color = Z.text)
-            else -> {}
-        }
+        // Paused long enough for the controls to fade: what's on, how long is left (Nuvio's pause screen).
+        AnimatedVisibility(state == PlayerState.Paused && !controls && item.seekable && model.playError == null,
+            enter = fadeIn(tween(600)), exit = fadeOut(tween(200)), modifier = Modifier.fillMaxSize()) { PauseScreen(model, item) }
+
+        PlayerStatus(model)
 
         model.upNext?.let { UpNextCard(model, it, Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 140.dp)) }
+            ?: SkipButton(model, item, Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 140.dp))
 
         AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 TopBar(model, item, exit, Modifier.align(Alignment.TopCenter))
                 // Panel needs room: wide layouts (PC/TV/tablet, phone in landscape) only.
                 if (item.live && model.zapList.size > 1 && LocalWide.current) ChannelPanel(model, item, Modifier.align(Alignment.TopStart)) { poke++ }
-                CenterControls(model, item, state, Modifier.align(Alignment.Center)) { poke++ }
-                PlayerChrome(model, item, inFullscreen = true, onActive = { popOpen = it }, onInteract = { poke++ })
+                // The failure message and its Try again sit in the centre; don't cover them.
+                if (model.playError == null) CenterControls(model, item, state, primary, Modifier.align(Alignment.Center)) { poke++ }
+                PlayerChrome(model, item, inFullscreen = true, onActive = { popOpen = it }, onInteract = { poke++ }, scrub = scrub, seekFocus = seekBar)
             }
+        }
+    }
+}
+
+/** "You're watching", the title, the episode, its description and the time left; who paused it in Watch Together. */
+@Composable
+private fun PauseScreen(model: AppModel, item: Playable) {
+    val episode = item.kind == PlayKind.Episode
+    val show = item.title.substringBefore(" · ")
+    val about by androidx.compose.runtime.produceState(item.plot, item) {
+        if (value == null) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                model.tmdb.lookup(if (episode) com.ziptv.core.ContentKind.SERIES else com.ziptv.core.ContentKind.MOVIE, show, item.source?.year)
+            }.getOrNull()?.overview?.ifBlank { null }
+        }
+    }
+    val pos = model.player.positionMs(); val dur = model.player.durationMs()
+    val left = (dur - pos).coerceAtLeast(0)
+    val timeLeft = if (dur <= 0) null else {
+        val min = ((left + 59_999) / 60_000).toInt()
+        val ends = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(System.currentTimeMillis() + left))
+        (if (min >= 60) "${min / 60} h ${min % 60} min left" else "$min min left") + " · Ends at $ends"
+    }
+    val together = model.watch.code?.let { if (model.watch.isHost) "Paused for everyone" else "Paused by the host" }
+    Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.85f), 0.55f to Color.Black.copy(alpha = 0.35f), 1f to Color.Transparent))) {
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 56.dp, bottom = 72.dp, end = 24.dp).widthIn(max = 640.dp)) {
+            Text("You're watching", color = Z.textMuted, style = MaterialTheme.typography.titleSmall)
+            Text(show, color = Color.White, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+            if (episode) Text("${item.title.substringAfter(" · ", "")} · ${item.subtitle}", color = Color.White,
+                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+            about?.let { Text(it, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyLarge, maxLines = 4,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 14.dp)) }
+            timeLeft?.let { Text(it, color = Z.textMuted, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp)) }
+            together?.let { Text(it, color = Z.focus, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp)) }
         }
     }
 }
@@ -232,6 +306,37 @@ private fun ChannelPanel(model: AppModel, item: Playable, modifier: Modifier, po
     }
 }
 
+/**
+ * What the player is doing when there is no picture: "Loading…", "Retrying (2 of 4)…", or, once every
+ * retry failed, the reason with Try again. Drawn over every player (fullscreen, Live preview, mini).
+ */
+@Composable
+fun BoxScope.PlayerStatus(model: AppModel, compact: Boolean = false) {
+    val state by model.player.state.collectAsState()
+    val err = model.playError
+    val waiting = state is PlayerState.Buffering || state == PlayerState.Idle || state is PlayerState.Failed ||
+        (state == PlayerState.Ended && model.nowPlaying?.live == true)
+    val finding = model.finding
+    if (err == null && !waiting && finding == null) return
+    Column(Modifier.align(Alignment.Center).padding(12.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.6f))
+        .padding(horizontal = if (compact) 12.dp else 22.dp, vertical = if (compact) 10.dp else 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        if (err != null) {
+            Text("Couldn't play this stream", fontWeight = FontWeight.SemiBold, color = Color.White,
+                style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium)
+            if (!compact) Text(err, Modifier.padding(top = 4.dp), color = Z.textMuted,
+                style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text("Try again", color = Color.White, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = if (compact) 6.dp else 12.dp).focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
+                    .background(Z.accentGradient).clickable { model.retryNow() }.padding(horizontal = 18.dp, vertical = 8.dp))
+        } else {
+            CircularProgressIndicator(Modifier.size(if (compact) 22.dp else 34.dp), color = Z.focus, strokeWidth = 3.dp)
+            Text(finding ?: if (model.retry == 0) "Loading…" else "Retrying (${model.retry} of 4)…", Modifier.padding(top = if (compact) 6.dp else 10.dp),
+                color = Color.White, style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
 /** v9's NOW / NEXT for the live channel, laid out inline with the player buttons. */
 @Composable
 fun NowNext(model: AppModel, item: Playable, modifier: Modifier, compact: Boolean = false) {
@@ -272,15 +377,19 @@ private fun GuideCell(tag: String, p: com.ziptv.core.Programme, accent: Color, m
 }
 
 @Composable
-private fun CenterControls(model: AppModel, item: Playable, state: PlayerState, modifier: Modifier, poke: () -> Unit) {
+private fun CenterControls(model: AppModel, item: Playable, state: PlayerState, primary: FocusRequester, modifier: Modifier, poke: () -> Unit) {
+    // [primary] = where the TV remote lands: Play/Pause, or the first button while it's hidden for loading.
+    val loading = state is PlayerState.Buffering || state == PlayerState.Idle
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (item.live) RoundButton(Icons.Rounded.KeyboardArrowUp, "Previous channel") { model.zap(-1); poke() }
-        if (item.seekable) RoundButton(Icons.Rounded.Replay10, "Back 10 seconds") { model.player.seekTo(model.player.positionMs() - 10_000); poke() }
+        if (item.live) RoundButton(Icons.Rounded.KeyboardArrowUp, "Previous channel",
+            modifier = if (loading) Modifier.focusRequester(primary) else Modifier) { model.zap(-1); poke() }
+        if (item.seekable) RoundButton(Icons.Rounded.Replay10, "Back 10 seconds",
+            modifier = if (loading && !item.live) Modifier.focusRequester(primary) else Modifier) { model.player.seekTo(model.player.positionMs() - 10_000); poke() }
         // While loading, the spinner sits where this button is: leave the slot empty (side buttons stay put).
-        if (state is PlayerState.Buffering || state == PlayerState.Idle) Spacer(Modifier.size(76.dp))
+        if (loading) Spacer(Modifier.size(76.dp))
         else RoundButton(
             if (state == PlayerState.Paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-            if (state == PlayerState.Paused) "Play" else "Pause", big = true,
+            if (state == PlayerState.Paused) "Play" else "Pause", big = true, modifier = Modifier.focusRequester(primary),
         ) { model.player.togglePause(); poke() }
         if (item.seekable) RoundButton(Icons.Rounded.Forward10, "Forward 10 seconds") { model.player.seekTo(model.player.positionMs() + 10_000); poke() }
         if (item.live) RoundButton(Icons.Rounded.KeyboardArrowDown, "Next channel") { model.zap(1); poke() }
@@ -288,10 +397,10 @@ private fun CenterControls(model: AppModel, item: Playable, state: PlayerState, 
 }
 
 @Composable
-private fun RoundButton(icon: ImageVector, label: String, big: Boolean = false, onClick: () -> Unit) {
+private fun RoundButton(icon: ImageVector, label: String, big: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val size = if (big) 76.dp else 52.dp
     Box(
-        Modifier.size(size).focusRing(RoundedCornerShape(50), lift = 1.08f).clip(RoundedCornerShape(50))
+        modifier.size(size).focusRing(RoundedCornerShape(50), lift = 1.08f).clip(RoundedCornerShape(50))
             .background(if (big) Z.accentGradient else Brush.linearGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.55f))))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -299,6 +408,22 @@ private fun RoundButton(icon: ImageVector, label: String, big: Boolean = false, 
 }
 
 /** Netflix-style "Up next" for series: shows the last ~20s of an episode, plays the next when it ends. */
+/** "Skip intro" / "Skip recap" while one is on screen (Netflix / Nuvio style); OK on the remote skips. */
+@Composable
+private fun SkipButton(model: AppModel, item: Playable, modifier: Modifier) {
+    val segs = model.segments
+    if (segs.isEmpty() || !item.seekable) return
+    val pos by androidx.compose.runtime.produceState(model.player.positionMs(), item, segs) {
+        while (true) { value = model.player.positionMs(); kotlinx.coroutines.delay(400) }
+    }
+    val seg = segs.firstOrNull { it.kind != Segment.Kind.Credits && pos >= it.startMs && pos < it.endMs - 1_000 } ?: return
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(seg) { runCatching { focus.requestFocus() } }
+    Text(if (seg.kind == Segment.Kind.Recap) "Skip recap" else "Skip intro", color = Color.White, fontWeight = FontWeight.SemiBold,
+        modifier = modifier.focusRequester(focus).focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
+            .background(Z.bg.copy(alpha = 0.85f)).clickable { model.skip(seg) }.padding(horizontal = 22.dp, vertical = 12.dp))
+}
+
 @Composable
 private fun UpNextCard(model: AppModel, next: Playable, modifier: Modifier) {
     val focus = remember { FocusRequester() }

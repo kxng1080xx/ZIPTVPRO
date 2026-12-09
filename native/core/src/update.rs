@@ -6,6 +6,9 @@ use serde_json::Value;
 use std::time::Duration;
 
 const RELEASES: &str = "https://api.github.com/repos/kxng1080xx/ZIPTVPRO/releases?per_page=20";
+/// The version the release workflow writes to main once a release is published (raw files aren't rate-limited like the API).
+const LATEST: &str = "https://raw.githubusercontent.com/kxng1080xx/ZIPTVPRO/main/package.json";
+const DOWNLOAD: &str = "https://github.com/kxng1080xx/ZIPTVPRO/releases/download";
 
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct UpdateInfo {
@@ -19,8 +22,23 @@ pub struct UpdateInfo {
 #[uniffi::export]
 pub fn check_update(current: String, platform: String) -> Option<UpdateInfo> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).user_agent("ziptv-update").build();
-    let list: Value = agent.get(RELEASES).call().ok()?.into_json().ok()?;
-    pick(&list, &current, &platform)
+    if let Some(list) = agent.get(RELEASES).call().ok().and_then(|r| r.into_json::<Value>().ok()) {
+        return pick(&list, &current, &platform);
+    }
+    // The API allows 60 anonymous calls an hour per IP, shared by every device at home; once it says no
+    // (403), the error used to read as "up to date". main's package.json still names the newest release.
+    let latest: Value = agent.get(LATEST).call().ok()?.into_json().ok()?;
+    from_latest(&field(&latest, "version"), &current, &platform)
+}
+
+/// An update from main's version alone: the release assets have fixed names (app.apk, latest.exe).
+fn from_latest(latest: &str, current: &str, platform: &str) -> Option<UpdateInfo> {
+    let (v, cur) = (version(latest)?, version(current)?);
+    (v.0 >= 10 && v > cur).then(|| {
+        let ver = format!("{}.{}.{}", v.0, v.1, v.2);
+        let file = if platform == "apk" { "app.apk" } else { "latest.exe" };
+        UpdateInfo { url: format!("{DOWNLOAD}/v{ver}/{file}"), version: ver, notes: String::new() }
+    })
 }
 
 fn version(tag: &str) -> Option<(u32, u32, u32)> {
@@ -66,5 +84,14 @@ mod tests {
         assert_eq!((u.version.as_str(), u.url.as_str()), ("10.0.2", "m"));
         assert_eq!(pick(&list, "10.0.0", "apk").unwrap().url, "a");
         assert!(pick(&list, "10.0.2", "pc").is_none());
+    }
+
+    #[test]
+    fn falls_back_to_mains_version_with_fixed_asset_names() {
+        let u = from_latest("11.5.1", "11.5.0", "pc").unwrap();
+        assert_eq!((u.version.as_str(), u.url.as_str()), ("11.5.1", "https://github.com/kxng1080xx/ZIPTVPRO/releases/download/v11.5.1/latest.exe"));
+        assert!(from_latest("11.5.1", "11.5.0", "apk").unwrap().url.ends_with("/v11.5.1/app.apk"));
+        assert!(from_latest("11.5.1", "11.5.1", "pc").is_none());
+        assert!(from_latest("9.9.9", "9.0.0", "pc").is_none()); // v9 builds never update v10
     }
 }

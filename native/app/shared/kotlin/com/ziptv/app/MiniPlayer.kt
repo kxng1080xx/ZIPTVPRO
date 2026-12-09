@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.dp
 /** Show the mini player? Wide layouts only, whenever playback continues but no other surface shows it. */
 fun miniPlayerVisible(model: AppModel, wide: Boolean): Boolean =
     model.screen == Screen.Main && !model.fullscreen && model.nowPlaying != null &&
+        !(model.pip && model.platform.ownPipWindow) && // PC: the floating PiP window has the video
+        (model.pip || model.platform.device != DeviceClass.Tv) && // TV: only when the user asked for picture-in-picture
         (model.pip || !(model.tab == Tab.Live && !model.showGuide)) // the Live page has its own preview unless PiP was asked for
 
 /**
@@ -47,6 +49,7 @@ fun MiniPlayer(model: AppModel, modifier: Modifier) {
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black).clickable { model.pip = false; model.fullscreen = true }) {
             model.player.Surface(Modifier.fillMaxSize())
+            PlayerStatus(model, compact = true)
             if (item.live) Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { LiveBadge() }
         }
         if (phone) Row(Modifier.padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
