@@ -900,7 +900,9 @@ private fun EpisodeRow(model: AppModel, series: Series, e: Episode, modifier: Mo
         // 16:9 still with the watched bar along its bottom edge.
         Box(Modifier.width(if (wide) 220.dp else 132.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Z.surfaceHigh)) {
             (e.image ?: series.cover)?.let {
-                AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                // Cinemeta's stills 404 for many shows (metahub): the show's cover instead of an empty box.
+                val cover = series.cover?.takeIf { c -> c != it }?.let { c -> coil3.compose.rememberAsyncImagePainter(c) }
+                AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, error = cover)
             }
             Box(Modifier.align(Alignment.Center).size(if (wide) 40.dp else 32.dp).clip(RoundedCornerShape(50))
                 .background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {

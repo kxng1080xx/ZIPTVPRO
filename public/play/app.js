@@ -931,7 +931,9 @@ function episodeRow(s, list, e, finished) {
   var el = h(`<div class="ep f l1" tabindex="0" data-k="ep${esc(e.id)}"><div class="still"><div class="pp">${ic('play')}</div></div>
     <div class="c"><div class="tm one"></div><div class="m ll ${pr != null && !finished ? 'on' : 'muted'}"></div>${e.plot ? '<div class="d bm muted two"></div>' : ''}</div></div>`);
   var still = $('.still', el);
-  still.insertBefore(img(sized(e.image || s.poster, 'w300')), still.firstChild);
+  // Cinemeta's stills 404 for many shows (metahub): fall back to the show's poster.
+  var pic = img(sized(e.image || s.poster, 'w300'), '', null, () => { if (e.image && s.poster) { pic._err = null; pic._src = sized(s.poster, 'w300'); loadImg(pic); } });
+  still.insertBefore(pic, still.firstChild);
   if (pr != null) still.appendChild(h(`<div class="bar"><i style="width:${Math.max(3, Math.min(100, pr * 100))}%"></i></div>`));
   $('.tm', el).textContent = epTitle(e.title, s.name, e.number);
   $('.m', el).textContent = m;
