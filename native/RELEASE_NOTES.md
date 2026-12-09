@@ -1,3 +1,12 @@
+## ZIPTV Pro 11.8.0
+
+**New**
+- When "Up next" comes up at the end of an episode, that episode is marked as watched.
+- Watched episodes show as Watched in their season, and the show's Play button moves on to the next episode.
+
+**Fixes**
+- Continue watching shows each show once, on the episode you watched last, instead of one card per episode.
+
 ## ZIPTV Pro 11.7.2
 
 **New**
