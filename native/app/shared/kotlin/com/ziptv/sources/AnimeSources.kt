@@ -35,9 +35,12 @@ object AnimeSources {
     /** Per repo (by manifest URL): when it was loaded and what it gave. */
     private val loaded = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Plugin>>>()
 
-    private fun read(url: String): String? = runCatching {
-        URL(url).openConnection().apply { connectTimeout = 10_000; readTimeout = 20_000 }.getInputStream().bufferedReader().use { it.readText() }
-    }.getOrNull()
+    /** Asked twice: one slow answer from arm.haglund.dev or Cinemeta used to lose a long show's episode. */
+    private fun read(url: String): String? = (1..2).firstNotNullOfOrNull {
+        runCatching {
+            URL(url).openConnection().apply { connectTimeout = 10_000; readTimeout = 20_000 }.getInputStream().bufferedReader().use { it.readText() }
+        }.getOrNull()
+    }
 
     suspend fun plugins(): List<Plugin> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
@@ -92,7 +95,7 @@ object AnimeSources {
         id to before + episode
     }.getOrNull()
 
-    /** One plugin's links (empty on any failure; PluginRuntime caps each run at 60 s). */
+    /** One plugin's links; throws on failure (Sources logs why). PluginRuntime caps each run at 60 s. */
     suspend fun run(p: Plugin, tmdbId: String, movie: Boolean, season: Int?, episode: Int?): List<PluginRuntimeResult> {
         // Nuvio's rule: an episodic plugin that declares "series" gets "series", else "tv".
         val type = when {
@@ -100,7 +103,6 @@ object AnimeSources {
             season != null && episode != null && p.types.any { it.equals("series", true) } -> "series"
             else -> "tv"
         }
-        return runCatching { PluginRuntime.executePlugin(p.code, tmdbId, type, season, episode, p.id, respectSearchPause = false) }
-            .getOrDefault(emptyList())
+        return PluginRuntime.executePlugin(p.code, tmdbId, type, season, episode, p.id, respectSearchPause = false)
     }
 }

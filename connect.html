@@ -150,6 +150,11 @@
       </div>
 
       <div class="sec">
+        <div class="sec-h">Debug log</div>
+        <button class="btn-ghost" id="d-log"><i data-lucide="file-down"></i>Download log</button>
+      </div>
+
+      <div class="sec">
         <div class="sec-h">Danger zone</div>
         <div class="danger-zone">
           <button class="btn-ghost" id="d-archive"></button>
@@ -303,7 +308,7 @@
     </div>
   </div>
 
-  <div id="toast"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
 
   <script>
     // ======================================================================
@@ -746,6 +751,19 @@
         });
       }));
     }
+
+    $('d-log').addEventListener('click', async () => {
+      const d = byId(openId); if (!d) return;
+      try {
+        const r = await api('device-log&device_id=' + encodeURIComponent(d.device_id));
+        if (!r.log) { toast('No log yet', true); return; }
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([r.log], { type: 'text/plain' }));
+        a.download = `ziptv-${d.device_id}-${(r.updated_at || '').slice(0, 16).replace(/[:T]/g, '-')}.log`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      } catch (e) { toast(e.message, true); }
+    });
 
     $('d-copy').addEventListener('click', async () => {
       try { await navigator.clipboard.writeText($('d-code').textContent); toast('Code copied'); }

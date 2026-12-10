@@ -9,7 +9,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
+import com.ziptv.app.DebugLog
 
 // The CinemaOS built-in sources (ported from github.com/cinema-os/CinemaOS-Mobile, GPL-3.0).
 // Everything else in this package is the scrapers as they were there; this file is ZIPTV's entry point.
@@ -240,43 +242,70 @@ object Sources {
 
     private suspend fun find(req: CinemaScrapeRequest, found: kotlinx.coroutines.flow.MutableStateFlow<List<SourceLink>>): List<SourceLink> = coroutineScope {
         fun report(l: List<SourceLink>) = l.also { if (it.isNotEmpty()) found.update { cur -> (cur + it).distinctBy { x -> x.url } } }
+        val start = System.currentTimeMillis()
+        fun secs() = "%.1fs".format((System.currentTimeMillis() - start) / 1000.0)
+        // Tagged: searches overlap (details page, player, TV page).
+        val tag = "  [${req.tmdbId}${if (req.isMovie) "" else " S${req.season}E${req.episode}"}]"
+        fun log(m: String) = DebugLog.add("$tag $m")
+        /** Runs one source and logs what it gave (or why not): the device's debug log on /connect. */
+        suspend fun logged(name: String, block: suspend () -> List<PluginRuntimeResult>): List<PluginRuntimeResult> = try {
+            block().also { log("$name: ${it.size} in ${secs()}") }
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            // A source's own timeout is a CancellationException too: only rethrow when this search was cancelled.
+            if (!currentCoroutineContext().isActive) { log("$name: cut off at ${secs()}"); throw c }
+            log("$name: timed out at ${secs()}"); emptyList()
+        } catch (e: Exception) {
+            log("$name: error at ${secs()}: ${e.message ?: e.javaClass.simpleName}"); emptyList()
+        }
         // Anime (arm.haglund.dev knows the TMDB id): the CinemaOS anime sources first, then the regular ones.
-        val anime = runCatching { http.isAnimeTmdb(req.tmdbId) }.getOrDefault(false)
+        // arm.haglund.dev not answering = maybe anime: run the anime sources too rather than miss the episode.
+        val known = runCatching { http.isAnimeTmdb(req.tmdbId) }.getOrNull()
+        val anime = known != false
+        log("${req.mediaType}, anime: ${known ?: "unknown (arm.haglund.dev didn't answer)"}")
         // Plugin scripts may need downloading: only anime waits for them, everything else starts its scrapers at once.
         val all = async { runCatching { AnimeSources.plugins() }.getOrDefault(emptyList()) }
         val plugins = if (anime) all.await().filter { it.anime } else emptyList()
+        if (anime && plugins.isEmpty()) log("no anime source scripts (download failed, none saved)")
         // Long-running shows: the same episode by MAL id + overall number (worked out once, only if needed).
-        val overall = lazy { async(Dispatchers.IO) { if (req.isMovie) null else AnimeSources.overall(req.tmdbId, req.season, req.episode) } }
+        val overall = lazy {
+            async(Dispatchers.IO) {
+                if (req.isMovie) null else AnimeSources.overall(req.tmdbId, req.season, req.episode)
+                    .also { log("overall episode: ${it?.let { (id, ep) -> "$id ep $ep" } ?: "none"}") }
+            }
+        }
         val pluginJobs = plugins.map { p ->
             async {
-                val byTmdb = AnimeSources.run(p, req.tmdbId, req.isMovie, req.season.takeIf { !req.isMovie }, req.episode.takeIf { !req.isMovie })
-                val r = byTmdb.ifEmpty { overall.value.await()?.let { (id, ep) -> AnimeSources.run(p, id, false, null, ep) }.orEmpty() }
+                val byTmdb = logged(p.name) { AnimeSources.run(p, req.tmdbId, req.isMovie, req.season.takeIf { !req.isMovie }, req.episode.takeIf { !req.isMovie }) }
+                val r = byTmdb.ifEmpty {
+                    overall.value.await()?.let { (id, ep) -> logged("${p.name} by $id") { AnimeSources.run(p, id, false, null, ep) } }.orEmpty()
+                }
                 report(links(p.name, r, anime = true))
             }
         }
         // Movie/TV plugins (Nuvio-format repos) run for every title, next to the built-in scrapers, once their scripts are in.
         val generalJobs = listOf(async {
             all.await().filter { !it.anime }.map { p ->
-                async { report(links(p.name, AnimeSources.run(p, req.tmdbId, req.isMovie, req.season.takeIf { !req.isMovie }, req.episode.takeIf { !req.isMovie }))) }
+                async { report(links(p.name, logged(p.name) { AnimeSources.run(p, req.tmdbId, req.isMovie, req.season.takeIf { !req.isMovie }, req.episode.takeIf { !req.isMovie }) })) }
             }.awaitAll().flatten()
         })
         val scraperJobs = scrapers.map { s ->
             async {
-                val r = withTimeoutOrNull(s.budgetMs) { runCatching { s.getStreams(req) }.getOrNull() }.orEmpty()
+                val r = logged(s.name) { withTimeoutOrNull(s.budgetMs) { s.getStreams(req) } ?: error("over its ${s.budgetMs / 1000}s budget") }
                 report(links(s.name, r))
             }
         }
         val jobs = pluginJobs + generalJobs + scraperJobs
         val max = if (anime) ANIME_MAX_MS else MAX_MS
-        val start = System.currentTimeMillis()
         while (true) {
             val t = System.currentTimeMillis() - start
             if (jobs.all { it.isCompleted } || t > max) break
-            // Anime: wait for an anime source (the regular ones rarely have the right episode).
-            if (t > EARLY_MS && (if (pluginJobs.isNotEmpty()) pluginJobs else jobs).any { it.isCompleted && it.getCompleted().isNotEmpty() }) break
+            // Movies/TV: stop early once something answered. Anime: no early stop — the first anime source's links
+            // often turn out dead, and the others are the fallback (the player starts on the first link anyway).
+            if (!anime && t > EARLY_MS && jobs.any { it.isCompleted && it.getCompleted().isNotEmpty() }) break
             delay(250)
         }
         val done = jobs.filter { it.isCompleted }.flatMap { it.getCompleted() }.distinctBy { it.url } // priority order kept
+        log("found ${done.size} links in ${secs()}${if (jobs.all { it.isCompleted }) "" else " (stopped waiting for the rest)"}")
         jobs.forEach { it.cancel() }
         done
     }

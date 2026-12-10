@@ -390,6 +390,9 @@ export async function findSources(q) {
   const b = await brief(ctx, q).catch(() => ({ title: cleanTitle(q.title)[0], year: q.year, imdb: q.imdb, tmdb: '' }));
   const r = { ...q, ...b, movie: q.series !== '1', season: +q.season || 0, episode: +q.episode || 0 };
   if (!r.title || (!r.movie && (!r.season || !r.episode))) return [];
-  const found = await Promise.all(Object.values(SITES).map(site => withTimeout(site(ctx, r), 40000)));
+  const t0 = Date.now(), log = q.log || (() => {});
+  log(`${r.movie ? 'movie' : `S${r.season}E${r.episode}`} tmdb ${r.tmdb || 'none'}`);
+  const found = await Promise.all(Object.entries(SITES).map(([name, site]) => withTimeout(site(ctx, r).catch(e => { log(`${name}: error ${e && e.message}`); return []; }), 40000)
+    .then(l => { log(`${name}: ${(l || []).length} in ${((Date.now() - t0) / 1000).toFixed(1)}s`); return l; })));
   return found.flat().filter(l => l && /^https:\/\//i.test(l.url));
 }

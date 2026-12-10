@@ -203,11 +203,24 @@ function epg(id) {
   return p;
 }
 
+/* A running log of why things did or didn't play, like the apps': kept in this browser and sent to the device code's
+   cloud record a few seconds after it changes (/connect downloads it). */
+let logText = LS.get('debug_log', ''), logTimer = 0;
+function dlog(line) {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  logText = (logText + `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} ${line}\n`).slice(-100000);
+  LS.set('debug_log', logText);
+  clearTimeout(logTimer);
+  logTimer = setTimeout(() => cloud({ action: 'log', log: `ZIPTV Pro web · ${navigator.userAgent}\n${logText}` }).catch(() => {}), 5000);
+}
+
 /* ------------------------------------------------------------ built-in sources (scrapers.js, in this browser) */
 async function sources(q) {
   const ext = /^ext:(tt\d+)/.exec(q.get('id') || '');
+  const tag = `  [${q.get('title') || ''}${q.get('series') === '1' ? ` S${q.get('season')}E${q.get('episode')}` : ''}]`, log = m => dlog(`${tag} ${m}`);
+  dlog(`Search ${q.get('title') || ''} (${q.get('year') || '?'})`);
   const found = await findSources({ title: q.get('title') || '', year: q.get('year') || '', series: q.get('series') || '0',
-    season: q.get('season') || '0', episode: q.get('episode') || '0', imdb: ext ? ext[1] : '' }).then(l => [l], () => [[]]);
+    season: q.get('season') || '0', episode: q.get('episode') || '0', imdb: ext ? ext[1] : '', log }).then(l => [l], e => { log(`search failed: ${e && e.message}`); return [[]]; });
   // Best first for a browser: H.264 before HEVC/HDR (unless this browser decodes it), plain audio before E-AC3/DTS,
   // then 1080p, 720p, 4K, the rest. Every link is a plain https URL the <video> element opens itself.
   const hevc = /hevc10/.test(q.get('caps') || ''), rank = h => (h === 1080 ? 0 : h === 720 ? 1 : h >= 2160 ? 2 : 3);
@@ -240,6 +253,7 @@ async function sources(q) {
   // Safari won't load a video that isn't on screen, so it can't be test-played there: Auto tries each in turn instead
   // (a copy that errors or stalls moves on to the next). Its own HLS player needs no CORS.
   const ok = apple ? ranked.map(() => true) : await pool(ranked, 5, l => (l.hls ? hlsOk(l.url) : canPlay(l.url)));
+  log(`found ${found.flat().length}, ${ranked.length} this browser can open, ${ok.filter(Boolean).length} played in a test`);
   return ranked.filter((l, i) => ok[i]).slice(0, 15).map(l => ({ url: l.url, label: l.label, height: l.height || 0, hls: !!l.hls, mkv: apple && !l.hls && mkv(l) }));
 }
 /* A link counts when a muted, hidden <video> decodes picture AND sound from it within 15 s (H.264/AAC yes;
@@ -469,6 +483,7 @@ const path = (kind, id, ext) => {
 };
 window.PLAY = {
   base: '/play/', // where hls.js, mpegts.js and mkv.js are
+  log: dlog,
   api(p, body) {
     const i = p.indexOf('?'), route = i < 0 ? p : p.slice(0, i), q = new URLSearchParams(i < 0 ? '' : p.slice(i + 1));
     const f = R[route];

@@ -26,3 +26,28 @@ object CrashLog {
     fun read(): String? = file?.takeIf { it.exists() }?.readText()
     fun clear() { file?.delete() }
 }
+
+/**
+ * A running log of why things did or didn't play (source searches, links that failed). Kept in the data folder,
+ * sent to the cloud with the check-in when it changed; /connect downloads it per device.
+ */
+object DebugLog {
+    private const val MAX = 256 * 1024
+    private var file: File? = null
+    private val stamp = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US)
+    @Volatile var changed = false
+
+    fun install(dataDir: String) { file = File(dataDir, "debug.log") }
+
+    @Synchronized fun add(line: String) {
+        val f = file ?: return
+        runCatching {
+            f.appendText("${stamp.format(java.util.Date())} $line\n")
+            // ponytail: rewrite to the newest half when full; fine at a few lines per search.
+            if (f.length() > MAX) f.writeText(f.readText().takeLast(MAX / 2).substringAfter('\n'))
+            changed = true
+        }
+    }
+
+    @Synchronized fun read(): String = file?.takeIf { it.exists() }?.readText().orEmpty()
+}

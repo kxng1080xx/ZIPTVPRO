@@ -173,14 +173,13 @@ class CinemaHttp {
     private val animeCache = ConcurrentHashMap<String, Boolean>()
 
     /** True when ARM maps this TMDB id to an anime entry (those belong to the anime plugins). */
-    suspend fun isAnimeTmdb(id: String): Boolean {
+    /** null = arm.haglund.dev didn't answer (asked twice): unknown, not cached. */
+    suspend fun isAnimeTmdb(id: String): Boolean? {
         animeCache[id]?.let { return it }
-        val r = fetch("https://arm.haglund.dev/api/v2/themoviedb?id=$id", timeoutMs = 4_000, maxBytes = 256 * 1024)
-        val v = if (r != null && r.ok) {
-            runCatching { JSONArray(r.text).length() > 0 }.getOrDefault(false)
-        } else {
-            return false // unknown: do not cache
-        }
+        val url = "https://arm.haglund.dev/api/v2/themoviedb?id=$id"
+        val r = fetch(url, timeoutMs = 4_000, maxBytes = 256 * 1024)?.takeIf { it.ok }
+            ?: fetch(url, timeoutMs = 8_000, maxBytes = 256 * 1024)?.takeIf { it.ok } ?: return null
+        val v = runCatching { JSONArray(r.text).length() > 0 }.getOrDefault(false)
         animeCache[id] = v
         return v
     }

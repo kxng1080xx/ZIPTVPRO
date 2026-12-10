@@ -168,6 +168,13 @@ async function handle({ request, env }) {
       }
     }
 
+    // ---- A device's debug log (uploaded by the app) -------------------------
+    if (action === 'device-log' && request.method === 'GET') {
+      const id = url.searchParams.get('device_id') || '';
+      const rows = await sb(env, `/device_logs?device_id=eq.${encodeURIComponent(id)}&select=log,updated_at`);
+      return json((rows && rows[0]) || { log: '', updated_at: null });
+    }
+
     // ---- Delete a device (and its playlists via cascade) -------------------
     if (action === 'delete-device' && request.method === 'POST') {
       const b = await readJson(request);

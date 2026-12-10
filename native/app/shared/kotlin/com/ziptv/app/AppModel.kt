@@ -147,6 +147,7 @@ data class SourceQuery(
 class AppModel(val platform: Platform, val scope: CoroutineScope) {
     private val store = PlaylistStore(platform.dataDir).also {
         CrashLog.install(platform.dataDir, platform.appVersion)
+        DebugLog.install(platform.dataDir)
         Extras.useCacheDir(File(platform.dataDir, "cinemeta"))
         useRowStore(File(platform.dataDir, "rows"))
         com.ziptv.sources.AnimeSources.dir = File(platform.dataDir) // anime source scripts are kept here
@@ -370,10 +371,27 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     /** Check in now (Settings opened): pairing done on the other device shows without waiting 5 min. */
     fun refreshCloud() { scope.launch { heartbeat() } }
 
+    /** The debug log to this device's cloud record (/connect downloads it). Tried again next check-in if it fails. */
+    private fun uploadLog() {
+        DebugLog.changed = false
+        val body = org.json.JSONObject().put("action", "log").put("device_id", cloud.deviceCode())
+            .put("log", "ZIPTV Pro ${platform.appVersion} · ${platform.cloudPlatform} · ${platform.caps.label()}\n" + DebugLog.read())
+        val ok = runCatching {
+            (java.net.URL("https://ziptvpro.pages.dev/api/device").openConnection() as java.net.HttpURLConnection).run {
+                requestMethod = "POST"; doOutput = true; connectTimeout = 10_000; readTimeout = 20_000
+                setRequestProperty("Content-Type", "application/json")
+                outputStream.use { it.write(body.toString().toByteArray()) }
+                (responseCode in 200..299).also { disconnect() }
+            }
+        }.getOrDefault(false)
+        if (!ok) DebugLog.changed = true
+    }
+
     /** Activation, admin playlists, expiry. Offline = keep working with what we have. */
     private suspend fun heartbeat() {
         val s = withContext(Dispatchers.IO) { runCatching { cloud.heartbeat() }.getOrNull() } ?: return
         device = s
+        if (DebugLog.changed) withContext(Dispatchers.IO) { uploadLog() }
         if (s.webTabs != webTabs) {
             webTabs = s.webTabs
             runCatching {
@@ -706,6 +724,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     private fun startStream(item: Playable, resumeMs: Long? = null) {
         val url = link?.let { viaProxy(it) } ?: item.url.takeUnless { Extras.isExt(it) } ?: return
+        DebugLog.add("Play ${item.title} ${item.subtitle}: ${link?.let { "${it.source} ${it.height}p ${it.url.take(90)}" } ?: "provider"}")
         // A watched episode (kept so it shows as Watched) starts over, not at its end.
         player.play(url, resumeMs ?: item.progressKey?.let { user?.progress(it) }
             ?.takeIf { it.durationMs <= 0 || it.positionMs * 100 < it.durationMs * 95 }?.positionMs ?: 0L)
@@ -792,6 +811,8 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     }
 
     private val lineups = ConcurrentHashMap<String, LineupSession>()
+    /** The item whose links all failed and was searched once more (one re-search per play). */
+    private var researchedFor: Playable? = null
 
     private val probeBudget = Semaphore(2)
     @Volatile private var playbackLineup: LineupSession? = null
@@ -1009,7 +1030,10 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 ?: runCatching { tmdb.lookup(if (q.series) ContentKind.SERIES else ContentKind.MOVIE, q.title, q.year) }.getOrNull()
                     ?.tmdbId?.takeIf { it > 0 }?.toString()
                 ?: Extras.tmdbIdByTitle(q.title, q.year, q.series)
-        } ?: return null
+        }
+        val what = "${q.title}${q.year?.let { " ($it)" }.orEmpty()}${if (q.series) " S${q.season}E${q.episode}" else ""}"
+        if (id == null) { DebugLog.add("Search $what: no TMDB id found, nothing to search by"); return null }
+        DebugLog.add("Search $what: tmdb $id")
         return com.ziptv.sources.Sources.lookup(id, !q.series, q.season, q.episode)
     }
 
@@ -1215,6 +1239,14 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                     }
                     val retryInitial = bestPlayable(session.ranked.value)
                     if (retryInitial == null) {
+                        if (researchedFor !== item) {
+                            researchedFor = item
+                            DebugLog.add("  no links: searching again")
+                            lineups.remove(lineupKey(item))
+                            watchPlayback(item, prepareLineup(item)) // replaces this job
+                            return@launch
+                        }
+                        DebugLog.add("Not found: ${item.title} ${item.subtitle} (search gave no links)")
                         if (nowPlaying === item) { playError = "Not found on any source right now."; player.stop() }
                         return@launch
                     }
@@ -1418,6 +1450,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 // ponytail: a VOD whose length VLC never reports counts as failed too; none seen so far.
                 val earlyEnd = s == PlayerState.Ended && (item.live || lastLeftMs > 60_000)
                 if (s !is PlayerState.Failed && !earlyEnd && !stuck) continue
+                DebugLog.add("  failed (${if (stuck) "no progress" else if (earlyEnd) "ended early" else (s as? PlayerState.Failed)?.message ?: "error"}): ${link?.source ?: "provider"}")
                 if (session != null) {
                     saveProgress()
                     link?.url?.let { failed ->
@@ -1445,6 +1478,15 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                         hasPlayed = false; continuousPlaySince = 0L; bufferingSince = 0L; lowSpeedSince = 0L; recentStalls.clear()
                         continue
                     }
+                    // Every link found failed. Source links expire (tokens, sessions): search once more before giving up.
+                    if (researchedFor !== item && item.source != null) {
+                        researchedFor = item
+                        DebugLog.add("  all ${session.ranked.value.size} links failed: searching again")
+                        lineups.remove(lineupKey(item)); link = null; deadUrls.clear()
+                        watchPlayback(item, prepareLineup(item)) // replaces this job
+                        break
+                    }
+                    DebugLog.add("Gave up: ${item.title} ${item.subtitle} (all ${session.ranked.value.size} links failed)")
                     if (nowPlaying === item) {
                         playError = if (Extras.isExt(item.url)) "Not found on any source right now." else "Your provider and the other sources couldn't play it."
                         player.stop()
@@ -1471,6 +1513,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         val item = nowPlaying ?: return
         retry = 0; playError = null; link = null
         deadUrls.clear(); throttledUntil.clear()
+        lineups[lineupKey(item)]?.takeIf { it.finished.value }?.let { lineups.remove(lineupKey(item)) }
         val session = item.source?.let { prepareLineup(item) }
         if (session == null) startStream(item)
         watchPlayback(item, session)
