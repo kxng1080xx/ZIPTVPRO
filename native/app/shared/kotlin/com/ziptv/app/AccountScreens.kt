@@ -81,6 +81,8 @@ fun WelcomeScreen(model: AppModel) {
                     color = Z.textMuted, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(28.dp))
                 OutlinedButton(onClick = { manual = true }, modifier = Modifier.focusRing()) { Text("Enter playlist details instead") }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(onClick = { model.useWithoutProvider() }, modifier = Modifier.focusRing()) { Text("Continue without a provider") }
             } else {
                 PlaylistForm(model, onAdded = {})
                 Spacer(Modifier.height(12.dp))

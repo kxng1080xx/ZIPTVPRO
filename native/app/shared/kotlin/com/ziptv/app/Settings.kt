@@ -249,7 +249,7 @@ private fun AccountSection(model: AppModel) {
                 listOfNotNull(if (isActive) "Playing from this playlist" else null, exp).joinToString(" · ").ifEmpty { null },
                 onClick = { if (!isActive) model.open(p) }) {
                 if (isActive) Icon(Icons.Rounded.CheckCircle, "Active", tint = Z.focus, modifier = Modifier.size(22.dp))
-                IconAction(Icons.Rounded.Edit, "Edit ${p.name}", Z.textMuted) { editing = if (editing == p.id) null else p.id }
+                if (!p.noProvider) IconAction(Icons.Rounded.Edit, "Edit ${p.name}", Z.textMuted) { editing = if (editing == p.id) null else p.id }
                 IconAction(Icons.Rounded.Delete, "Remove ${p.name}", Z.textMuted) { model.remove(p) }
             }
             AnimatedVisibility(editing == p.id, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {

@@ -47,6 +47,8 @@ data class Playlist(
     val hiddenCategories: List<String> = emptyList(),
 ) {
     val id get() = "$server|$username"
+    /** Built-in sources only (no IPTV login), like /play's "TMDB + scrapers": no channels, catalog from Cinemeta. */
+    val noProvider get() = server.isBlank()
 }
 
 /** Saved playlists: one tab-separated line each (lists comma-joined). */
@@ -446,6 +448,13 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         val lib = Provider(p.server, p.username, p.password)
         library = lib
         user = UserStore(fileFor(p, "user"))
+        if (p.noProvider) {
+            // Nothing to download: Movies/Series/Home show the built-in catalog, played from the sources.
+            if (tab == Tab.Live) tab = Tab.Home
+            catalogVersion++; userVersion++
+            screen = Screen.Main
+            return
+        }
         player.deinterlace = user?.setting("deinterlace") == "1"
         player.upscale = user?.setting("upscale") == "1"
         player.pictureSize = PictureSize.entries.firstOrNull { it.name == user?.setting("picture") } ?: PictureSize.Fit
@@ -483,6 +492,13 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             }
             r.onSuccess { onDone(it, null) }.onFailure { onDone(emptyList(), it.message ?: "Could not sign in") }
         }
+    }
+
+    /** Start without an IPTV provider: movies and series from the built-in sources only (no Live TV). */
+    fun useWithoutProvider() {
+        val p = playlists.firstOrNull { it.noProvider } ?: Playlist("Built-in sources", "", "", "")
+        if (p !in playlists) { playlists = playlists + p; store.save(playlists) }
+        open(p)
     }
 
     /** Provider account (expiry, connections) per playlist id, for Settings. null = couldn't check. */
@@ -576,7 +592,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     fun sync(background: Boolean = true) {
         val lib = library ?: return
-        val p = active ?: return
+        val p = active?.takeUnless { it.noProvider } ?: return
         if (!background) screen = Screen.Syncing("Connecting")
         scope.launch {
             try {
@@ -601,7 +617,8 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     // --------------------------------------------------------- user data
 
-    fun isHiddenTab(tab: Tab) = active?.hiddenTabs?.any { it.equals(tab.name, ignoreCase = true) } == true
+    fun isHiddenTab(tab: Tab) = (tab == Tab.Live && active?.noProvider == true) ||
+        active?.hiddenTabs?.any { it.equals(tab.name, ignoreCase = true) } == true
     fun isHiddenCategory(id: String) = active?.hiddenCategories?.contains(id) == true
 
     fun isFavorite(kind: ContentKind, id: String) = user?.isFavorite(kind, id) == true

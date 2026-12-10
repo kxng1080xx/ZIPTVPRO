@@ -87,7 +87,13 @@ fun HomeScreen(model: AppModel) {
     val user = model.user ?: return
     val d by produceState(HomeData(), lib, user, model.catalogVersion, model.userVersion) {
         val listIds = model.movieLists()
+        val builtIn = model.active?.noProvider == true
         value = withContext(Dispatchers.IO) {
+            if (builtIn) return@withContext HomeData(
+                cont = user.continueWatching(),
+                topMovies = runCatching { Extras.movies(lib) }.getOrDefault(emptyList()).take(30),
+                topSeries = runCatching { Extras.series(lib) }.getOrDefault(emptyList()).take(30),
+            )
             HomeData(
                 cont = user.continueWatching(),
                 recent = lib.channelsByIds(user.recent()),
@@ -121,7 +127,8 @@ fun HomeScreen(model: AppModel) {
             kotlinx.coroutines.delay(60_000)
         }
     }
-    val empty = d.cont.isEmpty() && d.recent.isEmpty() && d.favChannels.isEmpty() && d.newMovies.isEmpty() && d.newSeries.isEmpty()
+    val empty = d.cont.isEmpty() && d.recent.isEmpty() && d.favChannels.isEmpty() && d.newMovies.isEmpty() && d.newSeries.isEmpty() &&
+        d.topMovies.isEmpty() && d.topSeries.isEmpty()
     if (empty) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Start watching and your channels and shows will show up here", color = Z.textMuted)
@@ -183,12 +190,12 @@ fun HomeScreen(model: AppModel) {
             }
         }
         if (d.topMovies.isNotEmpty()) item {
-            PosterRow("Top rated · Movies", d.topMovies.map { Triple(it.name, it.poster, it) }, ratings = d.topMovies.map { it.rating }) { m ->
+            PosterRow(if (model.active?.noProvider == true) "Popular · Movies" else "Top rated · Movies", d.topMovies.map { Triple(it.name, it.poster, it) }, ratings = d.topMovies.map { it.rating }) { m ->
                 model.tab = Tab.Movies; model.openMovie = m as Movie
             }
         }
         if (d.topSeries.isNotEmpty()) item {
-            PosterRow("Top rated · Series", d.topSeries.map { Triple(it.name, it.cover, it) }, ratings = d.topSeries.map { it.rating }) { s ->
+            PosterRow(if (model.active?.noProvider == true) "Popular · Series" else "Top rated · Series", d.topSeries.map { Triple(it.name, it.cover, it) }, ratings = d.topSeries.map { it.rating }) { s ->
                 model.tab = Tab.Series; model.openSeries = s as Series
             }
         }

@@ -1349,6 +1349,7 @@ function playVod(item, fromMs, next) {
 function playSrc(i, fromMs) {
   var my = ++attempt, s = i >= 0 ? srcs.list[i] : null;
   srcs.at = i; srcs.from = fromMs || 0;
+  if (PLAY.log) PLAY.log('Play ' + vodItem.title + ': ' + (s ? (s.label || '') + ' ' + s.url.slice(0, 90) : 'provider'));
   teardown(); clearTimeout(stallTimer);
   var seek = () => { video.removeEventListener('loadedmetadata', seek); if (my !== attempt) return; preferEnglish(); if (fromMs > 5000) video.currentTime = fromMs / 1000; var p = video.play(); if (p && p.catch) p.catch(() => {}); };
   video.addEventListener('loadedmetadata', seek);
@@ -1383,7 +1384,7 @@ function playTop(s, at) {
   s.ready.then(l => {
     if (srcs !== s) return;
     if (l.length) playSrc(0, at); else if (!s.ext) playSrc(-1, at);
-    else { toast('No source found for this title'); closePlayer(true); }
+    else { if (PLAY.log) PLAY.log('Not found: ' + vodItem.title); toast('No source found for this title'); closePlayer(true); }
   });
 }
 // Dual-audio copies (Hindi + English): play the English track, like the app's default audio language.
@@ -1397,6 +1398,7 @@ function preferEnglish() {
 function vodFailed() {
   if (!vodItem || !srcs) return;
   var my = ++attempt, s = srcs, at = Math.max(s.from, Math.round((video.currentTime || 0) * 1000));
+  if (PLAY.log) PLAY.log('  failed: ' + (video.error ? 'media error ' + video.error.code : srcs.playing === attempt - 1 ? 'stopped' : 'no picture in 25 s'));
   clearTimeout(stallTimer); teardown();
   loading(vodItem.title, sized(vodItem.image, 'w780'));
   toast(s.list ? 'Trying another source…' : 'Finding another source…');
@@ -1404,6 +1406,7 @@ function vodFailed() {
     if (my !== attempt || srcs !== s) return;
     if (s.at + 1 < l.length && !(s.at === -1 && s.last)) return playSrc(s.at + 1, at);
     if (!s.ext && s.at !== -1) { s.last = true; return playSrc(-1, at); }
+    if (PLAY.log) PLAY.log('Gave up: ' + vodItem.title + ' (' + l.length + ' sources)');
     toast(l.length ? 'None of the sources play here' : 'No other source for this title');
     closePlayer(true);
   });

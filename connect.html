@@ -128,7 +128,7 @@
           </div>
           <button class="btn" id="f-save">Add playlist</button>
           <div class="hint">Next you pick which tabs and categories sync to the device.</div>
-          <button class="btn" id="f-login" title="Signs this device in to /play with TMDB + the scrapers, no provider needed">Login without provider</button>
+          <button class="btn" id="f-login" title="Signs this device in with TMDB + the scrapers, no provider needed">Login without provider</button>
           <div class="hint">Web (/play) devices only: TMDB titles + scrapers, no IPTV channels. Remove the entry to sign them out.</div>
         </div>
       </div>
@@ -708,7 +708,7 @@
         <div class="pl-row">
           <div class="pi">
             <div class="pn">${esc(p.name)}</div>
-            <div class="pm">${p.type === 'tmdb' ? 'TMDB + scrapers · no provider · /play only' : `${esc(p.username)} · ${esc(p.type)}${p.server_url ? ' · ' + esc(hostName(p.server_url)) : ''}`}</div>
+            <div class="pm">${p.type === 'tmdb' ? 'TMDB + scrapers · no provider' : `${esc(p.username)} · ${esc(p.type)}${p.server_url ? ' · ' + esc(hostName(p.server_url)) : ''}`}</div>
           </div>
           ${p.type === 'tmdb' ? '' : `<button class="btn-icon" data-editvis="${esc(p.id)}" title="Manage visibility"><i data-lucide="eye-off"></i></button>`}
           <button class="btn-icon btn-danger" data-rmpl="${esc(p.id)}" title="Remove playlist"><i data-lucide="trash-2"></i></button>

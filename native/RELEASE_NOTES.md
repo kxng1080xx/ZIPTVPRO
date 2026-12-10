@@ -1,3 +1,13 @@
+## ZIPTV Pro 11.9.0
+
+**New**
+- Use the app without an IPTV provider: "Continue without a provider" on the welcome screen. Movies and series play from the built-in sources; Live TV is hidden.
+- Each device keeps a log of why a title did or didn't play, downloadable from the admin panel.
+
+**Fixes**
+- Anime episodes (Naruto and other long-running shows) are found more reliably: the search no longer gives up after the first source answers, and slow lookups are retried.
+- When every link fails, the app searches again once before showing an error, and "Try again" always runs a fresh search.
+
 ## ZIPTV Pro 11.8.2
 
 **Fixes**
