@@ -58,7 +58,7 @@ fn kind_key(k: ContentKind) -> &'static str {
 const RECENT_MAX: usize = 30;
 const PROGRESS_MAX: usize = 300; // watched episodes stay too
 
-fn finished(p: &WatchProgress) -> bool {
+pub(crate) fn finished(p: &WatchProgress) -> bool {
     p.duration_ms > 0 && p.position_ms * 100 >= p.duration_ms * 95
 }
 
@@ -148,7 +148,8 @@ impl UserStore {
         self.data.read().unwrap().progress.iter()
             .filter(|p| p.kind != ContentKind::Live)
             .filter(|p| p.series_id.as_ref().map_or(true, |s| seen.insert(s.clone())))
-            .filter(|p| !finished(p))
+            // A show's newest episode watched to the end stays: the app shows the next episode in its place.
+            .filter(|p| !finished(p) || p.series_id.is_some())
             .cloned().collect()
     }
 
@@ -264,10 +265,10 @@ mod tests {
         s.set_progress(WatchProgress { series_id: Some("9".into()), ..mk("episode:2", ContentKind::Series, 1_000, 100_000) });
         let cw: Vec<String> = s.continue_watching().into_iter().map(|p| p.key).collect();
         assert_eq!(cw, vec!["episode:2", "movie:1"]);
-        // The newest episode watched to the end: the show leaves Continue Watching, the episode stays as watched.
+        // The newest episode watched to the end stays (the app swaps in the next episode).
         s.set_progress(WatchProgress { series_id: Some("9".into()), ..mk("episode:2", ContentKind::Series, 100_000, 100_000) });
         let cw: Vec<String> = s.continue_watching().into_iter().map(|p| p.key).collect();
-        assert_eq!(cw, vec!["movie:1"]);
+        assert_eq!(cw, vec!["episode:2", "movie:1"]);
         assert!(s.progress("episode:2".into()).is_some());
         assert!(s.progress("movie:2".into()).is_none());
     }

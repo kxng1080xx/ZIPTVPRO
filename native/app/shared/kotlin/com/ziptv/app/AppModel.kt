@@ -1467,7 +1467,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 // ponytail: a VOD whose length VLC never reports counts as failed too; none seen so far.
                 val earlyEnd = s == PlayerState.Ended && (item.live || lastLeftMs > 60_000)
                 if (s !is PlayerState.Failed && !earlyEnd && !stuck) continue
-                DebugLog.add("  failed (${if (stuck) "no progress" else if (earlyEnd) "ended early" else (s as? PlayerState.Failed)?.message ?: "error"}): ${link?.source ?: "provider"}")
+                DebugLog.add("  failed (${if (stuck) "no progress: " + when (s) { is PlayerState.Buffering -> "buffering ${s.percent}%"; PlayerState.Playing -> "frozen at ${player.positionMs() / 1000}s"; else -> "never opened" } else if (earlyEnd) "ended early" else (s as? PlayerState.Failed)?.message ?: "error"}): ${link?.source ?: "provider"}${probeNote(session, link?.url)}")
                 if (session != null) {
                     saveProgress()
                     link?.url?.let { failed ->
@@ -1525,6 +1525,12 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         }
     }
 
+    /** For the debug log: could this device reach the link's host before playing (blocked network vs player)? */
+    private fun probeNote(session: LineupSession?, url: String?): String {
+        val p = url?.let { session?.probes?.get(it) } ?: return " (host not probed)"
+        return if (p.ok) " (host answered, ${p.bps / 8_000u} kB/s)" else " (host didn't answer the probe)"
+    }
+
     /** "Try again" on the failure message: a fresh round of attempts. */
     fun retryNow() {
         val item = nowPlaying ?: return
@@ -1578,6 +1584,20 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             lastCloudBackup = now
             scope.launch(Dispatchers.IO) { cloud.recordHistory(pid, p) }
         }
+    }
+
+    /** Continue Watching: a show whose newest episode was watched to the end gets its next episode instead, at 0:00
+     *  (the row says "Next episode"); the last episode leaves the row. Blocking: reads episode lists. */
+    fun withNextEpisodes(cont: List<WatchProgress>): List<WatchProgress> = cont.mapNotNull { p ->
+        if (p.durationMs <= 0 || p.positionMs * 100 < p.durationMs * 95) return@mapNotNull p
+        val lib = library ?: return@mapNotNull null
+        val sid = p.seriesId ?: return@mapNotNull null
+        val show = p.title.substringBefore(" · ")
+        val eps = runCatching { episodes(lib, sid, show, null) }.getOrNull() ?: return@mapNotNull null
+        val e = eps.getOrNull(eps.indexOfFirst { it.id == p.streamId }.takeIf { it >= 0 }?.plus(1) ?: return@mapNotNull null)
+            ?: return@mapNotNull null
+        p.copy(key = "episode:${e.id}", title = "$show · S${e.season}E${e.number}", subtitle = e.title.ifBlank { "Episode ${e.number}" },
+            image = e.image ?: p.image, streamId = e.id, extension = e.extension, positionMs = 0, durationMs = e.durationSecs.toLong() * 1000)
     }
 
     fun resume(p: WatchProgress) {

@@ -90,12 +90,12 @@ fun HomeScreen(model: AppModel) {
         val builtIn = model.active?.noProvider == true
         value = withContext(Dispatchers.IO) {
             if (builtIn) return@withContext HomeData(
-                cont = user.continueWatching(),
+                cont = model.withNextEpisodes(user.continueWatching()),
                 topMovies = runCatching { Extras.movies(lib) }.getOrDefault(emptyList()).take(30),
                 topSeries = runCatching { Extras.series(lib) }.getOrDefault(emptyList()).take(30),
             )
             HomeData(
-                cont = user.continueWatching(),
+                cont = model.withNextEpisodes(user.continueWatching()),
                 recent = lib.channelsByIds(user.recent()),
                 favChannels = lib.channelsByIds(user.favorites(ContentKind.LIVE)),
                 newMovies = if (model.isHiddenTab(Tab.Movies)) emptyList() else lib.recentlyAddedMovies(30u),
@@ -118,12 +118,12 @@ fun HomeScreen(model: AppModel) {
         val local = value.cont
         while (true) {
             val companion = withContext(Dispatchers.IO) { runCatching { model.cloud.companionHistory(20u) }.getOrDefault(emptyList()) }
-            if (companion.isNotEmpty()) value = value.copy(cont = (local + companion)
+            if (companion.isNotEmpty()) value = value.copy(cont = withContext(Dispatchers.IO) { model.withNextEpisodes((local + companion)
                 .groupBy { it.key }.values.map { same -> same.maxBy { it.updatedAt } }
                 .sortedByDescending { it.updatedAt }
-                // As UserStore.continue_watching: one card per show (its newest episode), finished ones off.
+                // As UserStore.continue_watching: one card per show (its newest episode); a finished one becomes the next episode.
                 .distinctBy { it.seriesId ?: it.key }
-                .filter { it.durationMs <= 0 || it.positionMs * 100 < it.durationMs * 95 })
+                .filter { it.seriesId != null || it.durationMs <= 0 || it.positionMs * 100 < it.durationMs * 95 }) })
             kotlinx.coroutines.delay(60_000)
         }
     }
@@ -362,14 +362,14 @@ private fun VodSlide(model: AppModel, c: WatchProgress, backdrop: String?) {
                 Spacer(Modifier.height(6.dp))
                 val left = ((c.durationMs - c.positionMs) / 60_000).coerceAtLeast(1)
                 val ep = c.title.substringAfter(" · ", "")
-                Text(listOf("$left min left", ep, cleanEpisodeTitle(c.subtitle, c.title.substringBefore(" · ")))
+                Text(listOf(if (c.positionMs == 0L) "Next episode" else "$left min left", ep, cleanEpisodeTitle(c.subtitle, c.title.substringBefore(" · ")))
                     .filter { it.isNotBlank() && it != "Movie" }.distinct().joinToString(" · "),
                     color = Z.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(10.dp))
                 ProgressBar(c.positionMs.toFloat() / c.durationMs.coerceAtLeast(1))
                 Spacer(Modifier.height(18.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    HeroButton(Icons.Rounded.PlayArrow, "Resume", primary = true) { model.resume(c) }
+                    HeroButton(Icons.Rounded.PlayArrow, if (c.positionMs == 0L) "Play" else "Resume", primary = true) { model.resume(c) }
                     HeroButton(null, "Details", primary = false) { openDetails(model, c) }
                     val favKind = if (c.kind == ContentKind.MOVIE) ContentKind.MOVIE else ContentKind.SERIES
                     val favId = if (c.kind == ContentKind.MOVIE) c.streamId else c.seriesId
@@ -485,7 +485,7 @@ private fun ProgressRow(title: String, items: List<WatchProgress>, model: AppMod
                 Text(p.title.substringBefore(" · "), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val left = ((p.durationMs - p.positionMs) / 60_000).coerceAtLeast(1)
-                Text(listOf(p.title.substringAfter(" · ", ""), "$left min left").filter { it.isNotBlank() }.joinToString(" · "),
+                Text(listOf(p.title.substringAfter(" · ", ""), if (p.positionMs == 0L) "Next episode" else "$left min left").filter { it.isNotBlank() }.joinToString(" · "),
                     color = Z.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

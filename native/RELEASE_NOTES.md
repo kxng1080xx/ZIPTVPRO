@@ -1,3 +1,9 @@
+## ZIPTV Pro 11.9.2
+
+**Fixes**
+- Finishing an episode keeps the show in Continue Watching as "Next episode" instead of removing it.
+- The device log says whether a failed link's host could be reached and what the player was doing when it gave up.
+
 ## ZIPTV Pro 11.9.1
 
 **Fixes**

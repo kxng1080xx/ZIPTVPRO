@@ -530,7 +530,7 @@ impl LanServer {
                 let mut top_s: Vec<_> = p.series(None).into_iter().filter(|s| (7.0..=9.7).contains(&s.rating)).collect();
                 top_s.sort_by(|a, b| b.rating.total_cmp(&a.rating).then(b.added.cmp(&a.added)));
                 json!({
-                    "continue": u.map(|u| u.continue_watching()).unwrap_or_default(),
+                    "continue": u.map(|u| u.continue_watching().into_iter().filter(|p| !crate::user::finished(p)).collect::<Vec<_>>()).unwrap_or_default(),
                     "favorites": p.channels_by_ids(favs(ContentKind::Live)).iter().map(chan).collect::<Vec<_>>(),
                     "recent": p.channels_by_ids(u.map(|u| u.recent()).unwrap_or_default()).iter().map(chan).collect::<Vec<_>>(),
                     "movies": p.recently_added_movies(30).iter().map(movie).collect::<Vec<_>>(),
