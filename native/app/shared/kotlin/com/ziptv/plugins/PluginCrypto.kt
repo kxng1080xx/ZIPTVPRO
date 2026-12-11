@@ -93,7 +93,7 @@ internal fun pluginAesEncrypt(
     when {
         normalizedMode.contains("ECB") -> cipher.init(Cipher.ENCRYPT_MODE, keySpec)
         normalizedMode.contains("GCM") -> cipher.init(Cipher.ENCRYPT_MODE, keySpec, GCMParameterSpec(128, iv))
-        else -> cipher.init(Cipher.ENCRYPT_MODE, keySpec, IvParameterSpec(iv))
+        else -> cipher.init(Cipher.ENCRYPT_MODE, keySpec, IvParameterSpec(iv.copyOf(16)))
     }
 
     return cipher.doFinal(data)
@@ -116,7 +116,7 @@ internal fun pluginAesDecrypt(
     when {
         normalizedMode.contains("ECB") -> cipher.init(Cipher.DECRYPT_MODE, keySpec)
         normalizedMode.contains("GCM") -> cipher.init(Cipher.DECRYPT_MODE, keySpec, GCMParameterSpec(128, iv))
-        else -> cipher.init(Cipher.DECRYPT_MODE, keySpec, IvParameterSpec(iv))
+        else -> cipher.init(Cipher.DECRYPT_MODE, keySpec, IvParameterSpec(iv.copyOf(16)))
     }
 
     return cipher.doFinal(data)
@@ -187,6 +187,7 @@ private fun normalizeHmacAlgorithm(algorithm: String): String =
         else -> error("Unsupported HMAC algorithm: $algorithm")
     }
 
+// CBC uses the first 16 IV bytes, zero-padded, like CryptoJS: MegaPlay/Anikoto pass an 18-byte IV first.
 private fun normalizeAesTransformation(mode: String): String {
     val normalized = mode.normalizedAlgorithmToken()
     val noPadding = normalized.contains("NOPADDING")

@@ -1,3 +1,9 @@
+## ZIPTV Pro 11.9.1
+
+**Fixes**
+- MegaPlay and Anikoto work again on devices that downloaded their latest version (more links for anime).
+- When every link fails, the search that runs again no longer retries the same dead link.
+
 ## ZIPTV Pro 11.9.0
 
 **New**

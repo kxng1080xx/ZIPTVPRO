@@ -1499,7 +1499,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                     if (researchedFor !== item && item.source != null) {
                         researchedFor = item
                         DebugLog.add("  all ${session.ranked.value.size} links failed: searching again")
-                        lineups.remove(lineupKey(item)); link = null; deadUrls.clear()
+                        lineups.remove(lineupKey(item)); link = null // deadUrls kept: an identical URL is the same dead link
                         watchPlayback(item, prepareLineup(item)) // replaces this job
                         break
                     }
