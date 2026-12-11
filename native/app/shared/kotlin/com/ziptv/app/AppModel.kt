@@ -266,6 +266,9 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
      *  Ended, which played the next episode: Ended only means finished when playback really got near the end. */
     private var lastLeftMs = Long.MAX_VALUE
     private fun endedForReal() = player.state.value == PlayerState.Ended && lastLeftMs <= 60_000
+    /** The item whose stream the player was last told to open. Until then the player still reports the previous
+     *  episode (its credits, its end), which made auto-next skip an episode. */
+    private var streamOf: Playable? = null
 
     private fun watchForNext(item: Playable) {
         upNextJob?.cancel(); upNext = null; upNextCancelled = false; watchedKey = null
@@ -273,8 +276,14 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         upNextJob = scope.launch {
             var next: Playable? = null
             var looked = false
+            var started = false
             while (isActive && nowPlaying === item) {
                 delay(1000)
+                // Position, length and Ended belong to the previous episode until this one's stream plays.
+                if (!started) {
+                    started = streamOf === item && player.state.value == PlayerState.Playing && !switching
+                    if (!started) continue
+                }
                 val dur = player.durationMs(); val left = dur - player.positionMs()
                 val ended = endedForReal()
                 // Position and length can come from two different streams while a source changes.
@@ -741,6 +750,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     private fun startStream(item: Playable, resumeMs: Long? = null) {
         val url = link?.let { viaProxy(it) } ?: item.url.takeUnless { Extras.isExt(it) } ?: return
+        streamOf = item
         DebugLog.add("Play ${item.title} ${item.subtitle}: ${link?.let { "${it.source} ${it.height}p ${it.url.take(90)}" } ?: "provider"}")
         // A watched episode (kept so it shows as Watched) starts over, not at its end.
         player.play(url, resumeMs ?: item.progressKey?.let { user?.progress(it) }
