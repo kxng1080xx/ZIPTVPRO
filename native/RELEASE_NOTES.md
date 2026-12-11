@@ -1,3 +1,8 @@
+## ZIPTV Pro 11.9.4
+
+**Fixes**
+- Autoplay and "Up next" no longer skip an episode, including after skipping the credits.
+
 ## ZIPTV Pro 11.9.3
 
 **Fixes**
