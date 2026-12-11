@@ -1580,7 +1580,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         user?.setProgress(p); userVersion++
         val now = System.currentTimeMillis()
         val pid = active?.remoteId ?: active?.id ?: ""
-        if (now - lastCloudBackup > 30_000 && !Extras.isExt(item.streamId)) { // companion hand-off mirror, throttled (extras: this device only)
+        if (now - lastCloudBackup > 30_000) { // companion hand-off mirror, throttled (built-in titles too: ext ids play anywhere)
             lastCloudBackup = now
             scope.launch(Dispatchers.IO) { cloud.recordHistory(pid, p) }
         }

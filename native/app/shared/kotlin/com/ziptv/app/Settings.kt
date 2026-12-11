@@ -299,7 +299,7 @@ private fun CompanionGroup(model: AppModel) {
         val companion = model.device?.companion
         if (companion != null) {
             SettingRow(Icons.Rounded.Devices, "Paired with ${companion.label ?: companion.deviceId}",
-                "Continue watching across PC & mobile") {
+                "Continue watching syncs both ways") {
                 IconAction(Icons.Rounded.LinkOff, "Unpair", Z.textMuted) {
                     scope.launch {
                         val err = withContext(Dispatchers.IO) { runCatching { model.cloud.unpair() }.exceptionOrNull()?.message }
@@ -308,7 +308,7 @@ private fun CompanionGroup(model: AppModel) {
                 }
             }
         } else {
-            SettingRow(Icons.Rounded.Devices, "Pair a phone and a PC", "Continue watching across PC & mobile")
+            SettingRow(Icons.Rounded.Devices, "Pair with another device", "Continue watching syncs both ways")
             Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(pairCode, { pairCode = it.uppercase().take(8) }, singleLine = true,
                     label = { Text("Other device's code") }, keyboardOptions = tvKeyboard(),

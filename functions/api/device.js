@@ -157,8 +157,8 @@ export async function onRequestPost({ request, env }) {
 /* --------------------------- companion pairing --------------------------- */
 
 // Link two devices as companions. Rules: both must exist (have checked in),
-// they must be different devices, and their platforms must be pc + apk in
-// either order — never pc↔pc or apk↔apk. Re-pairing replaces the old link on
+// they must be different devices, and never two PCs (phone↔TV is apk↔apk,
+// so that pair is allowed). Re-pairing replaces the old link on
 // both sides, including a third device that pointed at either of them.
 async function pair(env, deviceId, companionCode) {
   const compId = String(companionCode || '').trim().toUpperCase();
@@ -185,9 +185,8 @@ async function pair(env, deviceId, companionCode) {
   if (myPlat === 'unknown' || otherPlat === 'unknown') {
     return json({ error: 'Both devices must run the ZIPTV app (PC or mobile) to pair.' }, 400);
   }
-  if (myPlat === otherPlat) {
-    const kind = myPlat === 'pc' ? 'computers' : 'mobile devices';
-    return json({ error: `Companion sync links a computer with a mobile device — two ${kind} can’t be paired.` }, 400);
+  if (myPlat === 'pc' && otherPlat === 'pc') {
+    return json({ error: 'Two computers can’t be paired — pair a computer with a phone or TV.' }, 400);
   }
 
   // Detach any third devices that currently point at either side.
