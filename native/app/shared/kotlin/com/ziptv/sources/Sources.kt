@@ -275,10 +275,13 @@ object Sources {
         }
         val pluginJobs = plugins.map { p ->
             async {
-                val byTmdb = logged(p.name) { AnimeSources.run(p, req.tmdbId, req.isMovie, req.season.takeIf { !req.isMovie }, req.episode.takeIf { !req.isMovie }) }
-                val r = byTmdb.ifEmpty {
+                val byTmdb = suspend { logged(p.name) { AnimeSources.run(p, req.tmdbId, req.isMovie, req.season.takeIf { !req.isMovie }, req.episode.takeIf { !req.isMovie }) } }
+                // The anime sites index by MAL id + overall number: one run instead of a TMDB run that finds nothing past
+                // season 1 (half the script work on slow devices). arm.haglund.dev down = no mapping coming: TMDB first.
+                val mapped = if (req.isMovie || known == null) null else overall.value.await()
+                val r = if (mapped == null) byTmdb().ifEmpty {
                     overall.value.await()?.let { (id, ep) -> logged("${p.name} by $id") { AnimeSources.run(p, id, false, null, ep) } }.orEmpty()
-                }
+                } else logged("${p.name} by ${mapped.first}") { AnimeSources.run(p, mapped.first, false, null, mapped.second) }.ifEmpty { byTmdb() }
                 report(links(p.name, r, anime = true))
             }
         }
@@ -387,6 +390,8 @@ object Sources {
         // Stable sort keeps the core's host and format ordering inside each size group.
         return ranked.sortedWith(
             compareByDescending<SourceLink> { it.probeState >= 0 }
+                // ponytail: Reanime's flixcloud links failed on every device in Dec 2026 logs; last until they play again.
+                .thenBy { it.source.startsWith("Reanime") }
                 .thenByDescending { it.langTier(lang) }
                 // A stream this device can't decode smoothly (or shows in wrong colours) only plays when nothing else does.
                 .thenByDescending { caps.decodes(it.formats) }

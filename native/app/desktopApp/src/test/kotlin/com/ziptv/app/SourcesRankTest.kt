@@ -11,6 +11,13 @@ import kotlin.test.assertTrue
 class SourcesRankTest {
     private fun l(name: String, h: Int, vararg langs: String) = SourceLink("http://x/$name", emptyMap(), h, name, langs = langs.toSet())
 
+    @Test fun reanimeRanksLastEvenAt1080p() {
+        val links = listOf(l("Reanime · DUAL", 1080, "en"), l("MegaPlay · DUB", 0, "en"), l("Anikoto · DUB", 720, "en"))
+        val ranked = Sources.ranked(links, screen4k = false, lang = "en")
+        assertEquals("Reanime · DUAL", ranked.last().source)
+        assertFalse(Sources.preferredAutoSource(ranked, "en")!!.source.startsWith("Reanime"))
+    }
+
     @Test fun languageBeatsQualityAndUnknownSitsBetween() {
         val links = listOf(l("hindi4k", 2160, "hi"), l("unknown1080", 1080), l("english720", 720, "en"), l("english4k", 2160, "en"))
         assertEquals(listOf("english4k", "english720", "unknown1080", "hindi4k"), Sources.ranked(links, screen4k = true, lang = "en").map { it.source })

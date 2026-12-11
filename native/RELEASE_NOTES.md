@@ -1,3 +1,9 @@
+## ZIPTV Pro 11.9.3
+
+**Fixes**
+- Anime episodes are found faster: each anime source searches once instead of twice.
+- Reanime links, which weren't playing, are tried last, so a working source starts first.
+
 ## ZIPTV Pro 11.9.2
 
 **Fixes**
