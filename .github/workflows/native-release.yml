@@ -1,8 +1,8 @@
 name: v10 Release (optimized APK + EXE + DMG, published)
 
 # Manual trigger. Builds the Rust core with full release optimization (LTO, 1 codegen unit)
-# for all 4 Android ABIs, Windows and macOS (Apple Silicon) on GitHub's runners, packages the APK, the Windows .exe
-# installer and the unsigned Mac .dmg, and
+# for all 4 Android ABIs, Windows and macOS (Apple Silicon + Intel) on GitHub's runners, packages the APK, the
+# Windows .exe installer and the two unsigned Mac .dmgs, and
 # publishes release v<ziptv.version> (from native/app/gradle.properties).
 # Local builds use `FAST=1 native/core/build.sh` instead; this is the slow, optimized path.
 #
@@ -120,7 +120,12 @@ jobs:
         with: { name: exe, path: 'latest.exe', retention-days: 7 }
 
   macos:
-    runs-on: macos-latest  # Apple Silicon. ponytail: no Intel build; add a macos-*-intel job if Intel Macs ask.
+    strategy:
+      matrix:
+        include:
+          - { runner: macos-latest, res: darwin-aarch64, dmg: ZIPTV-Pro-mac.dmg }         # Apple Silicon
+          - { runner: macos-15-intel, res: darwin-x86-64, dmg: mac-intel.dmg }  # Intel
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -134,8 +139,8 @@ jobs:
         working-directory: native/core
         run: |
           cargo build --release
-          mkdir -p ../app/desktopApp/src/main/resources/darwin-aarch64
-          cp target/release/libziptv_core.dylib ../app/desktopApp/src/main/resources/darwin-aarch64/
+          mkdir -p ../app/desktopApp/src/main/resources/${{ matrix.res }}
+          cp target/release/libziptv_core.dylib ../app/desktopApp/src/main/resources/${{ matrix.res }}/
       - name: TMDB token + JDK override + icon
         env:
           TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
@@ -163,9 +168,9 @@ jobs:
           # No Apple Developer account: ad-hoc signature, which Apple Silicon still requires to launch anything.
           codesign --force --deep --sign - "$app"
           mkdir dmg && cp -R "$app" dmg/ && ln -s /Applications dmg/Applications
-          hdiutil create -volname "ZIPTV Pro" -srcfolder dmg -ov -format UDZO "$GITHUB_WORKSPACE/ZIPTV-Pro-mac.dmg"
+          hdiutil create -volname "ZIPTV Pro" -srcfolder dmg -ov -format UDZO "$GITHUB_WORKSPACE/${{ matrix.dmg }}"
       - uses: actions/upload-artifact@v4
-        with: { name: dmg, path: 'ZIPTV-Pro-mac.dmg', retention-days: 7 }
+        with: { name: '${{ matrix.dmg }}', path: '${{ matrix.dmg }}', retention-days: 7 }
 
   release:
     needs: [android, windows, macos]
@@ -181,8 +186,10 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           v=$(grep '^ziptv.version=' native/app/gradle.properties | cut -d= -f2 | tr -d '[:space:]')
-          # Latest: pages.dev/app.apk, /latest.exe and /mac.dmg follow the latest release.
-          gh release create "v$v" out/* --latest --target "$GITHUB_SHA" --title "ZIPTV Pro $v" --notes-file native/RELEASE_NOTES.md
+          # Latest: pages.dev/app.apk, /latest.exe, /mac.dmg and /mac-intel.dmg follow the latest release.
+          # The Intel .dmg goes up last: 11.10.0 Macs take the first asset ending in .dmg, which must be the Apple Silicon one.
+          gh release create "v$v" $(ls out/* | grep -v mac-intel) --latest --target "$GITHUB_SHA" --title "ZIPTV Pro $v" --notes-file native/RELEASE_NOTES.md
+          gh release upload "v$v" out/mac-intel.dmg
       - name: Bump version.json (root package.json on main) so installed apps offer the update
         run: |
           v=$(grep '^ziptv.version=' native/app/gradle.properties | cut -d= -f2 | tr -d '[:space:]')

@@ -35,7 +35,7 @@ private val isWindows = System.getProperty("os.name").startsWith("Windows")
 class DesktopPlatform : Platform {
     override val device = DeviceClass.Desktop
     override val cloudPlatform = "pc" // Mac too: the admin panel and companion pairing treat it as a PC
-    override val updatePlatform = if (isWindows) "pc" else "mac"
+    override val updatePlatform = if (isWindows) "pc" else if (System.getProperty("os.arch") == "aarch64") "mac" else "mac-intel"
     // Installed app: the installer's version (packageVersion = ziptv.version), so it can't go stale like 10.2.1/10.2.2 did.
     override val appVersion = System.getProperty("jpackage.app-version") ?: "dev"
     override val dataDir: String = File(System.getProperty("user.home"), ".ziptv10").apply { mkdirs() }.path

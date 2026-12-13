@@ -1,3 +1,8 @@
+## ZIPTV Pro 11.10.1
+
+**New**
+- Mac app for Intel Macs: `mac-intel.dmg`. Apple Silicon Macs (M1 and later) keep using `ZIPTV-Pro-mac.dmg`. First launch: System Settings → Privacy & Security → Open Anyway.
+
 ## ZIPTV Pro 11.10.0
 
 **New**

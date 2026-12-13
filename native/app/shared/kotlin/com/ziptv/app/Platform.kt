@@ -117,7 +117,7 @@ interface Platform {
     val device: DeviceClass
     /** "apk" or "pc": what the admin panel shows for this device. */
     val cloudPlatform: String
-    /** Which release asset updates this app: "apk", "pc" (.exe/.msi) or "mac" (.dmg). */
+    /** Which release asset updates this app: "apk", "pc" (.exe/.msi), "mac" or "mac-intel" (.dmg). */
     val updatePlatform: String get() = cloudPlatform
     val appVersion: String
     /** Writable folder for the catalog cache and saved playlists. */
