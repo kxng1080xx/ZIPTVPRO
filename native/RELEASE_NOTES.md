@@ -1,3 +1,9 @@
+## ZIPTV Pro 11.10.0
+
+**New**
+- Mac app (Apple Silicon): download `ZIPTV-Pro-mac.dmg` and drag ZIPTV Pro into Applications. It isn't signed by Apple, so the first time you open it, go to System Settings → Privacy & Security → Open Anyway. If macOS says the app is damaged, run `xattr -cr "/Applications/ZIPTV Pro.app"` in Terminal.
+- Web tabs aren't on the Mac yet.
+
 ## ZIPTV Pro 11.9.4
 
 **Fixes**

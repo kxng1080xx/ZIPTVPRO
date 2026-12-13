@@ -30,9 +30,12 @@ import java.io.File
 /** Escape-to-go-back: the topmost enabled handler wins, like Android's back stack. */
 private val backHandlers = mutableStateListOf<Pair<() -> Boolean, () -> Unit>>()
 
+private val isWindows = System.getProperty("os.name").startsWith("Windows")
+
 class DesktopPlatform : Platform {
     override val device = DeviceClass.Desktop
-    override val cloudPlatform = "pc"
+    override val cloudPlatform = "pc" // Mac too: the admin panel and companion pairing treat it as a PC
+    override val updatePlatform = if (isWindows) "pc" else "mac"
     // Installed app: the installer's version (packageVersion = ziptv.version), so it can't go stale like 10.2.1/10.2.2 did.
     override val appVersion = System.getProperty("jpackage.app-version") ?: "dev"
     override val dataDir: String = File(System.getProperty("user.home"), ".ziptv10").apply { mkdirs() }.path
@@ -47,6 +50,7 @@ class DesktopPlatform : Platform {
     // Run at startup: HKCU Run entry; "--minimized" = Start minimized. Installed app only.
     private val runKey = """Software\Microsoft\Windows\CurrentVersion\Run"""
     override fun autostart(): Pair<Boolean, Boolean>? {
+        if (!isWindows) return null
         System.getProperty("jpackage.app-path") ?: return null
         val v = runCatching {
             com.sun.jna.platform.win32.Advapi32Util.registryGetStringValue(com.sun.jna.platform.win32.WinReg.HKEY_CURRENT_USER, runKey, "ZIPTV Pro")
@@ -54,6 +58,7 @@ class DesktopPlatform : Platform {
         return true to v.contains("--minimized")
     }
     override fun setAutostart(on: Boolean, minimized: Boolean) {
+        if (!isWindows) return
         val exe = System.getProperty("jpackage.app-path") ?: return
         val hk = com.sun.jna.platform.win32.WinReg.HKEY_CURRENT_USER
         runCatching {
@@ -69,8 +74,8 @@ class DesktopPlatform : Platform {
     }
 
     // Auto-update: download the installer here, then close, install with just a progress bar
-    // (per-user MSI: no admin prompt) and reopen. Installed app only.
-    override val inAppUpdate = System.getProperty("jpackage.app-path") != null
+    // (per-user MSI: no admin prompt) and reopen. Installed Windows app only; Mac opens the .dmg download.
+    override val inAppUpdate = isWindows && System.getProperty("jpackage.app-path") != null
     override fun downloadAndInstall(url: String, progress: (Float) -> Unit): String? = runCatching {
         val app = System.getProperty("jpackage.app-path") ?: return "Updates install from the installed app"
         val dir = File(System.getProperty("java.io.tmpdir"), "ziptv-update").apply { mkdirs() }
@@ -106,7 +111,11 @@ class DesktopPlatform : Platform {
 
     @Composable
     override fun WebPage(tab: com.ziptv.core.WebTab, adblock: com.ziptv.core.AdBlock, blockAds: Boolean, controls: com.ziptv.app.WebControls,
-        modifier: androidx.compose.ui.Modifier) = WebView2Page(dataDir, tab, adblock, blockAds, controls, modifier)
+        modifier: androidx.compose.ui.Modifier) {
+        // ponytail: Mac has no WebView2; the webview C library's WKWebView build could fill this in.
+        if (isWindows) WebView2Page(dataDir, tab, adblock, blockAds, controls, modifier)
+        else androidx.compose.material3.Text("Web tabs aren't available on Mac yet", modifier)
+    }
 
     @Composable
     override fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
@@ -157,6 +166,7 @@ fun main(args: Array<String>) {
  * there are two "ZIPTV Pro"s in Start. Packaged runs only (dev runs have no resources dir).
  */
 private fun removeV9() {
+    if (!isWindows) return
     if (System.getProperty("compose.application.resources.dir") == null) return
     val marker = java.io.File(System.getProperty("user.home"), ".ziptv10/v9-removed")
     if (marker.exists()) return
@@ -223,7 +233,8 @@ private fun app(minimized: Boolean, pending: java.util.concurrent.CompletableFut
                 kotlinx.coroutines.delay(25); waited += 25
             }
             kotlinx.coroutines.delay(100) // let the restore's own layout pass finish first
-            WindowsFullscreen.set(window, full)
+            if (isWindows) WindowsFullscreen.set(window, full)
+            else windowState.placement = if (full) androidx.compose.ui.window.WindowPlacement.Fullscreen else androidx.compose.ui.window.WindowPlacement.Floating // Mac: native fullscreen
         }
         val quit by quitApp.collectAsState()
         androidx.compose.runtime.LaunchedEffect(quit) { if (quit) { model.player.release(); exitApplication() } }

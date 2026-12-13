@@ -31,16 +31,20 @@ val writeTmdbToken by tasks.registering {
 
 // Trimmed VLC for the installer: playback plugins only (no Qt GUI, visualizations, stream
 // output, Lua, services discovery…) ~100 MB instead of ~140. From VLC_DIR or the installed VLC.
+// Mac: VLC.app/Contents/MacOS's lib/ + plugins/ as they are (flat plugin folder, so no trimming);
+// the plugins find libvlccore at ../lib.
+val isMac = System.getProperty("os.name").startsWith("Mac")
 val prepareVlc by tasks.registering(Sync::class) {
-    val vlcDir = System.getenv("VLC_DIR") ?: "C:/Program Files/VideoLAN/VLC"
+    val vlcDir = System.getenv("VLC_DIR") ?: if (isMac) "/Applications/VLC.app/Contents/MacOS" else "C:/Program Files/VideoLAN/VLC"
+    val lib = if (isMac) "lib/libvlc.dylib" else "libvlc.dll"
     from(vlcDir) {
-        include("libvlc.dll", "libvlccore.dll", "plugins/**")
+        include(if (isMac) "lib/**" else "libvlc*.dll", "plugins/**")
         exclude("plugins/plugins.dat") // the app writes its own (VlcjPlayer): install-time file dates make any shipped one stale
         listOf("gui", "visualization", "lua", "control", "services_discovery", "meta_engine",
             "stream_out", "access_output", "mux", "video_splitter").forEach { exclude("plugins/$it/**") }
     }
-    into(layout.buildDirectory.dir("vlcResources/windows/vlc"))
-    doFirst { require(file("$vlcDir/libvlc.dll").exists()) { "VLC not found at $vlcDir (set VLC_DIR)" } }
+    into(layout.buildDirectory.dir("vlcResources/${if (isMac) "macos" else "windows"}/vlc"))
+    doFirst { require(file("$vlcDir/$lib").exists()) { "VLC not found at $vlcDir (set VLC_DIR)" } }
 }
 
 sourceSets["main"].resources.srcDir(layout.buildDirectory.dir("generated/ziptvResources"))
@@ -79,13 +83,19 @@ compose.desktop {
             modules("java.instrument", "jdk.unsupported")
             packageName = "ZIPTV Pro"
             packageVersion = providers.gradleProperty("ziptv.version").get()
-            appResourcesRootDir.set(layout.buildDirectory.dir("vlcResources")) // windows/vlc -> <app>/resources/vlc
+            appResourcesRootDir.set(layout.buildDirectory.dir("vlcResources")) // windows|macos/vlc -> <app>/resources/vlc
             windows {
                 menuGroup = "ZIPTV Pro"; shortcut = true; iconFile.set(rootProject.file("../../build/icon.ico"))
                 // NEVER change: MSI upgrades find the old install by this id (without it every
                 // version installed side by side). Generated once for v10.
                 upgradeUuid = "f6c61db4-b087-4cab-ae16-a0857c04c599"
                 perUserInstall = true // like v9: %LOCALAPPDATA%, no admin prompt
+            }
+            macOS {
+                bundleID = "com.ziptv.pro"; dockName = "ZIPTV Pro"
+                rootProject.file("../../build/icon.icns").takeIf { it.exists() }?.let { iconFile.set(it) } // made by CI (iconutil)
+                // macOS 15+ asks before an app talks to the LAN (casting, DLNA, the Smart TV page).
+                infoPlist { extraKeysRawXml = "<key>NSLocalNetworkUsageDescription</key><string>Cast to TVs and serve the Smart TV page on your network.</string>" }
             }
         }
     }
@@ -94,7 +104,7 @@ compose.desktop {
 // Startup splash (java -splash): on screen ~0.1 s after the click, until the window opens. <app>/resources/splash*.png
 val prepareSplash by tasks.registering(Copy::class) {
     from("splash")
-    into(layout.buildDirectory.dir("vlcResources/windows"))
+    into(layout.buildDirectory.dir("vlcResources/${if (isMac) "macos" else "windows"}"))
 }
 
 tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(prepareVlc, prepareSplash) }

@@ -67,21 +67,28 @@ class CloudflaredTunnel(private val dir: File) : ShareTunnel {
     }
 
     private fun binary(): File {
-        val exe = File(dir, "cloudflared.exe")
+        val exe = File(dir, if (MAC) "cloudflared" else "cloudflared.exe")
         if (exe.length() > 1_000_000) return exe
         dir.mkdirs()
-        note.value = "Downloading the tunnel program (one time, about 60 MB)…"
-        val part = File(dir, "cloudflared.exe.part")
-        URI(DOWNLOAD).toURL().openStream().use { input -> part.outputStream().use { input.copyTo(it) } }
+        note.value = "Downloading the tunnel program (one time)…"
+        val part = File(dir, exe.name + ".part")
+        URI(if (MAC) MAC_DOWNLOAD else DOWNLOAD).toURL().openStream().use { input -> part.outputStream().use { input.copyTo(it) } }
         check(part.length() > 1_000_000) { "download too small" }
         exe.delete()
-        check(part.renameTo(exe)) { "couldn't save cloudflared.exe" }
+        if (MAC) { // a .tgz holding the single file "cloudflared"
+            check(ProcessBuilder("tar", "-xzf", part.path, "-C", dir.path).start().waitFor() == 0 && exe.exists()) { "couldn't unpack cloudflared" }
+            part.delete()
+            exe.setExecutable(true)
+        } else check(part.renameTo(exe)) { "couldn't save cloudflared.exe" }
         note.value = null
         return exe
     }
 
     private companion object {
         const val DOWNLOAD = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+        val MAC = System.getProperty("os.name").startsWith("Mac")
+        val MAC_DOWNLOAD = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-" +
+            (if (System.getProperty("os.arch") == "aarch64") "arm64" else "amd64") + ".tgz"
         val QUICK = Regex("""https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com""")
     }
 }

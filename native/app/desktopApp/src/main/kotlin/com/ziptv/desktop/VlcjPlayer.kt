@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import uk.co.caprica.vlcj.factory.MediaPlayerFactory
 import uk.co.caprica.vlcj.media.MediaSlaveType
@@ -43,8 +44,9 @@ import kotlin.math.abs
  */
 class VlcjPlayer : VideoPlayer {
     private val factory = run {
+        // Bundled VLC: Windows vlc/libvlc.dll (+ vlc/plugins); Mac vlc/lib/libvlc.dylib (+ vlc/plugins, vlcj looks in lib/../plugins).
         if (System.getenv("ZIPTV_SYSTEM_VLC") == null) System.getProperty("compose.application.resources.dir")?.let { java.io.File(it, "vlc") }
-            ?.takeIf { java.io.File(it, "libvlc.dll").exists() }
+            ?.let { listOf(it, java.io.File(it, "lib")).firstOrNull { d -> java.io.File(d, "libvlc.dll").exists() || java.io.File(d, "libvlc.dylib").exists() } }
             ?.let { System.setProperty("jna.library.path", it.absolutePath) }
         val discovery = uk.co.caprica.vlcj.factory.discovery.NativeDiscovery()
         val found = discovery.discover()
@@ -99,9 +101,9 @@ class VlcjPlayer : VideoPlayer {
                 override fun display(mediaPlayer: MediaPlayer, nativeBuffers: Array<out ByteBuffer>, bufferFormat: BufferFormat, displayWidth: Int, displayHeight: Int) {
                     val buf = nativeBuffers[0]
                     buf.rewind(); buf.get(pixels, 0, minOf(pixels.size, buf.remaining()))
-                    // RV32 is BGRA in memory = Skia's N32 on Windows.
+                    // RV32 is BGRA in memory. Named outright: Skia's N32 is BGRA on Windows but needn't be elsewhere.
                     val bmp = Bitmap()
-                    if (!bmp.installPixels(ImageInfo.makeN32(width, height, ColorAlphaType.OPAQUE), pixels, width * 4)) return
+                    if (!bmp.installPixels(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), pixels, width * 4)) return
                     bmp.setImmutable()
                     slotFront = bmp
                     if (isActive) {

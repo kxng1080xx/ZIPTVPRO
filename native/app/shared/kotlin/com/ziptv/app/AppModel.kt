@@ -370,7 +370,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         scope.launch {
             delay(20_000) // after startup work
             while (isActive) {
-                val u = withContext(Dispatchers.IO) { runCatching { com.ziptv.core.checkUpdate(platform.appVersion, platform.cloudPlatform) }.getOrNull() }
+                val u = withContext(Dispatchers.IO) { runCatching { com.ziptv.core.checkUpdate(platform.appVersion, platform.updatePlatform) }.getOrNull() }
                 if (u != null && u.version != dismissedUpdate) update = u
                 delay(30 * 60_000L)
             }

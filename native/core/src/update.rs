@@ -36,7 +36,8 @@ fn from_latest(latest: &str, current: &str, platform: &str) -> Option<UpdateInfo
     let (v, cur) = (version(latest)?, version(current)?);
     (v.0 >= 10 && v > cur).then(|| {
         let ver = format!("{}.{}.{}", v.0, v.1, v.2);
-        let file = if platform == "apk" { "app.apk" } else { "latest.exe" };
+        // "mac" isn't in the doc comments on purpose: editing those changes the UniFFI checksum.
+        let file = match platform { "apk" => "app.apk", "mac" => "ZIPTV-Pro-mac.dmg", _ => "latest.exe" };
         UpdateInfo { url: format!("{DOWNLOAD}/v{ver}/{file}"), version: ver, notes: String::new() }
     })
 }
@@ -48,7 +49,7 @@ fn version(tag: &str) -> Option<(u32, u32, u32)> {
 
 fn pick(list: &Value, current: &str, platform: &str) -> Option<UpdateInfo> {
     let cur = version(current)?;
-    let exts: &[&str] = if platform == "apk" { &[".apk"] } else { &[".msi", ".exe"] };
+    let exts: &[&str] = match platform { "apk" => &[".apk"], "mac" => &[".dmg"], _ => &[".msi", ".exe"] };
     list.as_array()?
         .iter()
         .filter(|r| !r.get("draft").and_then(|d| d.as_bool()).unwrap_or(false) && !r.get("prerelease").and_then(|d| d.as_bool()).unwrap_or(false))
@@ -75,7 +76,7 @@ mod tests {
     fn picks_newest_v10_plus_and_platform_asset() {
         let list: Value = serde_json::from_str(
             r#"[{"tag_name":"v9.9.9","assets":[]},
-                {"tag_name":"v10.0.2","assets":[{"name":"ZIPTV-10.0.2.msi","browser_download_url":"m"},{"name":"app.apk","browser_download_url":"a"}]},
+                {"tag_name":"v10.0.2","assets":[{"name":"ZIPTV-10.0.2.msi","browser_download_url":"m"},{"name":"app.apk","browser_download_url":"a"},{"name":"ZIPTV-Pro-mac.dmg","browser_download_url":"d"}]},
                 {"tag_name":"v10.1.0","prerelease":true,"assets":[]},
                 {"tag_name":"v10.0.1","html_url":"page","assets":[]}]"#,
         )
@@ -83,6 +84,7 @@ mod tests {
         let u = pick(&list, "10.0.0", "pc").unwrap();
         assert_eq!((u.version.as_str(), u.url.as_str()), ("10.0.2", "m"));
         assert_eq!(pick(&list, "10.0.0", "apk").unwrap().url, "a");
+        assert_eq!(pick(&list, "10.0.0", "mac").unwrap().url, "d");
         assert!(pick(&list, "10.0.2", "pc").is_none());
     }
 
@@ -91,6 +93,7 @@ mod tests {
         let u = from_latest("11.5.1", "11.5.0", "pc").unwrap();
         assert_eq!((u.version.as_str(), u.url.as_str()), ("11.5.1", "https://github.com/kxng1080xx/ZIPTVPRO/releases/download/v11.5.1/latest.exe"));
         assert!(from_latest("11.5.1", "11.5.0", "apk").unwrap().url.ends_with("/v11.5.1/app.apk"));
+        assert!(from_latest("11.5.1", "11.5.0", "mac").unwrap().url.ends_with("/v11.5.1/ZIPTV-Pro-mac.dmg"));
         assert!(from_latest("11.5.1", "11.5.1", "pc").is_none());
         assert!(from_latest("9.9.9", "9.0.0", "pc").is_none()); // v9 builds never update v10
     }

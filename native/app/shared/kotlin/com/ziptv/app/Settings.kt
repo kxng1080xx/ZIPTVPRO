@@ -491,7 +491,7 @@ private fun ApplicationSection(model: AppModel) {
                     checking = true
                     scope.launch {
                         val u = withContext(Dispatchers.IO) {
-                            runCatching { com.ziptv.core.checkUpdate(model.platform.appVersion, model.platform.cloudPlatform) }.getOrNull()
+                            runCatching { com.ziptv.core.checkUpdate(model.platform.appVersion, model.platform.updatePlatform) }.getOrNull()
                         }
                         checking = false
                         model.update = u
