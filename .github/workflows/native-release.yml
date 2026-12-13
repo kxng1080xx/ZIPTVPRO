@@ -187,9 +187,7 @@ jobs:
         run: |
           v=$(grep '^ziptv.version=' native/app/gradle.properties | cut -d= -f2 | tr -d '[:space:]')
           # Latest: pages.dev/app.apk, /latest.exe, /mac.dmg and /mac-intel.dmg follow the latest release.
-          # The Intel .dmg goes up last: 11.10.0 Macs take the first asset ending in .dmg, which must be the Apple Silicon one.
-          gh release create "v$v" $(ls out/* | grep -v mac-intel) --latest --target "$GITHUB_SHA" --title "ZIPTV Pro $v" --notes-file native/RELEASE_NOTES.md
-          gh release upload "v$v" out/mac-intel.dmg
+          gh release create "v$v" out/* --latest --target "$GITHUB_SHA" --title "ZIPTV Pro $v" --notes-file native/RELEASE_NOTES.md
       - name: Bump version.json (root package.json on main) so installed apps offer the update
         run: |
           v=$(grep '^ziptv.version=' native/app/gradle.properties | cut -d= -f2 | tr -d '[:space:]')
