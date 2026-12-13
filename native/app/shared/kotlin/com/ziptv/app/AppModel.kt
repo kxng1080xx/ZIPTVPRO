@@ -382,11 +382,16 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     /** Check in now (Settings opened): pairing done on the other device shows without waiting 5 min. */
     fun refreshCloud() { scope.launch { heartbeat() } }
 
-    /** The debug log to this device's cloud record (/connect downloads it). Tried again next check-in if it fails. */
+    /**
+     * The debug log to this device's cloud record (/connect downloads it), the last crash on top.
+     * Tried again next check-in if it fails. The server keeps the last 300 KB, so the log is cut to leave room.
+     */
     private fun uploadLog() {
         DebugLog.changed = false
+        val crash = CrashLog.read()?.let { "--- Last crash ---\n$it\n--- Log ---\n" }.orEmpty()
         val body = org.json.JSONObject().put("action", "log").put("device_id", cloud.deviceCode())
-            .put("log", "ZIPTV Pro ${platform.appVersion} · ${platform.cloudPlatform} · ${platform.caps.label()}\n" + DebugLog.read())
+            .put("log", "ZIPTV Pro ${platform.appVersion} · ${platform.updatePlatform} · ${platform.caps.label()}\n" + crash +
+                DebugLog.read().takeLast(230_000))
         val ok = runCatching {
             (java.net.URL("https://ziptvpro.pages.dev/api/device").openConnection() as java.net.HttpURLConnection).run {
                 requestMethod = "POST"; doOutput = true; connectTimeout = 10_000; readTimeout = 20_000
@@ -395,14 +400,14 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 (responseCode in 200..299).also { disconnect() }
             }
         }.getOrDefault(false)
-        if (!ok) DebugLog.changed = true
+        if (ok) CrashLog.markSent() else DebugLog.changed = true
     }
 
     /** Activation, admin playlists, expiry. Offline = keep working with what we have. */
     private suspend fun heartbeat() {
         val s = withContext(Dispatchers.IO) { runCatching { cloud.heartbeat() }.getOrNull() } ?: return
         device = s
-        if (DebugLog.changed) withContext(Dispatchers.IO) { uploadLog() }
+        if (DebugLog.changed || CrashLog.unsent()) withContext(Dispatchers.IO) { uploadLog() }
         if (s.webTabs != webTabs) {
             webTabs = s.webTabs
             runCatching {
@@ -749,7 +754,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     private val incompatibleUpgradeUrls = ConcurrentHashMap.newKeySet<String>()
 
     private fun startStream(item: Playable, resumeMs: Long? = null) {
-        val url = link?.let { viaProxy(it) } ?: item.url.takeUnless { Extras.isExt(it) } ?: return
+        val url = link?.let { viaProxy(it) } ?: item.url.takeUnless { Extras.isExt(it) }?.let { liveViaProxy(item, it) } ?: return
         streamOf = item
         DebugLog.add("Play ${item.title} ${item.subtitle}: ${link?.let { "${it.source} ${it.height}p ${it.url.take(90)}" } ?: "provider"}")
         // A watched episode (kept so it shows as Watched) starts over, not at its end.
@@ -803,6 +808,17 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     /** Through the LAN server: sends custom headers, enables VodReader byte-resume, and feeds the Rust bandwidth meter. */
     private fun viaProxy(l: com.ziptv.sources.SourceLink): String = viaProxy(l.url, l.headers)
+
+    /**
+     * A live MPEG-TS channel through the LAN server's /src/live: when the provider cuts the session (every ~25 s on
+     * some panels) it reconnects and splices at the last frame, so the picture carries on instead of stalling or
+     * jumping. HLS stays direct (VLC fetches it segment by segment anyway), as do catch-up and recordings (seekable).
+     */
+    private fun liveViaProxy(item: Playable, url: String): String {
+        val port = lan.port().toInt()
+        if (!item.live || port == 0 || !url.substringBefore('?').endsWith(".ts")) return url
+        return "http://127.0.0.1:$port/src/live?u=${java.net.URLEncoder.encode(url, "UTF-8")}"
+    }
 
     /** [name] gives the player a file name to go by (subtitles: "sub.vtt"). */
     private fun viaProxy(url: String, headers: Map<String, String>, name: String? = null): String {

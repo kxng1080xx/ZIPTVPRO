@@ -172,6 +172,9 @@ object Sources {
                 release = r.title?.trim()?.takeIf { it.isNotEmpty() },
             )
         }
+        // One file listed twice under fresh tokens (Reanime's HD-1/HD-2 both point at one flixcloud file): same
+        // host + path, release and size. Only when both are known, so bare /stream?id= links never merge.
+        .distinctBy { l -> if (l.release != null && l.fileSize != null) listOf(l.url.substringBefore('?'), l.release, l.fileSize) else l.url }
 
     private val PROVIDER_TAG = Regex(
         """^\s*(?:\[\s*([a-z]{2,6})\s*]|\|\s*([a-z]{2,6})\s*\||([a-z]{2,6})\s*(?::|\s-\s))\s*""",

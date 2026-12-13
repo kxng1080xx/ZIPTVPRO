@@ -279,6 +279,7 @@ impl LanServer {
         match parts.as_slice() {
             ["cast", "seg"] => self.segment(req, &url),
             ["src", "play"] | ["src", "play", _] => self.source(req, &url), // /src/play/sub.vtt: a name for the player
+            ["src", "live"] => self.source_live(req, &url),
             ["cast", kind, file] => self.cast(req, kind, file),
             [""] | ["tv"] | ["tv", ""] => text(req, TV_HTML, "text/html; charset=utf-8"),
             ["tv", "app.js"] => text(req, TV_JS, "application/javascript; charset=utf-8"),
@@ -418,6 +419,26 @@ impl LanServer {
             }
             Err(ureq::Error::Status(code, _)) => { let _ = req.respond(Response::empty(code)); }
             Err(_) => { let _ = req.respond(Response::empty(502)); }
+        }
+    }
+
+    // `/src/live?u=<url>`: a live MPEG-TS channel for the app's own player, through LiveReader like casts and the
+    // TV page: a provider that cuts sessions (~25 s on some panels) is reconnected and spliced at the last video
+    // frame sent, so the picture carries on. VLC on its own reconnects with a jump back, or stalls.
+    // ponytail: open proxy like /src/play; it only answers on the home LAN.
+    fn source_live(&self, req: Request, url: &str) {
+        let Some(u) = query(url).into_iter().find(|(k, _)| k == "u").map(|(_, v)| v)
+            .filter(|u| u.starts_with("http://") || u.starts_with("https://")) else {
+            let _ = req.respond(Response::empty(400));
+            return;
+        };
+        match LiveReader::open(u) {
+            Ok(r) => {
+                let h = vec![header("Content-Type", "video/mp2t"), header("Accept-Ranges", "none")];
+                let body: Box<dyn Read + Send> = Box::new(crate::stream::MeasuredRead::new(r));
+                let _ = req.respond(Response::new(200.into(), h, body, None, None));
+            }
+            Err(code) => { let _ = req.respond(Response::empty(if code == 0 { 502 } else { code })); }
         }
     }
 
@@ -1025,6 +1046,25 @@ Referer: https://site.example/")), (200, "VIDEO".into()));
         assert_eq!(lines[4], "/cast/seg?u=http%3A%2F%2Fh%3A8080%2Fabs%2Fseg2.ts");
         let q = query(&format!("/x?{}", lines[5].split('?').nth(1).unwrap()));
         assert_eq!(q[0].1, "http://cdn/x.ts?a=1");
+    }
+
+    #[test]
+    fn src_live_carries_one_stream_across_a_provider_cut() {
+        // A panel that hands out 10 TS packets per session, then hangs up (like the ~25 s cuts, compressed).
+        let host = Server::http("127.0.0.1:0").unwrap();
+        let hport = host.server_addr().to_ip().unwrap().port();
+        std::thread::spawn(move || for req in host.incoming_requests() {
+            let _ = req.respond(Response::from_data(vec![0x47u8; 188 * 10]).with_header(header("Content-Type", "video/mp2t")));
+        });
+        let lan = LanServer::new(18870);
+        let url = format!("http://127.0.0.1:{}/src/live?u={}", lan.port(), pct_encode(&format!("http://127.0.0.1:{hport}/live/u/p/1.ts")));
+        let resp = ureq::get(&url).call().unwrap();
+        assert_eq!(resp.header("content-type"), Some("video/mp2t"));
+        let mut got = vec![0u8; 188 * 25];
+        resp.into_reader().read_exact(&mut got).unwrap(); // 25 packets = three upstream sessions in one response
+        assert!(got.chunks(188).all(|p| p[0] == 0x47));
+        assert_eq!(ureq::get(&format!("http://127.0.0.1:{}/src/live?u=ftp://x", lan.port())).call().err().map(|e| match e {
+            ureq::Error::Status(c, _) => c, _ => 0 }), Some(400));
     }
 
     #[test]

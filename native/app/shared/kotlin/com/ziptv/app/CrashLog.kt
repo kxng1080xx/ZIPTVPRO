@@ -25,6 +25,11 @@ object CrashLog {
 
     fun read(): String? = file?.takeIf { it.exists() }?.readText()
     fun clear() { file?.delete() }
+
+    /** A crash the cloud log hasn't carried yet (it happened after the last upload that included one). */
+    fun unsent(): Boolean = file?.let { it.exists() && it.lastModified() > sentMarker(it).lastModified() } ?: false
+    fun markSent() { file?.let { runCatching { sentMarker(it).writeText("") } } }
+    private fun sentMarker(f: File) = File(f.parentFile, "crash.sent")
 }
 
 /**

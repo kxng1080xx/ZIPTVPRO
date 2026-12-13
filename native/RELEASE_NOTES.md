@@ -1,7 +1,13 @@
-## ZIPTV Pro 11.10.2
+## ZIPTV Pro 11.11.0
+
+**New**
+- Live channels in the app recover when the provider cuts the stream: playback carries on instead of stopping.
+- Scheduled recordings survive closing the app or restarting the device. A recording that was running picks up where it stopped, in the same file. The app still has to be running at the scheduled time.
+- Uploading the device log also sends the last crash report, so a crash shows up on /connect.
 
 **Fixes**
 - Reanime's 1080p dual-audio anime links rank by quality again instead of always last (they play fine).
+- Reanime no longer lists the same file twice.
 
 ## ZIPTV Pro 11.10.1
 

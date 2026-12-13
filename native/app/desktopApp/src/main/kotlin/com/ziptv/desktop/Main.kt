@@ -155,9 +155,24 @@ fun main(args: Array<String>) {
     if (!claimSingleInstance()) return
     Thread(::removeV9, "remove-v9").apply { isDaemon = true }.start()
     // Built off the UI thread (VLC, core, saved state: ~0.6 s) while Compose sets up the window.
-    val model = java.util.concurrent.CompletableFuture.supplyAsync { AppModel(DesktopPlatform(), MainScope()) }
+    val model = java.util.concurrent.CompletableFuture.supplyAsync { AppModel(DesktopPlatform(), MainScope()).also { adoptJvmCrash() } }
     app(minimized = "--minimized" in args, model)
     kotlin.system.exitProcess(0) // web tabs' WebView2 threads would otherwise keep the process alive
+}
+
+/**
+ * A native crash (VLC, Skia, the JVM) never reaches Java's crash handler: the JVM writes hs_err_pid*.log in the
+ * working folder, or temp when that's read-only. The newest one of ours becomes crash.txt (which the device log
+ * uploads); ours are then deleted so the next run doesn't report them again.
+ */
+private fun adoptJvmCrash() = runCatching {
+    val ours = listOfNotNull(System.getProperty("user.dir"), System.getProperty("java.io.tmpdir")).map(::File).distinct()
+        .flatMap { d -> d.listFiles { f -> f.name.startsWith("hs_err_pid") && f.name.endsWith(".log") }.orEmpty().toList() }
+        .filter { f -> f.useLines { lines -> lines.take(400).any { "com.ziptv.desktop" in it } } }
+    val newest = ours.maxByOrNull { it.lastModified() } ?: return@runCatching
+    com.ziptv.app.CrashLog.write("Native crash at ${java.util.Date(newest.lastModified())} (${newest.name})\n" +
+        newest.useLines { it.take(160).joinToString("\n") })
+    ours.forEach { it.delete() }
 }
 
 /**
