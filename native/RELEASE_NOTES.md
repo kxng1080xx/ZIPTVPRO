@@ -1,3 +1,8 @@
+## ZIPTV Pro 11.10.2
+
+**Fixes**
+- Reanime's 1080p dual-audio anime links rank by quality again instead of always last (they play fine).
+
 ## ZIPTV Pro 11.10.1
 
 **New**

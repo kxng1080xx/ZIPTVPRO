@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ZIPTV Pro · Download</title>
-  <meta name="description" content="Download ZIPTV Pro for Android, Fire TV, Windows and smart TVs.">
+  <meta name="description" content="Download ZIPTV Pro for Android, Fire TV, Windows, Mac and smart TVs.">
   <meta name="theme-color" content="#090B11">
   <meta property="og:title" content="ZIPTV Pro">
-  <meta property="og:description" content="Download ZIPTV Pro for Android, Fire TV, Windows and smart TVs.">
+  <meta property="og:description" content="Download ZIPTV Pro for Android, Fire TV, Windows, Mac and smart TVs.">
   <meta property="og:image" content="/landing/tv.webp">
   <link rel="icon" href="/landing/logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -105,6 +105,7 @@
     .copy { cursor: pointer; background: none; border: 0; color: var(--muted); display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; }
     .copy:hover { color: var(--text); background: rgba(255,255,255,0.06); }
     .copy svg { width: 18px; height: 18px; }
+    .note { font-size: 14px; margin-top: 14px; }
     .steps { counter-reset: s; list-style: none; margin-top: 18px; display: grid; gap: 10px; color: var(--soft); }
     .steps li { counter-increment: s; display: grid; grid-template-columns: 30px 1fr; align-items: start; }
     .steps li::before { content: counter(s); width: 24px; height: 24px; border-radius: 50%; background: rgba(255,255,255,0.08); color: var(--text);
@@ -220,9 +221,14 @@
         </article>
         <article class="cell c-pc rv">
           <div class="ico"><i data-lucide="monitor"></i></div>
-          <h3>Windows PC</h3>
-          <p>Windows 10 and 11.</p>
-          <div class="foot"><a class="btn btn-primary" href="/latest.exe" data-dl="windows"><i data-lucide="download"></i>Download</a></div>
+          <h3>Windows and Mac</h3>
+          <p>Windows 10 and 11. Macs with Apple or Intel chips.</p>
+          <div class="foot">
+            <a class="btn btn-primary" href="/latest.exe" data-dl="windows"><i data-lucide="download"></i>Windows</a>
+            <a class="btn btn-ghost" href="/mac.dmg" data-dl="mac"><i data-lucide="download"></i>Mac</a>
+            <a class="btn btn-ghost" href="/mac-intel.dmg" data-dl="mac-intel"><i data-lucide="download"></i>Intel Mac</a>
+          </div>
+          <p class="note">On a Mac, the first time: System Settings, Privacy &amp; Security, Open Anyway.</p>
         </article>
         <article class="cell c-smart rv d1">
           <div class="body">
@@ -258,6 +264,20 @@
     var ua = navigator.userAgent, dl = document.getElementById('smart-dl'), label = dl.querySelector('span');
     if (/AFT|Silk|Android/i.test(ua)) { dl.href = '/app.apk'; label.textContent = /AFT|Silk/i.test(ua) ? 'Download for Fire TV' : 'Download for Android'; }
     else if (/Windows NT/i.test(ua)) { dl.href = '/latest.exe'; label.textContent = 'Download for Windows'; }
+    else if (/Macintosh/.test(ua) && !(navigator.maxTouchPoints > 1)) { // > 1 touch point = an iPad asking for the desktop site
+      dl.href = '/mac.dmg'; label.textContent = 'Download for Mac';
+      // Every Mac's UA says "Intel Mac OS X". Chrome/Edge tell the chip; elsewhere the GPU name does (Safari says "Apple GPU" on
+      // all Macs, so Safari on an Intel Mac gets the Apple-chip build; the Intel Mac button is right below).
+      var intel = function () { dl.href = '/mac-intel.dmg'; label.textContent = 'Download for Intel Mac'; };
+      if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+        navigator.userAgentData.getHighEntropyValues(['architecture']).then(function (h) { if (h.architecture === 'x86') intel(); }).catch(function () {});
+      } else {
+        try {
+          var gl = document.createElement('canvas').getContext('webgl'), ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+          if (ext && /Intel|AMD|Radeon|NVIDIA/i.test(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL))) intel();
+        } catch (e) {}
+      }
+    }
     else if (/Tizen|Web0S|webOS|SmartTV/i.test(ua)) { dl.href = '#devices'; label.textContent = 'Watch on this TV'; }
 
     // Latest version, from the same manifest the apps check.

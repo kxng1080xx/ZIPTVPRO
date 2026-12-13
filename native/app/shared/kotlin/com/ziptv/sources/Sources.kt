@@ -390,8 +390,6 @@ object Sources {
         // Stable sort keeps the core's host and format ordering inside each size group.
         return ranked.sortedWith(
             compareByDescending<SourceLink> { it.probeState >= 0 }
-                // ponytail: Reanime's flixcloud links failed on every device in Dec 2026 logs; last until they play again.
-                .thenBy { it.source.startsWith("Reanime") }
                 .thenByDescending { it.langTier(lang) }
                 // A stream this device can't decode smoothly (or shows in wrong colours) only plays when nothing else does.
                 .thenByDescending { caps.decodes(it.formats) }
