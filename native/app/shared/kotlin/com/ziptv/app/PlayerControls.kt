@@ -181,7 +181,7 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
         }
         ControlIcon(Icons.Rounded.Info, "Stream info", size, selected = pop == Pop.Info) { open(Pop.Info) }
         ControlIcon(if (model.player.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Volume", size,
-            Modifier.onGloballyPositioned { volX = it.positionInRoot().x }) { open(Pop.Volume) }
+            modifier = Modifier.onGloballyPositioned { volX = it.positionInRoot().x }) { open(Pop.Volume) }
         ControlIcon(Icons.Rounded.MoreHoriz, "More options", size, selected = pop == Pop.More) { open(Pop.More) }
         ControlIcon(Icons.Rounded.PictureInPictureAlt, "Picture in picture", size) {
             pop = Pop.None; onInteract()
