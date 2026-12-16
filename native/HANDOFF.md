@@ -117,7 +117,7 @@ fullscreen (PC window / Android immersive); single instance (PC); remove-all pla
 6. ~~Built-in VPN~~ SKIPPED (user decision, 2026-11-06).
 7. ~~Watch Together~~ DONE (user, 2026-11-08).
 8. ~~Chromecast~~ DONE in 10.0.2 (e1f1939: mDNS + CASTV2, live via proxied HLS).
-9. ~~Online subtitle search~~ SKIPPED (user, 2026-11-06).
+9. ~~Online subtitle search~~ DONE for 12.0 (user asked 2026-12-15): `OnlineSubs.kt`, Subtitles menu → ONLINE.
 10. ~~Muted trailer preview on poster dwell~~ SKIPPED (user, 2026-11-06).
 11. ~~Share tunnel~~ DONE in 10.1.0 (PC): Settings > Network > "Watch away from home" runs a
     cloudflared quick tunnel (desktopApp CloudflaredTunnel, binary downloaded to ~/.ziptv10/bin on

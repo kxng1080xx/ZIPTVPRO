@@ -9,6 +9,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.asComposeImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.ziptv.app.PlayerState
@@ -178,6 +180,10 @@ class VlcjPlayer : VideoPlayer {
 
     override var deinterlace = false
     override var upscale = false
+    override val anime4kSupported = true
+    override var anime4k by mutableStateOf(false) // state: the next frame drawn picks it up
+    /** Compiled once; null = this Skia can't compile it (the button still toggles, the picture stays plain). */
+    private val anime4kEffect by lazy { runCatching { org.jetbrains.skia.RuntimeEffect.makeForShader(com.ziptv.app.ANIME4K_SKSL) }.getOrNull() }
     override var audioLanguage = "en"
     override var volume: Int = 100
         set(v) { field = v.coerceIn(0, 100); active.mp.audio().setVolume(field) }
@@ -377,12 +383,32 @@ class VlcjPlayer : VideoPlayer {
                 com.ziptv.app.PictureSize.Fill -> maxOf(sx, sy).let { (img.width * it).toInt() to (img.height * it).toInt() }
                 com.ziptv.app.PictureSize.Stretch -> size.width.toInt() to size.height.toInt()
             }
-            drawImage(
+            val x = ((size.width - w) / 2).toInt(); val y = ((size.height - h) / 2).toInt()
+            val effect = if (anime4k) anime4kEffect else null
+            if (effect != null) drawIntoCanvas { drawAnime4k(it.nativeCanvas, effect, bmp, x, y, w, h) }
+            else drawImage(
                 img, srcOffset = IntOffset.Zero, srcSize = IntSize(img.width, img.height),
-                dstOffset = IntOffset(((size.width - w) / 2).toInt(), ((size.height - h) / 2).toInt()),
+                dstOffset = IntOffset(x, y),
                 dstSize = IntSize(w, h),
                 filterQuality = if (upscale) androidx.compose.ui.graphics.FilterQuality.High else androidx.compose.ui.graphics.FilterQuality.Low,
             )
         }
+    }
+
+    /** The frame scaled into (x, y, w, h) with Catmull-Rom (v9's bicubic pass), then [com.ziptv.app.ANIME4K_SKSL] over it. */
+    private fun drawAnime4k(canvas: org.jetbrains.skia.Canvas, effect: org.jetbrains.skia.RuntimeEffect, bmp: Bitmap, x: Int, y: Int, w: Int, h: Int) {
+        val (px, py) = com.ziptv.app.anime4kPx(bmp.width, bmp.height, w.toFloat(), h.toFloat(), com.ziptv.app.PictureSize.Stretch)
+        val local = org.jetbrains.skia.Matrix33.makeTranslate(x.toFloat(), y.toFloat()).makeConcat(org.jetbrains.skia.Matrix33.makeScale(px, py))
+        val image = org.jetbrains.skia.Image.makeFromBitmap(bmp)
+        val src = image.makeShader(org.jetbrains.skia.FilterTileMode.CLAMP, org.jetbrains.skia.FilterTileMode.CLAMP,
+            org.jetbrains.skia.SamplingMode.CATMULL_ROM, local)
+        val builder = org.jetbrains.skia.RuntimeShaderBuilder(effect)
+        builder.uniform("px", px, py)
+        builder.uniform("sharp", com.ziptv.app.ANIME4K_SHARP)
+        builder.child("image", src)
+        val shader = builder.makeShader()
+        val paint = org.jetbrains.skia.Paint().apply { this.shader = shader }
+        canvas.drawRect(org.jetbrains.skia.Rect.makeXYWH(x.toFloat(), y.toFloat(), w.toFloat(), h.toFloat()), paint)
+        paint.close(); shader.close(); builder.close(); src.close(); image.close()
     }
 }

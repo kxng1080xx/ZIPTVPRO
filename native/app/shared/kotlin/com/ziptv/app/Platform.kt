@@ -64,6 +64,12 @@ interface VideoPlayer {
     var deinterlace: Boolean
     /** Upscaler: sharpen filter (+ high-quality scaling on PC). Applies on the next play(). */
     var upscale: Boolean
+    /** This device can run [anime4k] (PC; Android 13+). */
+    val anime4kSupported: Boolean get() = false
+    /** v9's Anime4K line-art shader ([ANIME4K_SKSL]) over the picture. Applies at once. */
+    var anime4k: Boolean
+        get() = false
+        set(_) {}
     /** Applies at once. */
     var pictureSize: PictureSize
     /** Preferred audio language (ISO code, "en"): files with several audio tracks start on it. Next play(). */

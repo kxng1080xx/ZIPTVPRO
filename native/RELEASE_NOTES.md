@@ -1,3 +1,14 @@
+## ZIPTV Pro 12.0.0
+
+**New**
+- Online subtitles: Subtitles → Online lists subtitles from OpenSubtitles for the movie or episode playing, your language first and the ones made for the copy playing on top. Pick one and it comes on.
+- Player: the seek bar has its own line, with the buttons on the left under it. Audio, Subtitles, Upscaler, Anime4K and Cast are buttons in the bar when the screen has room (they stay in ⋯ on small screens).
+- Anime4K (from v9): crisper line art on anime and cartoons, in the player bar or Settings → Playback. PC, Mac and Android 13+ (not Fire TV yet).
+- With the Upscaler on, anything played from the Anime tab uses Anime4K instead (where Anime4K is available).
+
+**Fixes**
+- "Switching…", "Loading…" and "Retrying…" no longer sit behind the Play button: it steps aside while they show.
+
 ## ZIPTV Pro 11.11.0
 
 **New**

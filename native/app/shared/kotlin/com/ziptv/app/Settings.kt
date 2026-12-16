@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
@@ -364,10 +365,20 @@ private fun PlaybackSection(model: AppModel) {
         }
         Divider()
         val up = model.userVersion.let { model.user?.setting("upscale") == "1" }
-        SettingRow(Icons.Rounded.HighQuality, "Upscaler", "Sharper picture on SD and 720p channels. Uses more processing power",
+        SettingRow(Icons.Rounded.HighQuality, "Upscaler", if (model.player.anime4kSupported) "Sharper picture on SD and 720p; Anime4K on the Anime tab. Uses more processing power"
+            else "Sharper picture on SD and 720p channels. Uses more processing power",
             onClick = { model.toggleUpscale() }) {
             Switch(checked = up, onCheckedChange = null,
                 colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
+        }
+        if (model.player.anime4kSupported) {
+            Divider()
+            val a4k = model.userVersion.let { model.user?.setting("anime4k") == "1" }
+            SettingRow(Icons.Rounded.AutoAwesome, "Anime4K", "Crisper line art on anime and cartoons. Uses more processing power",
+                onClick = { model.toggleAnime4k() }) {
+                Switch(checked = a4k, onCheckedChange = null,
+                    colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
+            }
         }
         if (model.webTabs.isNotEmpty()) {
             Divider()

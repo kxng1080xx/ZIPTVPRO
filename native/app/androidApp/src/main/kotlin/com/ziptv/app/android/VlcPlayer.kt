@@ -95,6 +95,43 @@ class VlcPlayer(context: Context) : VideoPlayer {
 
     override var deinterlace = false
     override var upscale = false
+
+    /** Android 13+: a runtime shader (AGSL) on the video view. It can't touch a SurfaceView's picture, so while
+     *  Anime4K is on the video goes through a TextureView (no HDR passthrough then). Older Android (Fire TV today):
+     *  no Anime4K. ponytail: a GLES pass over libVLC's SurfaceTexture would bring it to API 24+, if Fire TV needs it. */
+    override val anime4kSupported = android.os.Build.VERSION.SDK_INT >= 33
+    private val anime4kState = androidx.compose.runtime.mutableStateOf(false)
+    override var anime4k: Boolean
+        get() = anime4kState.value
+        set(v) {
+            val on = v && anime4kSupported
+            if (on == anime4kState.value) return
+            anime4kState.value = on
+            // Main thread: re-attaching swaps the video view (SurfaceView <-> TextureView).
+            main.post {
+                layouts.lastOrNull()?.let(::attach)
+                if (!on && android.os.Build.VERSION.SDK_INT >= 31) layouts.forEach { it.setRenderEffect(null) }
+                anime4kKey = null
+            }
+        }
+    private var anime4kShader: android.graphics.RuntimeShader? = null
+    /** What the effect on the view was made for (view size, video size, picture size); null = none yet. */
+    private var anime4kKey: List<Any>? = null
+
+    /** Puts (or refreshes) the Anime4K effect on [v] for its size and the video's. Main thread. */
+    @androidx.annotation.RequiresApi(33)
+    private fun applyAnime4k(v: VLCVideoLayout) {
+        val (vw, vh) = videoSize() ?: return
+        if (v.width == 0 || v.height == 0) return
+        val key = listOf(v.width, v.height, vw, vh, pictureSize)
+        if (key == anime4kKey) return
+        val shader = anime4kShader ?: android.graphics.RuntimeShader(com.ziptv.app.ANIME4K_SKSL).also { anime4kShader = it }
+        val (px, py) = com.ziptv.app.anime4kPx(vw, vh, v.width.toFloat(), v.height.toFloat(), pictureSize)
+        shader.setFloatUniform("px", px, py)
+        shader.setFloatUniform("sharp", com.ziptv.app.ANIME4K_SHARP)
+        v.setRenderEffect(android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "image"))
+        anime4kKey = key
+    }
     override var audioLanguage = "en"
     private var lastVolume = 100
     override var volume: Int
@@ -294,7 +331,7 @@ class VlcPlayer(context: Context) : VideoPlayer {
             if (live) mp.setVideoTrackEnabled(false)
             mp.detachViews()
         }
-        mp.attachViews(v, null, false, false)
+        mp.attachViews(v, null, false, anime4kState.value) // last: TextureView (Anime4K) instead of SurfaceView
         if (live) v.postDelayed({ if (layouts.lastOrNull() === v) mp.setVideoTrackEnabled(true) }, 150)
     }
 
@@ -309,5 +346,9 @@ class VlcPlayer(context: Context) : VideoPlayer {
             },
             modifier = modifier,
         )
+        // Anime4K: (re)fit the effect once the video's size is known and whenever the view or picture size changes.
+        if (anime4kState.value && android.os.Build.VERSION.SDK_INT >= 33) androidx.compose.runtime.LaunchedEffect(Unit) {
+            while (true) { layouts.lastOrNull()?.let(::applyAnime4k); kotlinx.coroutines.delay(500) }
+        }
     }
 }

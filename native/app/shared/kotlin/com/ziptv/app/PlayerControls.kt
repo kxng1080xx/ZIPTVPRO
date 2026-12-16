@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -79,10 +80,13 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private enum class Pop { None, More, Tracks, Sleep, Volume, Cast, Sources, Info }
+private enum class Pop { None, More, Audio, Subs, Sleep, Volume, Cast, Sources, Info }
 
 /** "4K", "1080p"…; null when the source didn't say. */
 private fun heightLabel(h: Int) = when { h >= 2160 -> "4K"; h > 0 -> "${h}p"; else -> null }
@@ -94,22 +98,48 @@ private fun tierLabel(t: Int) = when (t) { 2160 -> "2160p · 4K"; 0 -> "Other"; 
 
 /**
  * v9's player control row + its popovers, shared by fullscreen and the Live
- * preview: NOW/NEXT on the left; Go Live, Volume, More (⋯) and Fullscreen on the
- * right. The More menu holds the secondary controls with labels. Call inside the
- * player's Box. [onActive] reports when a popover is open (keeps controls up).
+ * preview: the seek bar on its own line above with the buttons on the left under it
+ * (movies, episodes, catch-up); live: NOW/NEXT on the left, the buttons on the right. Audio, Subtitles, Upscaler, Anime4K and
+ * Cast sit in the row when it has room, else in the More (⋯) menu with the rest of the
+ * secondary controls. Call inside the player's Box. [onActive] reports when a popover is
+ * open (keeps controls up).
  */
 @Composable
 fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean, onActive: (Boolean) -> Unit = {}, onInteract: () -> Unit = {},
                            scrub: SeekScrub = remember { SeekScrub() }, seekFocus: androidx.compose.ui.focus.FocusRequester? = null) {
+    // Where the chrome and its Volume button are on screen: the volume slider opens right above the button.
+    var boxX by remember { mutableFloatStateOf(0f) }
+    var volX by remember { mutableFloatStateOf(0f) }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.matchParentSize()
+        .onGloballyPositioned { boxX = it.positionInRoot().x }) {
     var pop by remember { mutableStateOf(Pop.None) }
     val wide = LocalWide.current
     LaunchedEffect(pop) { onActive(pop != Pop.None) }
     val size = if (inFullscreen) 48.dp else 38.dp
+    val sidePad = if (inFullscreen) 24.dp else 10.dp
     fun open(p: Pop) { pop = if (pop == p) Pop.None else p; onInteract() }
+    val upscaleOn = model.userVersion.let { model.upscaleSetting }
+    val anime4kOn = model.userVersion.let { model.anime4kSetting }
+    // Anime tab: the Upscaler runs as Anime4K.
+    val upscaleLabel = when { !upscaleOn -> "Upscaler"; model.upscaleAsAnime4k -> "Upscaler · Anime4K"; else -> "Upscaler · On" }
+    val a4k = model.player.anime4kSupported
+    // Room for the extra buttons: every button (+ its gap) and the NOW/NEXT card on live; else they stay in More.
+    val buttons = 6 + (if (item.live || item.kind == PlayKind.Catchup) 1 else 0) + (if (item.source != null) 1 else 0)
+    val extras = 4 + (if (a4k) 1 else 0)
+    val roomy = maxWidth >= (size + 10.dp) * (buttons + extras) + sidePad * 2 + (if (item.live) 260.dp else 0.dp)
+    // Movies/episodes/catch-up: the buttons sit on the left under the seek bar (live keeps NOW/NEXT left, buttons right).
+    val left = item.seekable
+    // The seek line's height: popovers open above it.
+    val seekH = if (item.seekable) 34.dp else 0.dp // 10 top padding + the 24 slider
 
-    Row(
+    Column(
         Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))),
+    ) {
+        // Movies/episodes/catch-up: the seek bar gets the whole width, on its own line above the buttons.
+        if (item.seekable) SeekInline(model, item, Modifier.fillMaxWidth().padding(start = sidePad, end = sidePad, top = 10.dp), onInteract, scrub, seekFocus)
+    Row(
+        Modifier.fillMaxWidth()
             // NNL box (live): flush with the left and bottom edges, solid behind the programmes,
             // fading out to clear before the buttons on the right.
             .drawBehind {
@@ -118,21 +148,27 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
                 drawRect(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.6f), 0.7f to Color.Black.copy(alpha = 0.6f),
                     1f to Color.Transparent, startX = 0f, endX = end))
             }
-            .padding(horizontal = if (inFullscreen) 24.dp else 10.dp, vertical = if (inFullscreen) 14.dp else 6.dp),
+            .padding(horizontal = sidePad, vertical = if (inFullscreen) 14.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Phone page player: no room for NOW/NEXT next to the buttons (the guide is a tap away).
-        when {
-            item.seekable -> SeekInline(model, item, Modifier.weight(1f), onInteract, scrub, seekFocus) // VOD/catch-up: slim seek in the bar
-            // Landscape phone: the NOW card sits right under the video, and the bar is too narrow for both.
-            item.live && (inFullscreen || (LocalWide.current && !LocalShort.current)) -> NowNext(model, item, Modifier.weight(1f), compact = !inFullscreen)
-            else -> Spacer(Modifier.weight(1f))
-        }
+        // Landscape phone: the NOW card sits right under the video, and the bar is too narrow for both.
+        if (item.live && (inFullscreen || (LocalWide.current && !LocalShort.current))) NowNext(model, item, Modifier.weight(1f), compact = !inFullscreen)
+        else if (!left) Spacer(Modifier.weight(1f))
         if (item.live || item.kind == PlayKind.Catchup) {
             ControlIcon(Icons.Rounded.Sensors, if (item.live) "Go to live" else "Back to live", size) { model.goLive(); onInteract() }
         }
+        if (roomy) {
+            ControlIcon(Icons.Rounded.Translate, "Audio track", size, selected = pop == Pop.Audio) { open(Pop.Audio) }
+            ControlIcon(Icons.Rounded.Subtitles, "Subtitles", size, selected = pop == Pop.Subs) { open(Pop.Subs) }
+        }
         ControlIcon(Icons.Rounded.AspectRatio, "Picture size: ${model.player.pictureSize.name}", size) { model.nextPictureSize(); onInteract() }
+        if (roomy) {
+            ControlIcon(Icons.Rounded.HighQuality, upscaleLabel, size, selected = upscaleOn) { model.toggleUpscale(); onInteract() }
+            if (a4k) ControlIcon(Icons.Rounded.AutoAwesome, if (anime4kOn) "Anime4K · On" else "Anime4K", size, selected = anime4kOn) { model.toggleAnime4k(); onInteract() }
+            ControlIcon(Icons.Rounded.Cast, "Cast to TV", size, selected = pop == Pop.Cast) { open(Pop.Cast) }
+        }
         if (item.source != null) {
             // The Sources button shows the quality playing (4K / FHD / HD / SD, HDR under it when the source's release
             // says HDR10 / HDR10+ / Dolby Vision / HLG); the cloud until the picture size is known.
@@ -144,7 +180,8 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
             ControlIcon(Icons.Rounded.Cloud, if (tier != null) "Sources · ${tier.replace('\n', ' ')}" else "Sources", size, selected = pop == Pop.Sources, badge = tier) { open(Pop.Sources) }
         }
         ControlIcon(Icons.Rounded.Info, "Stream info", size, selected = pop == Pop.Info) { open(Pop.Info) }
-        ControlIcon(if (model.player.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Volume", size) { open(Pop.Volume) }
+        ControlIcon(if (model.player.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Volume", size,
+            Modifier.onGloballyPositioned { volX = it.positionInRoot().x }) { open(Pop.Volume) }
         ControlIcon(Icons.Rounded.MoreHoriz, "More options", size, selected = pop == Pop.More) { open(Pop.More) }
         ControlIcon(Icons.Rounded.PictureInPictureAlt, "Picture in picture", size) {
             pop = Pop.None; onInteract()
@@ -155,8 +192,11 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
         ControlIcon(if (inFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
             if (inFullscreen) "Exit fullscreen" else "Fullscreen", size) { model.fullscreen = !inFullscreen; onInteract() }
     }
+    }
 
-    val popMod = Modifier.align(Alignment.BottomEnd).padding(end = if (inFullscreen) 24.dp else 10.dp, bottom = size + if (inFullscreen) 36.dp else 18.dp)
+    // Menus open above the buttons, on the side they're on.
+    val popMod = Modifier.align(if (left) Alignment.BottomStart else Alignment.BottomEnd)
+        .padding(start = if (left) sidePad else 0.dp, end = if (left) 0.dp else sidePad, bottom = size + seekH + if (inFullscreen) 36.dp else 18.dp)
     // Phone page player is too short for a popover: menus come up as a bottom sheet instead.
     val sheet = !inFullscreen && !wide
     // Sources: which quality's links are open (null = the quality list).
@@ -168,8 +208,10 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
     model.platform.BackHandler(enabled = pop != Pop.None) { dismiss() }
     when (pop) {
         Pop.More -> Menu {
-            MenuItem(Icons.Rounded.Translate, "Audio track") { pop = Pop.Tracks }
-            MenuItem(Icons.Rounded.Subtitles, "Subtitles") { pop = Pop.Tracks }
+            if (!roomy) {
+                MenuItem(Icons.Rounded.Translate, "Audio track") { pop = Pop.Audio }
+                MenuItem(Icons.Rounded.Subtitles, "Subtitles") { pop = Pop.Subs }
+            }
             if (item.live) {
                 val recording = model.liveRecordings.let { model.recordingOf(item.streamId) } != null
                 if (recording) MenuItem(Icons.Rounded.Stop, "Stop recording", tint = Z.live) { model.stopRecording(item.streamId); pop = Pop.None }
@@ -178,37 +220,57 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
             if ((item.kind == PlayKind.Movie || item.kind == PlayKind.Episode) && !model.watch.active) {
                 MenuItem(Icons.Rounded.Groups, "Watch together") { model.watch.host(); pop = Pop.None }
             }
-            MenuItem(Icons.Rounded.Cast, "Cast to TV") { pop = Pop.Cast }
+            if (!roomy) MenuItem(Icons.Rounded.Cast, "Cast to TV") { pop = Pop.Cast }
             MenuItem(Icons.Rounded.Bolt, if (model.player.deinterlace) "Deinterlace (60fps) · On" else "Deinterlace (60fps)") {
                 model.toggleDeinterlace(); pop = Pop.None
             }
-            MenuItem(Icons.Rounded.HighQuality, if (model.player.upscale) "Upscaler · On" else "Upscaler") {
-                model.toggleUpscale(); pop = Pop.None
+            if (!roomy) {
+                MenuItem(Icons.Rounded.HighQuality, upscaleLabel) {
+                    model.toggleUpscale(); pop = Pop.None
+                }
+                if (a4k) MenuItem(Icons.Rounded.AutoAwesome, if (anime4kOn) "Anime4K · On" else "Anime4K") {
+                    model.toggleAnime4k(); pop = Pop.None
+                }
             }
             MenuItem(Icons.Rounded.Bedtime, model.sleepAt?.let { "Sleep timer · ${((it - System.currentTimeMillis()) / 60_000).coerceAtLeast(0)} min" }
                 ?: "Sleep timer") { pop = Pop.Sleep }
             MenuItem(Icons.Rounded.Stop, "Stop") { pop = Pop.None; model.stop() }
         }
-        Pop.Tracks -> Menu {
-            LaunchedEffect(item) { model.findSources() } // the anime audio choices come from the links found
-            val audio = remember { model.player.audioTracks() }
-            val subs = remember { model.player.subtitleTracks() }
-            val onAudio = remember { model.player.audioTrack() }
-            val onSub = remember { model.player.subtitleTrack() }
-            val choices = model.sourceOptions.let { model.audioChoices() }
-            @Composable fun Choice(label: String, on: Boolean, pick: () -> Unit) =
-                MenuItem(if (on) Icons.Rounded.Check else null, label, tint = if (on) Z.focus else Z.text) { pick(); pop = Pop.None }
-            MenuItem(Icons.Rounded.ArrowBack, "Back") { pop = Pop.More }
-            Label("AUDIO")
-            // Anime: Japanese (Sub) / English (Dub)… each is another source, picked up at the same moment.
-            choices.forEach { (label, l) -> Choice(label, l == model.link) { if (l != model.link) model.selectAnimeAudio(l) } }
-            if (choices.isEmpty() || audio.size > 1) {
-                if (audio.size <= 1 && choices.isEmpty()) Text("Only one track", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                else audio.forEach { t -> Choice(t.name, t.id == onAudio) { model.player.selectAudio(t.id) } }
+        Pop.Audio, Pop.Subs -> Menu {
+            @Composable fun Choice(label: String, on: Boolean, detail: String = "", pick: () -> Unit) =
+                MenuItem(if (on) Icons.Rounded.Check else null, label, tint = if (on) Z.focus else Z.text, detail = detail) { pick(); pop = Pop.None }
+            // Back to More only when that's where it was opened from (no room for the button in the row).
+            if (!roomy) MenuItem(Icons.Rounded.ArrowBack, "Back") { pop = Pop.More }
+            if (pop == Pop.Audio) {
+                LaunchedEffect(item) { model.findSources() } // the anime audio choices come from the links found
+                val audio = remember { model.player.audioTracks() }
+                val onAudio = remember { model.player.audioTrack() }
+                val choices = model.sourceOptions.let { model.audioChoices() }
+                Label("AUDIO")
+                // Anime: Japanese (Sub) / English (Dub)… each is another source, picked up at the same moment.
+                choices.forEach { (label, l) -> Choice(label, l == model.link) { if (l != model.link) model.selectAnimeAudio(l) } }
+                if (choices.isEmpty() || audio.size > 1) {
+                    if (audio.size <= 1 && choices.isEmpty()) Text("Only one track", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                    else audio.forEach { t -> Choice(t.name, t.id == onAudio) { model.player.selectAudio(t.id) } }
+                }
+            } else {
+                val subs = remember { model.player.subtitleTracks() }
+                val onSub = remember { model.player.subtitleTrack() }
+                Label("SUBTITLES")
+                Choice("Off", onSub < 0) { model.player.selectSubtitle(-1); model.onlineSubOn = null }
+                subs.filter { it.id >= 0 }.forEach { t -> Choice(t.name, t.id == onSub && model.onlineSubOn == null) { model.player.selectSubtitle(t.id); model.onlineSubOn = null } }
+                // Movies and episodes: subtitles found online (OpenSubtitles), the viewer's language first.
+                if (item.source != null) {
+                    LaunchedEffect(item) { model.findOnlineSubs() }
+                    Label("ONLINE")
+                    val online = model.onlineSubs
+                    when {
+                        online == null -> Text("Searching…", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                        online.isEmpty() -> Text("None found", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                        else -> online.forEach { s -> Choice(s.label, s.url == model.onlineSubOn, detail = s.release) { model.useOnlineSub(s) } }
+                    }
+                }
             }
-            Label("SUBTITLES")
-            Choice("Off", onSub < 0) { model.player.selectSubtitle(-1) }
-            subs.filter { it.id >= 0 }.forEach { t -> Choice(t.name, t.id == onSub) { model.player.selectSubtitle(t.id) } }
         }
         Pop.Cast -> Menu { CastPicker(model, item) { pop = Pop.None } }
         // Unified source pool: Auto (adaptive) on top, followed by every ranked source (provider + scrapers).
@@ -302,8 +364,6 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
             }
         } else {
             // v9: a narrow vertical slider directly above the speaker icon; drag up = louder.
-            val sidePad = if (inFullscreen) 24.dp else 10.dp
-            val endPad = sidePad + size * 3 + 30.dp + (size - 52.dp) / 2  // over the Volume button (FS, PiP, More to its right)
             var v by remember { mutableFloatStateOf(model.player.volume / 100f) }
             // D-pad / arrows: the panel takes focus when it opens; Up/Down = louder/quieter, OK = mute,
             // Left/Right/Back = close. (The slider is rotated, so its own arrow keys would go sideways.)
@@ -311,7 +371,10 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
             LaunchedEffect(Unit) { runCatching { volFocus.requestFocus() } }
             fun nudge(by: Float) { v = (v + by).coerceIn(0f, 1f); model.player.volume = (v * 100).toInt(); model.player.muted = false; onInteract() }
             Column(
-                Modifier.align(Alignment.BottomEnd).padding(end = endPad.coerceAtLeast(0.dp), bottom = size + if (inFullscreen) 36.dp else 18.dp)
+                // Centred over the Volume button, wherever the row put it.
+                Modifier.align(Alignment.BottomStart)
+                    .offset { androidx.compose.ui.unit.IntOffset((volX - boxX + (size.toPx() - 52.dp.toPx()) / 2).toInt().coerceAtLeast(0), 0) }
+                    .padding(bottom = size + seekH + if (inFullscreen) 36.dp else 18.dp)
                     .focusRequester(volFocus)
                     .onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -339,6 +402,7 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
         }
         Pop.None -> {}
     }
+}
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -411,12 +475,13 @@ internal fun qualityTier(size: Pair<Int, Int>?): String? {
 }
 
 @Composable
-private fun ControlIcon(icon: ImageVector, label: String, size: Dp, selected: Boolean = false, badge: String? = null, onClick: () -> Unit) {
+private fun ControlIcon(icon: ImageVector, label: String, size: Dp, selected: Boolean = false, badge: String? = null,
+                        modifier: Modifier = Modifier, onClick: () -> Unit) {
     val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
     var focused by remember { mutableStateOf(false) }
     Box(
-        Modifier.size(size).onFocusChanged { focused = it.isFocused }.focusRing(RoundedCornerShape(10.dp), lift = 1.06f).clip(RoundedCornerShape(10.dp))
+        modifier.size(size).onFocusChanged { focused = it.isFocused }.focusRing(RoundedCornerShape(10.dp), lift = 1.06f).clip(RoundedCornerShape(10.dp))
             .background(if (selected) Color.White.copy(alpha = 0.18f) else Color.Transparent)
             .hoverable(source).clickable(source, androidx.compose.material3.ripple(), onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -528,7 +593,8 @@ private fun SeekInline(model: AppModel, item: Playable, modifier: Modifier, poke
                             true
                         }
                         Key.DirectionUp -> { if (down) focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Up); true }
-                        Key.DirectionDown -> true
+                        // The buttons are below the bar now.
+                        Key.DirectionDown -> { if (down) focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down); true }
                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                             if (down) { if (scrub.target != null) { pos = scrub.target!!; scrub.commit(model) } else model.player.togglePause(); poke() }
                             true

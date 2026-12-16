@@ -314,10 +314,8 @@ private fun ChannelPanel(model: AppModel, item: Playable, modifier: Modifier, po
 fun BoxScope.PlayerStatus(model: AppModel, compact: Boolean = false) {
     val state by model.player.state.collectAsState()
     val err = model.playError
-    val waiting = state is PlayerState.Buffering || state == PlayerState.Idle || state is PlayerState.Failed ||
-        (state == PlayerState.Ended && model.nowPlaying?.live == true)
     val finding = model.finding
-    if (err == null && !waiting && finding == null) return
+    if (!statusShown(model, state)) return
     Column(Modifier.align(Alignment.Center).padding(12.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.6f))
         .padding(horizontal = if (compact) 12.dp else 22.dp, vertical = if (compact) 10.dp else 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
@@ -336,6 +334,11 @@ fun BoxScope.PlayerStatus(model: AppModel, compact: Boolean = false) {
         }
     }
 }
+
+/** [PlayerStatus] has its box up in the middle of the player (loading, retrying, "Switching…", an error). */
+internal fun statusShown(model: AppModel, state: PlayerState) =
+    model.playError != null || model.finding != null || state is PlayerState.Buffering || state == PlayerState.Idle ||
+        state is PlayerState.Failed || (state == PlayerState.Ended && model.nowPlaying?.live == true)
 
 /** v9's NOW / NEXT for the live channel, laid out inline with the player buttons. */
 @Composable
@@ -378,15 +381,17 @@ private fun GuideCell(tag: String, p: com.ziptv.core.Programme, accent: Color, m
 
 @Composable
 private fun CenterControls(model: AppModel, item: Playable, state: PlayerState, primary: FocusRequester, modifier: Modifier, poke: () -> Unit) {
-    // [primary] = where the TV remote lands: Play/Pause, or the first button while it's hidden for loading.
-    val loading = state is PlayerState.Buffering || state == PlayerState.Idle
+    // [primary] = where the TV remote lands: Play/Pause, or the first button while it's hidden.
+    // Hidden whenever the status box sits in the middle ("Loading…", "Switching…", retrying): it went behind the button.
+    val loading = statusShown(model, state)
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
         if (item.live) RoundButton(Icons.Rounded.KeyboardArrowUp, "Previous channel",
             modifier = if (loading) Modifier.focusRequester(primary) else Modifier) { model.zap(-1); poke() }
         if (item.seekable) RoundButton(Icons.Rounded.Replay10, "Back 10 seconds",
             modifier = if (loading && !item.live) Modifier.focusRequester(primary) else Modifier) { model.player.seekTo(model.player.positionMs() - 10_000); poke() }
-        // While loading, the spinner sits where this button is: leave the slot empty (side buttons stay put).
-        if (loading) Spacer(Modifier.size(76.dp))
+        // While the status box is up it sits where this button is: leave the slot empty, wide enough that the side
+        // buttons clear the box ("Finding best quality…" is ~210 dp wide).
+        if (loading) Spacer(Modifier.size(width = 240.dp, height = 76.dp))
         else RoundButton(
             if (state == PlayerState.Paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
             if (state == PlayerState.Paused) "Play" else "Pause", big = true, modifier = Modifier.focusRequester(primary),

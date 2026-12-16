@@ -470,7 +470,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             return
         }
         player.deinterlace = user?.setting("deinterlace") == "1"
-        player.upscale = user?.setting("upscale") == "1"
+        applyPicture()
         player.pictureSize = PictureSize.entries.firstOrNull { it.name == user?.setting("picture") } ?: PictureSize.Fit
         player.audioLanguage = audioLanguage
         liveCategoryState.value = user?.setting("live_cat") ?: CAT_ALL
@@ -690,6 +690,9 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         retry = 0; playError = null; link = null; finding = null; sourceOptions = null
         autoQuality = true; switching = false; lastLeftMs = Long.MAX_VALUE
         deadUrls.clear(); throttledUntil.clear(); incompatibleUpgradeUrls.clear()
+        // ponytail: "anime" = started from the Anime tab (owner's rule); anime opened from Home/Search plays plain.
+        playingAnime = tab == Tab.Anime
+        applyPicture()
         loadSegments(item)
         val session = if (item.source != null) prepareLineup(item) else null
         playbackLineup = session
@@ -715,6 +718,36 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             }
             if (nowPlaying === item) segments = found
         }
+    }
+
+    /** Subtitles found online for what's playing, ranked for the Subtitles menu; null = looking. */
+    var onlineSubs by mutableStateOf<List<OnlineSub>?>(null); private set
+    /** The online subtitle turned on (url), so the menu can tick it. */
+    var onlineSubOn by mutableStateOf<String?>(null)
+    private var onlineSubsFor: Playable? = null
+
+    /** Looks once per title, when the Subtitles menu opens (not at every play: most people never need it). */
+    fun findOnlineSubs() {
+        val item = nowPlaying ?: return
+        if (onlineSubsFor === item) return
+        onlineSubsFor = item; onlineSubOn = null
+        val q = item.source ?: run { onlineSubs = emptyList(); return }
+        onlineSubs = null
+        scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                runCatching {
+                    val imdb = q.imdb ?: Extras.imdbByTitle(q.title, q.year, q.series) ?: return@runCatching emptyList()
+                    OnlineSubs.find(imdb, q.season.takeIf { q.series }, q.episode.takeIf { q.series })
+                }.getOrDefault(emptyList())
+            }
+            if (nowPlaying === item) onlineSubs = OnlineSubs.ranked(found, audioLanguage, link?.release)
+        }
+    }
+
+    /** Adds an online subtitle to what's playing and turns it on ("sub.srt" tells VLC what it is). */
+    fun useOnlineSub(s: OnlineSub) {
+        player.addSubtitle(viaProxy(s.url, emptyMap(), "sub.srt"), select = true)
+        onlineSubOn = s.url
     }
 
     /** "Skip intro" / "Skip recap": jump to where it ends. */
@@ -1736,14 +1769,41 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         error = if (on) "Deinterlace on (smooth 60fps)" else "Deinterlace off"
     }
 
-    /** Upscaler, remembered per playlist; restarts the current stream so it takes effect now. */
+    /** The Upscaler / Anime4K switches (Settings, player), remembered per playlist. */
+    val upscaleSetting get() = user?.setting("upscale") == "1"
+    val anime4kSetting get() = user?.setting("anime4k") == "1"
+    /** What's playing came from the Anime tab: there the Upscaler means Anime4K. */
+    var playingAnime by mutableStateOf(false); private set
+    /** The Upscaler is on and runs as Anime4K for what's playing (where the device can run it). */
+    val upscaleAsAnime4k get() = upscaleSetting && playingAnime && player.anime4kSupported
+
+    /** Sets the player from the switches: on anime the Upscaler is Anime4K instead of VLC's sharpen filter. */
+    private fun applyPicture() {
+        player.upscale = upscaleSetting && !upscaleAsAnime4k
+        player.anime4k = anime4kSetting || upscaleAsAnime4k
+    }
+
+    /** Upscaler; restarts the current stream so VLC's filter takes effect now. */
     fun toggleUpscale() {
-        val on = !player.upscale
-        player.upscale = on
+        val on = !upscaleSetting
         user?.setSetting("upscale", if (on) "1" else null)
+        applyPicture()
         userVersion++
         nowPlaying?.let { item -> val full = fullscreen; nowPlaying = null; play(item, full) }
-        error = if (on) "Upscaler on (sharper picture)" else "Upscaler off"
+        error = when {
+            !on -> "Upscaler off"
+            upscaleAsAnime4k -> "Upscaler on (Anime4K for anime)"
+            else -> "Upscaler on (sharper picture)"
+        }
+    }
+
+    /** Anime4K (v9's line-art shader) on everything; a shader over the picture, so no restart. */
+    fun toggleAnime4k() {
+        val on = !anime4kSetting
+        user?.setSetting("anime4k", if (on) "1" else null)
+        applyPicture()
+        userVersion++
+        error = if (on) "Anime4K on (crisper line art)" else "Anime4K off"
     }
 
     /** Settings > Playback > Audio language (ISO code); English unless changed. Sources in it play first. */

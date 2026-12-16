@@ -54,8 +54,8 @@ Legend: ✅ done · 🟡 partial · ⬜ not started
 | Channel up/down zapping | ✅ | |
 | VOD seek bar, ±10s, resume | ✅ | |
 | Audio track / subtitle selection | ✅ | |
-| Online subtitle search | ➖ skipped | user decision |
-| Deinterlace, upscaler | 🟡 | deinterlace (VLC yadif2x) done; upscaler not in VLC | |
+| Online subtitle search | ✅ | 12.0: OpenSubtitles via Stremio's keyless add-on (`OnlineSubs.kt`) |
+| Deinterlace, upscaler, Anime4K | 🟡 | deinterlace (VLC yadif2x); upscaler = VLC sharpen; Anime4K = v9 shader as SkSL/AGSL (`Anime4k.kt`): PC/Mac + Android 13+, not Fire TV (API < 33) | |
 | Picture-in-picture | 🟡 | Android; desktop has no OS PiP |
 | Chromecast + DLNA casting | ✅ | 10.0.2: mDNS + CASTV2 (live via proxied HLS); DLNA with v9's Samsung fixes. Not device-tested |
 | Recording (DVR) + recordings list | ✅ | Rust Recorder; More menu, long-press guide rows, Home row | |
