@@ -1,3 +1,8 @@
+## ZIPTV Pro 12.0.2
+
+**Changes**
+- Mac: Update now downloads and installs the update inside the app, then reopens it. No more dragging to Applications, and macOS no longer blocks the updated app with "Not Opened". (This update itself still installs the old way.)
+
 ## ZIPTV Pro 12.0.1
 
 **New**

@@ -73,13 +73,14 @@ class DesktopPlatform : Platform {
         runCatching { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.any { it.displayMode.width >= 3840 } }.getOrDefault(false)
     }
 
-    // Auto-update: download the installer here, then close, install with just a progress bar
-    // (per-user MSI: no admin prompt) and reopen. Installed Windows app only; Mac opens the .dmg download.
-    override val inAppUpdate = isWindows && System.getProperty("jpackage.app-path") != null
+    // Auto-update: download the installer here, then close, install and reopen. Installed app only.
+    // Windows: per-user MSI with just a progress bar (no admin prompt). Mac: our own download carries no quarantine
+    // flag (only browsers add it), so the updated app opens without Gatekeeper's "Not Opened" (it's ad-hoc signed).
+    override val inAppUpdate = System.getProperty("jpackage.app-path") != null
     override fun downloadAndInstall(url: String, progress: (Float) -> Unit): String? = runCatching {
         val app = System.getProperty("jpackage.app-path") ?: return "Updates install from the installed app"
         val dir = File(System.getProperty("java.io.tmpdir"), "ziptv-update").apply { mkdirs() }
-        val exe = File(dir, "ZIPTV-Pro-setup.exe")
+        val exe = File(dir, if (isWindows) "ZIPTV-Pro-setup.exe" else "ZIPTV-Pro.dmg")
         val c = java.net.URI(url).toURL().openConnection().apply { connectTimeout = 15_000; readTimeout = 30_000 }
         val total = c.contentLengthLong
         c.getInputStream().use { inp ->
@@ -93,11 +94,29 @@ class DesktopPlatform : Platform {
             }
         }
         if (total > 0 && exe.length() != total) return "The download was cut off. Try again"
+        val pid = ProcessHandle.current().pid()
+        if (!isWindows) {
+            // app-path = …/ZIPTV Pro.app/Contents/MacOS/ZIPTV Pro. Files are synced into the existing bundle (owned by
+            // the user), so no write access to /Applications itself is needed. A failed mount/copy reopens the old app.
+            val bundle = File(app).parentFile.parentFile.parentFile.path
+            if ("/AppTranslocation/" in bundle) return "Move ZIPTV Pro to Applications first, then update"
+            val script = File(dir, "update.sh")
+            script.writeText("while kill -0 $pid 2>/dev/null; do sleep 0.5; done\n" +
+                "mnt=\$(mktemp -d)\n" +
+                "hdiutil attach -nobrowse -readonly -mountpoint \"\$mnt\" \"${exe.path}\" &&\n" +
+                "  rsync -a --delete \"\$mnt/ZIPTV Pro.app/\" \"$bundle/\"\n" +
+                "hdiutil detach \"\$mnt\"\n" +
+                "xattr -dr com.apple.quarantine \"$bundle\"\n" +
+                "open \"$bundle\"\n")
+            ProcessBuilder("/bin/sh", script.path).redirectErrorStream(true)
+                .redirectOutput(File(dir, "update.log")).start()
+            quitApp.value = true
+            return null
+        }
         // Waits for us to exit (files in use), installs (/passive: progress bar, no clicks), reopens the app.
         val script = File(dir, "update.cmd")
         // Waits for this process to be gone, not a fixed delay: releasing the player can take seconds, and an
         // installer started while our files are still in use fails.
-        val pid = ProcessHandle.current().pid()
         script.writeText("@echo off\r\n:wait\r\ntasklist /FI \"PID eq $pid\" /NH | %SystemRoot%\\System32\\find.exe /I \".exe\" >nul\r\n" +
             "if not errorlevel 1 (ping -n 2 127.0.0.1 >nul & goto wait)\r\n" +
             "start \"\" /wait \"${exe.path}\" /passive\r\nstart \"\" \"$app\"\r\nexit\r\n") // `start x.cmd` runs it under cmd /k: without exit the window stays open
