@@ -96,12 +96,12 @@ jobs:
           KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
           TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
         run: |
-          mkdir -p ~/.gradle
+          gu="${GRADLE_USER_HOME:-$HOME/.gradle}"; mkdir -p "$gu" # setup-gradle may move Gradle's home
           [ -n "$KEYSTORE" ] || { echo "ANDROID_DEBUG_KEYSTORE secret missing"; exit 1; }
           echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/v9.keystore"
           [ -n "$TMDB_TOKEN" ] && echo "TMDB_TOKEN=$TMDB_TOKEN" > .env || true
           # native/app/gradle.properties pins a Windows JDK path; the user-level file wins.
-          echo "org.gradle.java.home=$JAVA_HOME" >> ~/.gradle/gradle.properties
+          echo "org.gradle.java.home=$JAVA_HOME" >> "$gu/gradle.properties"
       - name: APK
         working-directory: native/app
         run: |
@@ -146,8 +146,9 @@ jobs:
           TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
         run: |
           [ -n "$TMDB_TOKEN" ] && echo "TMDB_TOKEN=$TMDB_TOKEN" > .env || true
-          mkdir -p ~/.gradle
-          echo "org.gradle.java.home=$(cygpath -m "$JAVA_HOME")" >> ~/.gradle/gradle.properties
+          # setup-gradle moves Gradle's home to D:\a\.gradle on Windows: the override must go there, not ~/.gradle.
+          gu="$(cygpath -u "${GRADLE_USER_HOME:-$HOME/.gradle}")"; mkdir -p "$gu"
+          echo "org.gradle.java.home=$(cygpath -m "$JAVA_HOME")" >> "$gu/gradle.properties"
       - name: VLC to bundle (a trimmed copy goes into the installer)
         run: choco install vlc -y --no-progress
       - name: EXE installer
@@ -196,8 +197,8 @@ jobs:
           TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
         run: |
           [ -n "$TMDB_TOKEN" ] && echo "TMDB_TOKEN=$TMDB_TOKEN" > .env || true
-          mkdir -p ~/.gradle
-          echo "org.gradle.java.home=$JAVA_HOME" >> ~/.gradle/gradle.properties
+          gu="${GRADLE_USER_HOME:-$HOME/.gradle}"; mkdir -p "$gu" # setup-gradle may move Gradle's home
+          echo "org.gradle.java.home=$JAVA_HOME" >> "$gu/gradle.properties"
           # build/icon.png is 256 px: the iconset stops there.
           mkdir icon.iconset
           for s in 16 32 128 256; do sips -z $s $s build/icon.png --out icon.iconset/icon_${s}x${s}.png >/dev/null; done
