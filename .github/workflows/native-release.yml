@@ -1,6 +1,6 @@
 name: v10 Release (optimized APK + EXE + DMG, published)
 
-# Manual trigger. Builds the Rust core with full release optimization (LTO, 1 codegen unit)
+# Runs when a push to main changes native/app/gradle.properties (the version bump), or by hand. Builds the Rust core with full release optimization (LTO, 1 codegen unit)
 # for 3 Android ABIs (no 32-bit x86), Windows and macOS (Apple Silicon + Intel) on GitHub's runners, packages the APK, the
 # Windows .exe installer and the two unsigned Mac .dmgs, and
 # publishes release v<ziptv.version> (from native/app/gradle.properties).
@@ -12,6 +12,12 @@ name: v10 Release (optimized APK + EXE + DMG, published)
 #   TMDB_TOKEN              TMDB read token (artwork, cast, trailers)
 on:
   workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths: [native/app/gradle.properties]
+
+# One release at a time: a second version bump waits for the first to publish.
+concurrency: { group: native-release, cancel-in-progress: false }
 
 permissions:
   contents: write
@@ -20,9 +26,30 @@ env:
   NDK_VERSION: 27.2.12479018
 
 jobs:
+  # Stops the run before any build when release v<ziptv.version> already exists (gradle.properties changed without a
+  # version bump, or the same version run again): the publish step would only fail after all the builds.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      new: ${{ steps.check.outputs.new }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: native/app/gradle.properties, sparse-checkout-cone-mode: false }
+      - id: check
+        run: |
+          v=$(grep '^ziptv.version=' native/app/gradle.properties | cut -d= -f2 | tr -d '[:space:]')
+          if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then
+            echo "::notice::v$v is already released: nothing to build (bump ziptv.version to release)"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
   # Rust tests + "are the committed Kotlin bindings current?" in a debug build, beside the release builds: no LTO,
   # and not on any app job's path (they used to run as extra fat-LTO builds inside the Android and Windows jobs).
   core-check:
+    needs: version
+    if: needs.version.outputs.new == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +68,8 @@ jobs:
             || { echo "::error::ziptv_core.kt is out of date with the Rust core: run native/core/build.sh and commit it"; exit 1; }
 
   android:
+    needs: version
+    if: needs.version.outputs.new == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -93,6 +122,8 @@ jobs:
         with: { name: apk, path: 'app.apk', retention-days: 7 }
 
   windows:
+    needs: version
+    if: needs.version.outputs.new == 'true'
     runs-on: windows-latest
     defaults:
       run: { shell: bash }
@@ -136,6 +167,8 @@ jobs:
         with: { name: exe, path: 'latest.exe', retention-days: 7 }
 
   macos:
+    needs: version
+    if: needs.version.outputs.new == 'true'
     strategy:
       matrix:
         include:
@@ -191,7 +224,8 @@ jobs:
         with: { name: '${{ matrix.dmg }}', path: '${{ matrix.dmg }}', retention-days: 7 }
 
   release:
-    needs: [core-check, android, windows, macos]
+    needs: [version, core-check, android, windows, macos]
+    if: needs.version.outputs.new == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
