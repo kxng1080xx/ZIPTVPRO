@@ -1,6 +1,12 @@
 package com.ziptv.app
 
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.graphics.TransformOrigin
 
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.background
@@ -28,7 +34,6 @@ import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -82,11 +87,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private enum class Pop { None, More, Audio, Subs, Sleep, Volume, Cast, Sources, Info }
+private enum class Pop { None, More, Audio, Subs, Sleep, Volume, Cast, Sources, Info, Upscale }
 
 /** "4K", "1080p"…; null when the source didn't say. */
 private fun heightLabel(h: Int) = when { h >= 2160 -> "4K"; h > 0 -> "${h}p"; else -> null }
@@ -99,17 +103,19 @@ private fun tierLabel(t: Int) = when (t) { 2160 -> "2160p · 4K"; 0 -> "Other"; 
 /**
  * v9's player control row + its popovers, shared by fullscreen and the Live
  * preview: the seek bar on its own line above with the buttons on the left under it
- * (movies, episodes, catch-up); live: NOW/NEXT on the left, the buttons on the right. Audio, Subtitles, Upscaler, Anime4K and
- * Cast sit in the row when it has room, else in the More (⋯) menu with the rest of the
- * secondary controls. Call inside the player's Box. [onActive] reports when a popover is
- * open (keeps controls up).
+ * (movies, episodes, catch-up); live: NOW/NEXT on the left, the buttons on the right.
+ * Fullscreen row, in the owner's order: Stop, Previous, Next, Quality, Subtitles, Audio, Volume (inline slider), then
+ * Go live, and Picture size / Upscaler (Off · Upscaler · Anime4K menu) / Cast / Info / PiP when the row has room (else in More), More, Fullscreen.
+ * The Live preview keeps a slim row (Stop, Subtitles and Audio in More). Menus open above the button that opened them.
+ * Call inside the player's Box. [onActive] reports when a popover is open (keeps controls up).
  */
 @Composable
 fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean, onActive: (Boolean) -> Unit = {}, onInteract: () -> Unit = {},
                            scrub: SeekScrub = remember { SeekScrub() }, seekFocus: androidx.compose.ui.focus.FocusRequester? = null) {
-    // Where the chrome and its Volume button are on screen: the volume slider opens right above the button.
+    // Where the chrome and each menu's button are on screen (button centres): a menu opens right above its button.
     var boxX by remember { mutableFloatStateOf(0f) }
-    var volX by remember { mutableFloatStateOf(0f) }
+    val anchors = remember { mutableStateMapOf<Pop, Float>() }
+    fun at(p: Pop) = Modifier.onGloballyPositioned { anchors[p] = it.positionInRoot().x + it.size.width / 2f }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.matchParentSize()
         .onGloballyPositioned { boxX = it.positionInRoot().x }) {
     var pop by remember { mutableStateOf(Pop.None) }
@@ -118,15 +124,27 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
     val size = if (inFullscreen) 48.dp else 38.dp
     val sidePad = if (inFullscreen) 24.dp else 10.dp
     fun open(p: Pop) { pop = if (pop == p) Pop.None else p; onInteract() }
+    fun pip() {
+        pop = Pop.None; onInteract()
+        // No system PiP (desktop, TVs, older phones): the app's own mini player is the PiP.
+        if (!model.platform.enterPip()) { model.fullscreen = false; model.pip = true }
+    }
     val upscaleOn = model.userVersion.let { model.upscaleSetting }
     val anime4kOn = model.userVersion.let { model.anime4kSetting }
     // Anime tab: the Upscaler runs as Anime4K.
-    val upscaleLabel = when { !upscaleOn -> "Upscaler"; model.upscaleAsAnime4k -> "Upscaler · Anime4K"; else -> "Upscaler · On" }
+    val upscaleLabel = when { anime4kOn || model.upscaleAsAnime4k -> "Upscaler · Anime4K"; upscaleOn -> "Upscaler · On"; else -> "Upscaler" }
     val a4k = model.player.anime4kSupported
-    // Room for the extra buttons: every button (+ its gap) and the NOW/NEXT card on live; else they stay in More.
-    val buttons = 6 + (if (item.live || item.kind == PlayKind.Catchup) 1 else 0) + (if (item.source != null) 1 else 0)
-    val extras = 4 + (if (a4k) 1 else 0)
-    val roomy = maxWidth >= (size + 10.dp) * (buttons + extras) + sidePad * 2 + (if (item.live) 260.dp else 0.dp)
+    // Phone page player is too short for a popover: menus come up as a bottom sheet instead (and Volume is a button).
+    val sheet = !inFullscreen && !wide
+    // Live preview: Stop, Subtitles and Audio sit in More.
+    val slim = !inFullscreen
+    val skips = (item.live && model.zapList.size > 1) || (item.kind == PlayKind.Episode && item.seriesId != null)
+    val goLive = item.live || item.kind == PlayKind.Catchup
+    val volWidth = if (inFullscreen) 96.dp else 72.dp
+    // Room for the extra buttons: every button (+ its gap), the volume slider and the NOW/NEXT card on live; else they stay in More.
+    val buttons = 3 + (if (skips) 2 else 0) + (if (item.source != null) 1 else 0) + (if (goLive) 1 else 0) + 3 // + Volume, More, Fullscreen
+    val extras = 5
+    val roomy = !slim && maxWidth >= (size + 10.dp) * (buttons + extras) + volWidth + sidePad * 2 + (if (item.live) 260.dp else 0.dp)
     // Movies/episodes/catch-up: the buttons sit on the left under the seek bar (live keeps NOW/NEXT left, buttons right).
     val left = item.seekable
     // The seek line's height: popovers open above it.
@@ -156,18 +174,10 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
         // Landscape phone: the NOW card sits right under the video, and the bar is too narrow for both.
         if (item.live && (inFullscreen || (LocalWide.current && !LocalShort.current))) NowNext(model, item, Modifier.weight(1f), compact = !inFullscreen)
         else if (!left) Spacer(Modifier.weight(1f))
-        if (item.live || item.kind == PlayKind.Catchup) {
-            ControlIcon(Icons.Rounded.Sensors, if (item.live) "Go to live" else "Back to live", size) { model.goLive(); onInteract() }
-        }
-        if (roomy) {
-            ControlIcon(Icons.Rounded.Translate, "Audio track", size, selected = pop == Pop.Audio) { open(Pop.Audio) }
-            ControlIcon(Icons.Rounded.Subtitles, "Subtitles", size, selected = pop == Pop.Subs) { open(Pop.Subs) }
-        }
-        ControlIcon(Icons.Rounded.AspectRatio, "Picture size: ${model.player.pictureSize.name}", size) { model.nextPictureSize(); onInteract() }
-        if (roomy) {
-            ControlIcon(Icons.Rounded.HighQuality, upscaleLabel, size, selected = upscaleOn) { model.toggleUpscale(); onInteract() }
-            if (a4k) ControlIcon(Icons.Rounded.AutoAwesome, if (anime4kOn) "Anime4K · On" else "Anime4K", size, selected = anime4kOn) { model.toggleAnime4k(); onInteract() }
-            ControlIcon(Icons.Rounded.Cast, "Cast to TV", size, selected = pop == Pop.Cast) { open(Pop.Cast) }
+        if (!slim) ControlIcon(Icons.Rounded.Stop, "Stop", size) { pop = Pop.None; model.stop() }
+        if (skips) {
+            ControlIcon(Icons.Rounded.SkipPrevious, if (item.live) "Previous channel" else "Previous episode", size) { model.skipTo(-1); onInteract() }
+            ControlIcon(Icons.Rounded.SkipNext, if (item.live) "Next channel" else "Next episode", size) { model.skipTo(1); onInteract() }
         }
         if (item.source != null) {
             // The Sources button shows the quality playing (4K / FHD / HD / SD, HDR under it when the source's release
@@ -177,40 +187,46 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
             }
             val hdr = model.link?.let { com.ziptv.sources.SourceFormat.hasHdr(it.formats) } == true
             val tier = size0?.let { if (hdr) "$it\nHDR" else it }
-            ControlIcon(Icons.Rounded.Cloud, if (tier != null) "Sources · ${tier.replace('\n', ' ')}" else "Sources", size, selected = pop == Pop.Sources, badge = tier) { open(Pop.Sources) }
+            ControlIcon(Icons.Rounded.Cloud, if (tier != null) "Quality · ${tier.replace('\n', ' ')}" else "Quality", size, selected = pop == Pop.Sources, badge = tier,
+                modifier = at(Pop.Sources)) { open(Pop.Sources) }
         }
-        ControlIcon(Icons.Rounded.Info, "Stream info", size, selected = pop == Pop.Info) { open(Pop.Info) }
-        ControlIcon(if (model.player.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Volume", size,
-            modifier = Modifier.onGloballyPositioned { volX = it.positionInRoot().x }) { open(Pop.Volume) }
-        ControlIcon(Icons.Rounded.MoreHoriz, "More options", size, selected = pop == Pop.More) { open(Pop.More) }
-        ControlIcon(Icons.Rounded.PictureInPictureAlt, "Picture in picture", size) {
-            pop = Pop.None; onInteract()
-            // No OS picture-in-picture (desktop): the in-app mini player is the PiP.
-            // No system PiP (desktop, TVs, older phones): the app's own mini player is the PiP.
-            if (!model.platform.enterPip()) { model.fullscreen = false; model.pip = true }
+        if (!slim) {
+            ControlIcon(Icons.Rounded.Subtitles, "Subtitles", size, selected = pop == Pop.Subs, modifier = at(Pop.Subs)) { open(Pop.Subs) }
+            ControlIcon(Icons.Rounded.Translate, "Audio track", size, selected = pop == Pop.Audio, modifier = at(Pop.Audio)) { open(Pop.Audio) }
         }
+        if (sheet) ControlIcon(if (model.player.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Volume", size) { open(Pop.Volume) }
+        else VolumeInline(model, size, volWidth, onInteract)
+        if (goLive) ControlIcon(Icons.Rounded.Sensors, if (item.live) "Go to live" else "Back to live", size) { model.goLive(); onInteract() }
+        if (roomy) {
+            ControlIcon(Icons.Rounded.AspectRatio, "Picture size: ${model.player.pictureSize.name}", size) { model.nextPictureSize(); onInteract() }
+            ControlIcon(Icons.Rounded.HighQuality, upscaleLabel, size, selected = pop == Pop.Upscale || upscaleOn || anime4kOn,
+                modifier = at(Pop.Upscale)) { open(Pop.Upscale) }
+            ControlIcon(Icons.Rounded.Cast, "Cast to TV", size, selected = pop == Pop.Cast, modifier = at(Pop.Cast)) { open(Pop.Cast) }
+            ControlIcon(Icons.Rounded.Info, "Stream info", size, selected = pop == Pop.Info, modifier = at(Pop.Info)) { open(Pop.Info) }
+            ControlIcon(Icons.Rounded.PictureInPictureAlt, "Picture in picture", size) { pip() }
+        }
+        ControlIcon(Icons.Rounded.MoreHoriz, "More options", size, selected = pop == Pop.More, modifier = at(Pop.More)) { open(Pop.More) }
         ControlIcon(if (inFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
             if (inFullscreen) "Exit fullscreen" else "Fullscreen", size) { model.fullscreen = !inFullscreen; onInteract() }
     }
     }
 
-    // Menus open above the buttons, on the side they're on.
-    val popMod = Modifier.align(if (left) Alignment.BottomStart else Alignment.BottomEnd)
-        .padding(start = if (left) sidePad else 0.dp, end = if (left) 0.dp else sidePad, bottom = size + seekH + if (inFullscreen) 36.dp else 18.dp)
-    // Phone page player is too short for a popover: menus come up as a bottom sheet instead.
-    val sheet = !inFullscreen && !wide
+    // Menus open above the button that opened them (one opened from More: above More).
+    val inRow = setOf(Pop.Sources, Pop.More) + (if (slim) emptySet() else setOf(Pop.Subs, Pop.Audio)) + (if (roomy) setOf(Pop.Cast, Pop.Info, Pop.Upscale) else emptySet())
+    val anchor = anchors[if (pop in inRow) pop else Pop.More]?.minus(boxX)
+    val popMod = Modifier.align(Alignment.BottomStart).padding(bottom = size + seekH + if (inFullscreen) 36.dp else 18.dp)
     // Sources: which quality's links are open (null = the quality list).
     var sourceTier by remember(pop) { mutableStateOf<Int?>(null) }
     // Esc (PC) / Back (remote) / outside tap: up from a quality's links to the quality list, else close the menu.
     fun dismiss() { if (pop == Pop.Sources && sourceTier != null) sourceTier = null else pop = Pop.None }
     @Composable fun Menu(content: @Composable () -> Unit) =
-        if (sheet) Sheet(::dismiss, content) else Popover(popMod, ::dismiss, content)
+        if (sheet) Sheet(::dismiss, content) else Popover(popMod, anchor, sidePad, ::dismiss, content)
     model.platform.BackHandler(enabled = pop != Pop.None) { dismiss() }
     when (pop) {
         Pop.More -> Menu {
-            if (!roomy) {
-                MenuItem(Icons.Rounded.Translate, "Audio track") { pop = Pop.Audio }
+            if (slim) {
                 MenuItem(Icons.Rounded.Subtitles, "Subtitles") { pop = Pop.Subs }
+                MenuItem(Icons.Rounded.Translate, "Audio track") { pop = Pop.Audio }
             }
             if (item.live) {
                 val recording = model.liveRecordings.let { model.recordingOf(item.streamId) } != null
@@ -225,22 +241,20 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
                 model.toggleDeinterlace(); pop = Pop.None
             }
             if (!roomy) {
-                MenuItem(Icons.Rounded.HighQuality, upscaleLabel) {
-                    model.toggleUpscale(); pop = Pop.None
-                }
-                if (a4k) MenuItem(Icons.Rounded.AutoAwesome, if (anime4kOn) "Anime4K · On" else "Anime4K") {
-                    model.toggleAnime4k(); pop = Pop.None
-                }
+                MenuItem(Icons.Rounded.HighQuality, upscaleLabel, trailingLabel = "›") { pop = Pop.Upscale }
+                MenuItem(Icons.Rounded.AspectRatio, "Picture size · ${model.player.pictureSize.name}") { model.nextPictureSize(); pop = Pop.None }
+                MenuItem(Icons.Rounded.Info, "Stream info") { pop = Pop.Info }
+                MenuItem(Icons.Rounded.PictureInPictureAlt, "Picture in picture") { pip() }
             }
             MenuItem(Icons.Rounded.Bedtime, model.sleepAt?.let { "Sleep timer · ${((it - System.currentTimeMillis()) / 60_000).coerceAtLeast(0)} min" }
                 ?: "Sleep timer") { pop = Pop.Sleep }
-            MenuItem(Icons.Rounded.Stop, "Stop") { pop = Pop.None; model.stop() }
+            if (slim) MenuItem(Icons.Rounded.Stop, "Stop") { pop = Pop.None; model.stop() }
         }
         Pop.Audio, Pop.Subs -> Menu {
             @Composable fun Choice(label: String, on: Boolean, detail: String = "", pick: () -> Unit) =
                 MenuItem(if (on) Icons.Rounded.Check else null, label, tint = if (on) Z.focus else Z.text, detail = detail) { pick(); pop = Pop.None }
-            // Back to More only when that's where it was opened from (no room for the button in the row).
-            if (!roomy) MenuItem(Icons.Rounded.ArrowBack, "Back") { pop = Pop.More }
+            // Back to More only when that's where it was opened from (not a button in the row).
+            if (slim) MenuItem(Icons.Rounded.ArrowBack, "Back") { pop = Pop.More }
             if (pop == Pop.Audio) {
                 LaunchedEffect(item) { model.findSources() } // the anime audio choices come from the links found
                 val audio = remember { model.player.audioTracks() }
@@ -267,7 +281,18 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
                     when {
                         online == null -> Text("Searching…", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                         online.isEmpty() -> Text("None found", color = Z.textMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                        else -> online.forEach { s -> Choice(s.label, s.url == model.onlineSubOn, detail = s.release) { model.useOnlineSub(s) } }
+                        // The menu stays open while the file downloads and closes once it's showing.
+                        else -> online.forEach { s ->
+                            val on = s.url == model.onlineSubOn
+                            val detail = when (s.url) {
+                                model.onlineSubBusy -> "Downloading…"
+                                model.onlineSubFailed -> "Couldn't download this one, try another"
+                                else -> s.release
+                            }
+                            MenuItem(if (on) Icons.Rounded.Check else null, s.label, tint = if (on) Z.focus else Z.text, detail = detail) {
+                                model.useOnlineSub(s) { pop = Pop.None }
+                            }
+                        }
                     }
                 }
             }
@@ -347,12 +372,25 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
             }
             InfoRow("Your screen", model.platform.caps.label())
         }
+        // One menu for both picture boosts: off, VLC's sharpen (Anime4K on the Anime tab), or Anime4K everywhere.
+        Pop.Upscale -> Menu {
+            if (!roomy) MenuItem(Icons.Rounded.ArrowBack, "Back") { pop = Pop.More }
+            Label("UPSCALER")
+            @Composable fun Mode(label: String, detail: String, on: Boolean, up: Boolean, a4kOn: Boolean) =
+                MenuItem(if (on) Icons.Rounded.Check else null, label, tint = if (on) Z.focus else Z.text, detail = detail) {
+                    if (!on) model.setUpscaler(up, a4kOn); pop = Pop.None
+                }
+            Mode("Off", "", !upscaleOn && !anime4kOn, up = false, a4kOn = false)
+            Mode("Upscaler", if (a4k) "Sharper picture · Anime4K on the Anime tab" else "Sharper picture on SD and 720p",
+                upscaleOn && !anime4kOn, up = true, a4kOn = false)
+            if (a4k) Mode("Anime4K", "Crisper line art on anime and cartoons", anime4kOn, up = false, a4kOn = true)
+        }
         Pop.Sleep -> Menu {
             MenuItem(Icons.Rounded.ArrowBack, "Back") { pop = Pop.More }
             listOf(15, 30, 45, 60, 90, 120).forEach { m -> MenuItem(null, "$m minutes") { model.setSleepTimer(m); pop = Pop.None } }
             if (model.sleepAt != null) MenuItem(null, "Turn off") { model.setSleepTimer(null); pop = Pop.None }
         }
-        Pop.Volume -> if (sheet) Sheet({ pop = Pop.None }) {
+        Pop.Volume -> Sheet({ pop = Pop.None }) {
             var v by remember { mutableFloatStateOf(model.player.volume / 100f) }
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 ControlIcon(if (model.player.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
@@ -361,43 +399,6 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
                     colors = SliderDefaults.colors(thumbColor = Z.focus, activeTrackColor = Z.accent, inactiveTrackColor = Color.White.copy(alpha = 0.25f)),
                     modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
                 Text("${(v * 100).toInt()}", color = Z.textMuted, modifier = Modifier.width(32.dp))
-            }
-        } else {
-            // v9: a narrow vertical slider directly above the speaker icon; drag up = louder.
-            var v by remember { mutableFloatStateOf(model.player.volume / 100f) }
-            // D-pad / arrows: the panel takes focus when it opens; Up/Down = louder/quieter, OK = mute,
-            // Left/Right/Back = close. (The slider is rotated, so its own arrow keys would go sideways.)
-            val volFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-            LaunchedEffect(Unit) { runCatching { volFocus.requestFocus() } }
-            fun nudge(by: Float) { v = (v + by).coerceIn(0f, 1f); model.player.volume = (v * 100).toInt(); model.player.muted = false; onInteract() }
-            Column(
-                // Centred over the Volume button, wherever the row put it.
-                Modifier.align(Alignment.BottomStart)
-                    .offset { androidx.compose.ui.unit.IntOffset((volX - boxX + (size.toPx() - 52.dp.toPx()) / 2).toInt().coerceAtLeast(0), 0) }
-                    .padding(bottom = size + seekH + if (inFullscreen) 36.dp else 18.dp)
-                    .focusRequester(volFocus)
-                    .onPreviewKeyEvent { e ->
-                        if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (e.key) {
-                            Key.DirectionUp -> { nudge(0.05f); true }
-                            Key.DirectionDown -> { nudge(-0.05f); true }
-                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { model.player.muted = !model.player.muted; onInteract(); true }
-                            Key.DirectionLeft, Key.DirectionRight, Key.Back, Key.Escape -> { pop = Pop.None; true }
-                            else -> false
-                        }
-                    }
-                    .focusRing(RoundedCornerShape(26.dp), lift = 1f).focusable()
-                    .width(52.dp).clip(RoundedCornerShape(26.dp)).background(Z.bg.copy(alpha = 0.92f)).padding(vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text("${(v * 100).toInt()}", color = Z.textMuted, style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    value = v, onValueChange = { v = it; model.player.volume = (it * 100).toInt(); model.player.muted = false; onInteract() },
-                    colors = SliderDefaults.colors(thumbColor = Z.focus, activeTrackColor = Z.accent, inactiveTrackColor = Color.White.copy(alpha = 0.25f)),
-                    modifier = Modifier.padding(vertical = 8.dp).vertical().width(150.dp),
-                )
-                ControlIcon(if (model.player.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                    if (model.player.muted) "Unmute" else "Mute", 36.dp) { model.player.muted = !model.player.muted; onInteract() }
             }
         }
         Pop.None -> {}
@@ -413,15 +414,32 @@ private fun Sheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     }
 }
 
+/** A menu over the player, centred over its button at [anchorX] (px from the player's left; kept [edge] inside it), growing out of it. */
 @Composable
-private fun Popover(modifier: Modifier, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+private fun Popover(modifier: Modifier, anchorX: Float?, edge: Dp, onDismiss: () -> Unit, content: @Composable () -> Unit) {
     // D-pad: focus moves onto the menu's first item when it opens (it stayed on the button below);
     // Back / Escape closes the menu instead of leaving the player.
     val enter = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { runCatching { enter.requestFocus() } }
+    val grow = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { grow.animateTo(1f, tween(150)) }
+    val pivot = remember { floatArrayOf(0.5f) } // where the button is across the menu, for the grow
     Column(
-        // Focus stays inside an open menu: the arrows can't wander onto the buttons behind it.
-        modifier.focusRequester(enter).focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
+        modifier
+            .layout { m, c ->
+                val p = m.measure(c.copy(minWidth = 0))
+                val pad = edge.roundToPx()
+                val x = if (anchorX == null) pad else (anchorX - p.width / 2f).toInt().coerceIn(pad, (c.maxWidth - p.width - pad).coerceAtLeast(pad))
+                pivot[0] = if (anchorX == null) 0.5f else ((anchorX - x) / p.width).coerceIn(0f, 1f)
+                layout(c.maxWidth, p.height) { p.place(x, 0) }
+            }
+            .graphicsLayer {
+                val s = 0.85f + 0.15f * grow.value
+                scaleX = s; scaleY = s; alpha = grow.value
+                transformOrigin = TransformOrigin(pivot[0], 1f)
+            }
+            // Focus stays inside an open menu: the arrows can't wander onto the buttons behind it.
+            .focusRequester(enter).focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
             .onPreviewKeyEvent { e ->
                 // Acts on key-up and swallows both halves: acting on key-down rebuilds the menu (Sources levels), the
                 // key-up then lands outside it and Android turns it into a second Back that closes the whole menu.
@@ -506,6 +524,55 @@ private fun ControlIcon(icon: ImageVector, label: String, size: Dp, selected: Bo
     }
 }
 
+/**
+ * Volume in the control row: the speaker (mute) and a short slider. Mouse / touch: drag it. D-pad: one stop in the row;
+ * moving along the row never changes the volume. OK picks the slider up (it lights up), then Left/Right (or Up/Down)
+ * turn it; OK or Back puts it down.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun VolumeInline(model: AppModel, size: Dp, width: Dp, poke: () -> Unit) {
+    var v by remember { mutableFloatStateOf(model.player.volume / 100f) }
+    var editing by remember { mutableStateOf(false) }
+    val muted = model.player.muted
+    fun set(x: Float) { v = x.coerceIn(0f, 1f); model.player.volume = (v * 100).toInt(); model.player.muted = false; poke() }
+    val colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = if (editing) Z.focus else Color.White,
+        inactiveTrackColor = Color.White.copy(alpha = 0.22f))
+    val noFocus = Modifier.focusProperties { canFocus = false } // the whole control is the one D-pad stop
+    Row(
+        Modifier.height(size)
+            .onFocusChanged { if (!it.isFocused) editing = false }
+            .onPreviewKeyEvent { e ->
+                val down = e.type == KeyEventType.KeyDown
+                when (e.key) {
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (down) { editing = !editing; poke() }; true }
+                    // Back puts the slider down, not the player away (both halves swallowed, like the menus).
+                    Key.Back, Key.Escape -> if (editing) { if (!down) editing = false; true } else false
+                    Key.DirectionLeft, Key.DirectionDown -> if (editing) { if (down) set(v - 0.05f); true } else false
+                    Key.DirectionRight, Key.DirectionUp -> if (editing) { if (down) set(v + 0.05f); true } else false
+                    else -> false
+                }
+            }
+            .focusRing(RoundedCornerShape(10.dp), lift = 1.04f).clip(RoundedCornerShape(10.dp))
+            .background(if (editing) Color.White.copy(alpha = 0.18f) else Color.Transparent)
+            .focusable(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(noFocus.size(size).clip(RoundedCornerShape(10.dp)).clickable { model.player.muted = !muted; poke() }, contentAlignment = Alignment.Center) {
+            Icon(if (muted || v == 0f) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, if (muted) "Unmute" else "Mute",
+                tint = Color.White, modifier = Modifier.size(size * 0.55f))
+        }
+        Slider(
+            value = if (muted) 0f else v, onValueChange = ::set, colors = colors,
+            thumb = { Box(Modifier.size(if (editing) 14.dp else 10.dp).clip(RoundedCornerShape(50)).background(Color.White)) },
+            track = { st ->
+                SliderDefaults.Track(sliderState = st, modifier = Modifier.height(3.dp), colors = colors, thumbTrackGapSize = 0.dp, drawStopIndicator = null)
+            },
+            modifier = noFocus.width(width).padding(end = 10.dp),
+        )
+    }
+}
+
 /** Centred above the button, 8 px clear of it, kept on screen. */
 private object AboveAnchor : androidx.compose.ui.window.PopupPositionProvider {
     override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize,
@@ -515,15 +582,6 @@ private object AboveAnchor : androidx.compose.ui.window.PopupPositionProvider {
             (anchorBounds.top - popupContentSize.height - 8).coerceAtLeast(0),
         )
 }
-
-/** Rotates a horizontal control to vertical (bottom = min) and swaps its measured width/height. */
-private fun Modifier.vertical(): Modifier = this
-    .graphicsLayer { rotationZ = 270f }
-    .layout { measurable, constraints ->
-        val p = measurable.measure(Constraints(minWidth = constraints.minHeight, maxWidth = constraints.maxHeight,
-            minHeight = constraints.minWidth, maxHeight = constraints.maxWidth))
-        layout(p.height, p.width) { p.place(-(p.width - p.height) / 2, (p.width - p.height) / 2) }
-    }
 
 /**
  * D-pad / arrow-key scrubbing: each Left/Right press moves [target] (10 s, bigger steps while held), and the

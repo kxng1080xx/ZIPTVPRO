@@ -331,7 +331,8 @@ class VlcPlayer(context: Context) : VideoPlayer {
             if (live) mp.setVideoTrackEnabled(false)
             mp.detachViews()
         }
-        mp.attachViews(v, null, false, anime4kState.value) // last: TextureView (Anime4K) instead of SurfaceView
+        // true: the subtitle surface over the video (without it subtitles load but never show). Last: TextureView (Anime4K).
+        mp.attachViews(v, null, true, anime4kState.value)
         if (live) v.postDelayed({ if (layouts.lastOrNull() === v) mp.setVideoTrackEnabled(true) }, 150)
     }
 

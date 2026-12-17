@@ -1,3 +1,19 @@
+## ZIPTV Pro 12.0.1
+
+**New**
+- Player bar, in this order: Stop, Previous, Next, Quality, Subtitles, Audio, Volume, then the rest. Previous / Next go to the episode (or channel on live) either side.
+- Volume sits in the bar as a slim slider. On a remote, moving along the bar doesn't change it: press OK on it, then Left/Right; OK or Back when done.
+- Menus open right above the button you pressed.
+- Upscaler and Anime4K are one button in the bar: it opens a menu with Off, Upscaler and Anime4K.
+
+**Fixes**
+- Subtitles now show on Android and Fire TV (they loaded but were never drawn).
+- Anime4K no longer makes playback lag on PC and Mac (it did far more work per frame than it needed).
+- Online subtitles download before they come on, the menu says if one couldn't be fetched, and the one you picked stays on when the quality changes.
+
+**Changes**
+- The Android app no longer includes 32-bit x86, which only some emulators use. Phones, tablets, Fire TV and Android TV are not affected.
+
 ## ZIPTV Pro 12.0.0
 
 **New**

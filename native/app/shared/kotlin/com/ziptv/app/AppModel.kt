@@ -150,6 +150,8 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     private val store = PlaylistStore(platform.dataDir).also {
         CrashLog.install(platform.dataDir, platform.appVersion)
         DebugLog.install(platform.dataDir)
+        // Which device and CPU type (os.arch: aarch64 / armv7l / x86_64 / i686) this is, for the log /connect downloads.
+        DebugLog.add("Started ${platform.appVersion} on ${System.getProperty("os.arch")} · ${System.getProperty("http.agent") ?: System.getProperty("os.name")}")
         Extras.useCacheDir(File(platform.dataDir, "cinemeta"))
         useRowStore(File(platform.dataDir, "rows"))
         com.ziptv.sources.AnimeSources.dir = File(platform.dataDir) // anime source scripts are kept here
@@ -306,12 +308,13 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         }
     }
 
-    private fun nextEpisode(item: Playable): Playable? {
+    /** The episode [delta] away from [item] (1 = next, -1 = previous); a movie's next is the queue's next. */
+    private fun nextEpisode(item: Playable, delta: Int = 1): Playable? {
         val lib = library ?: return null
-        if (item.kind == PlayKind.Movie) return queue.firstOrNull()?.let { moviePlayable(lib, it) }
+        if (item.kind == PlayKind.Movie) return queue.firstOrNull()?.takeIf { delta > 0 }?.let { moviePlayable(lib, it) }
         val sid = item.seriesId ?: return null
         val eps = episodes(lib, sid, item.title.substringBefore(" · "), item.source?.year)
-        val e = eps.getOrNull(eps.indexOfFirst { it.id == item.streamId }.takeIf { it >= 0 }?.plus(1) ?: return null) ?: return null
+        val e = eps.getOrNull(eps.indexOfFirst { it.id == item.streamId }.takeIf { it >= 0 }?.plus(delta) ?: return null) ?: return null
         return episodePlayable(lib, item.title.substringBefore(" · "), sid, item.source?.year, item.image, e, e.title.ifBlank { "Episode ${e.number}" })
     }
 
@@ -346,6 +349,18 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     }
 
     fun cancelUpNext() { upNextCancelled = true; upNext = null }
+
+    /** The player bar's Previous / Next: the channel either side on live, else the episode either side. */
+    fun skipTo(delta: Int) {
+        val item = nowPlaying ?: return
+        if (item.live) return zap(delta)
+        scope.launch {
+            val n = withContext(Dispatchers.IO) { runCatching { nextEpisode(item, delta) }.getOrNull() } ?: return@launch
+            if (nowPlaying !== item) return@launch
+            if (n.kind == PlayKind.Movie) { queue = queue.drop(1); keepQueue = true }
+            play(n, full = fullscreen)
+        }
+    }
 
     private val logoIndex by lazy { platform.logoIndexJson() }
 
@@ -722,15 +737,20 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     /** Subtitles found online for what's playing, ranked for the Subtitles menu; null = looking. */
     var onlineSubs by mutableStateOf<List<OnlineSub>?>(null); private set
-    /** The online subtitle turned on (url), so the menu can tick it. */
+    /** The online subtitle turned on (url), so the menu can tick it; null = none (then it isn't put back either). */
     var onlineSubOn by mutableStateOf<String?>(null)
+    /** The online subtitle downloading now, and the last one that couldn't be (urls), for the menu. */
+    var onlineSubBusy by mutableStateOf<String?>(null); private set
+    var onlineSubFailed by mutableStateOf<String?>(null); private set
+    /** The online subtitle's local copy (file URI) and the title it's for: it goes back on after every change of source. */
+    private var onlineSubFile: Pair<Playable, String>? = null
     private var onlineSubsFor: Playable? = null
 
     /** Looks once per title, when the Subtitles menu opens (not at every play: most people never need it). */
     fun findOnlineSubs() {
         val item = nowPlaying ?: return
         if (onlineSubsFor === item) return
-        onlineSubsFor = item; onlineSubOn = null
+        onlineSubsFor = item; onlineSubOn = null; onlineSubFailed = null
         val q = item.source ?: run { onlineSubs = emptyList(); return }
         onlineSubs = null
         scope.launch {
@@ -744,10 +764,25 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         }
     }
 
-    /** Adds an online subtitle to what's playing and turns it on ("sub.srt" tells VLC what it is). */
-    fun useOnlineSub(s: OnlineSub) {
-        player.addSubtitle(viaProxy(s.url, emptyMap(), "sub.srt"), select = true)
-        onlineSubOn = s.url
+    /**
+     * Downloads an online subtitle, then adds it to what's playing and turns it on; [onOn] once it's on. A local file,
+     * not a link: VLC reads it whole, and [subtitleSpecs] puts it back after a change of source.
+     */
+    fun useOnlineSub(s: OnlineSub, onOn: () -> Unit = {}) {
+        val item = nowPlaying ?: return
+        onlineSubBusy = s.url; onlineSubFailed = null
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                runCatching { OnlineSubs.download(s.url) }.onFailure { DebugLog.add("Subtitle download failed: ${it.message}") }.getOrNull()
+            }
+            if (onlineSubBusy == s.url) onlineSubBusy = null
+            if (nowPlaying !== item) return@launch
+            if (uri == null) { onlineSubFailed = s.url; return@launch }
+            onlineSubFile = item to uri
+            player.addSubtitle(uri, select = true)
+            onlineSubOn = s.url
+            onOn()
+        }
     }
 
     /** "Skip intro" / "Skip recap": jump to where it ends. */
@@ -793,11 +828,18 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         // A watched episode (kept so it shows as Watched) starts over, not at its end.
         player.play(url, resumeMs ?: item.progressKey?.let { user?.progress(it) }
             ?.takeIf { it.durationMs <= 0 || it.positionMs * 100 < it.durationMs * 95 }?.positionMs ?: 0L)
-        link?.let { addSubtitles(item, it) }
+        addSubtitles(item, link)
+    }
+
+    /** Subtitle specs `(url, selectNow)` for [l]: its own, and the online one picked for this title (that one on). */
+    private fun subtitleSpecs(l: com.ziptv.sources.SourceLink?): List<Pair<String, Boolean>> {
+        val own = l?.let(::sourceSubtitleSpecs).orEmpty()
+        val online = onlineSubFile?.takeIf { it.first === nowPlaying && onlineSubOn != null }?.second ?: return own
+        return own.map { it.first to false } + (online to true)
     }
 
     /** Proxied external subtitle specs `(url, selectNow)` for [l] (anime SUB streams & external VTTs). */
-    private fun subtitleSpecs(l: com.ziptv.sources.SourceLink): List<Pair<String, Boolean>> {
+    private fun sourceSubtitleSpecs(l: com.ziptv.sources.SourceLink): List<Pair<String, Boolean>> {
         if (l.subtitles.isEmpty()) return emptyList()
         val pref = audioLanguage
         val pref3 = runCatching { java.util.Locale(pref).isO3Language }.getOrDefault(pref)
@@ -811,7 +853,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
      * A source link's own subtitle files (anime SUB streams), added once it plays (VLC drops ones added before).
      * English comes on for a subbed link; the rest are in the Subtitles menu.
      */
-    private fun addSubtitles(item: Playable, l: com.ziptv.sources.SourceLink) {
+    private fun addSubtitles(item: Playable, l: com.ziptv.sources.SourceLink?) {
         val specs = subtitleSpecs(l)
         if (specs.isEmpty()) return
         scope.launch {
@@ -1794,6 +1836,25 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             !on -> "Upscaler off"
             upscaleAsAnime4k -> "Upscaler on (Anime4K for anime)"
             else -> "Upscaler on (sharper picture)"
+        }
+    }
+
+    /**
+     * The player's Upscaler menu: Off, Upscaler ([up]: VLC's sharpen, Anime4K on the Anime tab) or Anime4K ([a4k]:
+     * everywhere). Restarts the stream only when the sharpen filter changes (VLC takes filters at open).
+     */
+    fun setUpscaler(up: Boolean, a4k: Boolean) {
+        val restart = up != upscaleSetting
+        user?.setSetting("upscale", if (up) "1" else null)
+        user?.setSetting("anime4k", if (a4k) "1" else null)
+        applyPicture()
+        userVersion++
+        if (restart) nowPlaying?.let { item -> val full = fullscreen; nowPlaying = null; play(item, full) }
+        error = when {
+            a4k -> "Anime4K on (crisper line art)"
+            upscaleAsAnime4k -> "Upscaler on (Anime4K for anime)"
+            up -> "Upscaler on (sharper picture)"
+            else -> "Upscaler off"
         }
     }
 

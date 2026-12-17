@@ -13,11 +13,11 @@ export PATH="$HOME/.cargo/bin:/c/Users/$USERNAME/.cargo/bin:$PATH"
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$LOCALAPPDATA/Android/Sdk/ndk/27.2.12479018}"
 APP=../app
 
-ABIS="${ABIS:-arm64-v8a armeabi-v7a x86_64 x86}"
+ABIS="${ABIS:-arm64-v8a armeabi-v7a x86_64}"
 if [[ -n "${FAST:-}" ]]; then
   # Same output paths as a release build, just the slow optimizations off.
   export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_OPT_LEVEL=1
-  [[ "$ABIS" == "arm64-v8a armeabi-v7a x86_64 x86" ]] && ABIS=arm64-v8a
+  [[ "$ABIS" == "arm64-v8a armeabi-v7a x86_64" ]] && ABIS=arm64-v8a
 else
   cargo test --release
 fi

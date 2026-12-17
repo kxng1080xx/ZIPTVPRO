@@ -34,9 +34,11 @@ android {
         targetSdk = 36
         versionName = providers.gradleProperty("ziptv.version").get()
         versionCode = providers.gradleProperty("ziptv.versionCode").get().toInt()
-        // -Pziptv.abis=armeabi-v7a -> one-ABI APK (~4x smaller), e.g. for sideloading onto a Fire TV stick.
+        // -Pziptv.abis=armeabi-v7a -> one-ABI APK, e.g. for sideloading onto a Fire TV stick; -Pziptv.abis=x86 for a
+        // 32-bit x86 emulator. No x86 by default: the release doesn't build the core for it, and with VLC's x86 libs
+        // still in the APK an x86 device would pick x86 and crash without the core.
         ndk { abiFilters += (providers.gradleProperty("ziptv.abis").orNull?.split(",")
-            ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")) }
+            ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64")) }
     }
 
     sourceSets["main"].apply {

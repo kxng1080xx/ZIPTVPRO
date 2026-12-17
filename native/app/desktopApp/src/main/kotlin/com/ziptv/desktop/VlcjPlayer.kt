@@ -395,13 +395,18 @@ class VlcjPlayer : VideoPlayer {
         }
     }
 
-    /** The frame scaled into (x, y, w, h) with Catmull-Rom (v9's bicubic pass), then [com.ziptv.app.ANIME4K_SKSL] over it. */
+    /**
+     * The frame scaled into (x, y, w, h), then [com.ziptv.app.ANIME4K_SKSL] over it. Bilinear, not v9's Catmull-Rom: the
+     * shader reads the picture ~15 times a pixel and a Catmull-Rom read is 16 texel fetches (~240 a pixel: Anime4K lagged
+     * on a Retina screen); bilinear is one hardware fetch. ponytail: Catmull-Rom once into a saveLayer with the shader as
+     * its ImageFilter brings the bicubic base back at about this cost, if the softer base shows.
+     */
     private fun drawAnime4k(canvas: org.jetbrains.skia.Canvas, effect: org.jetbrains.skia.RuntimeEffect, bmp: Bitmap, x: Int, y: Int, w: Int, h: Int) {
         val (px, py) = com.ziptv.app.anime4kPx(bmp.width, bmp.height, w.toFloat(), h.toFloat(), com.ziptv.app.PictureSize.Stretch)
         val local = org.jetbrains.skia.Matrix33.makeTranslate(x.toFloat(), y.toFloat()).makeConcat(org.jetbrains.skia.Matrix33.makeScale(px, py))
         val image = org.jetbrains.skia.Image.makeFromBitmap(bmp)
         val src = image.makeShader(org.jetbrains.skia.FilterTileMode.CLAMP, org.jetbrains.skia.FilterTileMode.CLAMP,
-            org.jetbrains.skia.SamplingMode.CATMULL_ROM, local)
+            org.jetbrains.skia.FilterMipmap(org.jetbrains.skia.FilterMode.LINEAR, org.jetbrains.skia.MipmapMode.NONE), local)
         val builder = org.jetbrains.skia.RuntimeShaderBuilder(effect)
         builder.uniform("px", px, py)
         builder.uniform("sharp", com.ziptv.app.ANIME4K_SHARP)

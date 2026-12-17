@@ -37,6 +37,19 @@ object OnlineSubs {
     }
 
     /**
+     * Blocking (call on IO): saves the subtitle at [url] to the temp folder and returns its file URI for the player.
+     * Throws unless it reads as SRT/VTT (an error page isn't one). One file per subtitle: picking it again overwrites it.
+     */
+    fun download(url: String): String {
+        val text = URL(url).openConnection().apply { connectTimeout = 8_000; readTimeout = 15_000 }
+            .getInputStream().use { it.readBytes() }.toString(Charsets.UTF_8)
+        require("-->" in text) { "not a subtitle file: ${text.take(60)}" }
+        val f = java.io.File(System.getProperty("java.io.tmpdir"), "ziptv-sub-${url.hashCode().toUInt()}.srt")
+        f.writeText(text)
+        return f.toURI().toString().replaceFirst("file:/", "file:///") // VLC wants file:///…
+    }
+
+    /**
      * For the Subtitles menu: up to [mine] in the viewer's language ([lang], ISO 639-1 "en"), closest to the release
      * playing first, then the best one of every other language (A to Z).
      */

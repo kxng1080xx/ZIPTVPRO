@@ -25,7 +25,7 @@ native/
     src/update.rs      check_update: newest v10+ GitHub release + platform asset
     src/recorder.rs    DVR: records live TS to file, reconnects, schedules (wired into the UI)
     src/m3u.rs         plain-M3U parser (group-title, tvg-logo, tvg-id; VOD by extension)
-    build.sh           tests + desktop DLL + Kotlin bindings + Android .so (4 ABIs incl. x86)
+    build.sh           tests + desktop DLL + Kotlin bindings + Android .so (3 ABIs; no 32-bit x86 since 12.0.1)
                        FAST=1 = dev build (no LTO, no tests, arm64 only; ABIS="x86" for the TV
                        emulator) ~16 s vs ~6 min. Optimized builds run on GitHub (below).
     examples/smoke.rs  live test: cargo run --release --example smoke -- <server> <user> <pass> [--sync]
@@ -82,7 +82,8 @@ native/
 - Generating bindings on Linux: the release profile strips the `.so`, and uniffi-bindgen then
   silently writes nothing. Build an unstripped copy (`CARGO_PROFILE_RELEASE_STRIP=false cargo
   build --release --lib --target-dir target/unstripped`) and point `--library` at it.
-- User's TV emulator is 32-bit **x86** Android 36 → core builds `-t x86` too.
+- Releases ship without 32-bit x86 since 12.0.1 (CI time); for the x86 emulator: `ABIS=x86 native/core/build.sh` + `-Pziptv.abis=x86`.
+- User's TV emulator is 32-bit **x86** Android 36 (see the line above).
 - TV density 0.9x; rail scrolls. Text outside a Surface needs LocalContentColor (set in theme).
 
 ## Done (35+ parity items ✅, see PARITY.md)
