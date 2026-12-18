@@ -27,6 +27,15 @@ var ICONS = {
   fullscreen: 'M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z',
   fullscreen_exit: 'M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z',
   play: 'M8 5v14l11-7z',
+  pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z',
+  skip_previous: 'M6 6h2v12H6zm3.5 6 8.5 6V6z',
+  skip_next: 'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z',
+  forward: 'M12 5V1l5 5-5 5V7c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6h2c0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8z',
+  volume_up: 'M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z',
+  volume_off: 'M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z',
+  audiotrack: 'M12 3v9.28a4.39 4.39 0 0 0-1.5-.28C8.01 12 6 14.01 6 16.5S8.01 21 10.5 21c2.31 0 4.2-1.75 4.45-4H15V6h4V3h-7z',
+  subtitles: 'M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zM4 12h4v2H4v-2zm10 6H4v-2h10v2zm6 0h-4v-2h4v2zm0-4H10v-2h10v2z',
+  record: 'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
   add: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z',
   check: 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
   delete: 'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z',
@@ -978,7 +987,7 @@ function categoriesMode(v, mode) {
   else api('categories').then(c => { live$.cats = c; if (track.isConnected) fill(c); }).catch(() => {});
 }
 function channelsMode(v, mode) {
-  var catName = live$.cat === '' ? 'All channels' : ((live$.cats || []).filter(c => c.id === live$.cat)[0] || {}).name || 'channels';
+  var catName = liveCatName();
   mode.innerHTML = `<div class="chead"><label class="csearch">${ic('search')}<input class="f nr" placeholder=""></label></div><div class="chlist vp min"><div class="track"></div></div>`;
   var input = $('input', mode);
   input.placeholder = 'Search ' + catName;
@@ -1063,6 +1072,7 @@ function renderPreview(v, c) {
 
 /* ------------------------------------------------------------ Guide (GuideScreen.kt): the category's channels against
    the next 3 hours; 30 channels at a time, more near the end. Tap a show or a channel to watch it. */
+function liveCatName() { return live$.cat === '' ? 'All channels' : ((live$.cats || []).filter(c => c.id === live$.cat)[0] || {}).name || 'channels'; }
 function viewGuide(v, catId, catName) {
   var t = scroller(v), box = t.appendChild(h('<div class="guidev"><div class="ghead"></div><div class="gtimes"></div><div class="grows"></div></div>'));
   var span = 3 * 3600, start = Math.floor(Date.now() / 1000 / 1800) * 1800, pct = s => Math.max(0, Math.min(100, (s - start) / span * 100));
@@ -1275,7 +1285,11 @@ function toggleFull() {
   var x = document.exitFullscreen || document.webkitExitFullscreen;
   try { var p = x && x.call(document); if (p && p.catch) p.catch(() => {}); } catch (e) {}
 }
-function fsButton() { return act(h(`<a class="btn f fsbtn" tabindex="0">${isFull() ? 'Exit full screen' : 'Full screen'}</a>`), toggleFull); }
+// Player controls: round icon buttons; the focused/hovered one shows its name above it (app.css .osd .ib).
+function roundBtn(icon, label, c, fn) { return act(h(`<a class="btn ib f" tabindex="0" data-c="${c}" aria-label="${label}">${ic(icon)}</a>`), fn); }
+function setRound(b, icon, label) { if (b && b.getAttribute('aria-label') !== label) { b.innerHTML = ic(icon); b.setAttribute('aria-label', label); } }
+function paintFsBtn() { setRound($('#osd [data-c="fs"]'), isFull() ? 'fullscreen_exit' : 'fullscreen', isFull() ? 'Exit full screen' : 'Full screen'); }
+function fsButton() { var b = roundBtn('fullscreen', 'Full screen', 'fs', toggleFull); setRound(b, isFull() ? 'fullscreen_exit' : 'fullscreen', isFull() ? 'Exit full screen' : 'Full screen'); return b; }
 video.addEventListener('playing', () => { $('#loading').classList.add('out'); });
 
 function startHls(url) {
@@ -1325,7 +1339,9 @@ function playLive(list, i, preview) {
 function zap(d) {
   if (!live) return;
   live.i = (live.i + d + live.list.length) % live.list.length;
+  var c = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.c;
   loading(live.list[live.i].name, null); startLive(live.list[live.i]); showOsd();
+  if (c) focus($(`#osd [data-c="${c}"]`)); // Previous/Next keep focus for repeated presses
 }
 
 /* Auto for movies/episodes: the provider's copy first (straight from the provider), then the app's other
@@ -1464,14 +1480,14 @@ function showAudio() {
   showMenu('Audio', 'audio', (add, note) => {
     var l = audioTracks();
     l.forEach(t => add(t.label, t.on, t.pick));
-    if (l.length < 2) { note('This copy has one audio language. Other languages may be under Sources.'); if (!l.length) add('Default', true, () => {}); }
+    if (l.length < 2) { note(live ? 'This channel has one audio language.' : 'This copy has one audio language. Other languages may be under Sources.'); if (!l.length) add('Default', true, () => {}); }
   });
 }
 function showSubs() {
   showMenu('Subtitles', 'subs', (add, note) => {
     var l = subTracks();
     l.forEach(t => add(t.label, t.on, t.pick));
-    if (!l.length) { note('This copy has no subtitles. Try another under Sources.'); add('Off', true, () => {}); }
+    if (!l.length) { note(live ? 'This channel has no subtitles.' : 'This copy has no subtitles. Try another under Sources.'); add('Off', true, () => {}); }
   });
 }
 // Auto (the app's choice, best first) or a copy picked by hand; either carries on from the current position.
@@ -1540,34 +1556,45 @@ function showOsd() {
     var c = live.list[live.i];
     o.innerHTML = `<div class="ot"><span class="badge">LIVE</span>${esc(c.name)}</div><div class="os">&nbsp;</div><div class="seek"><i style="width:0"></i></div><div class="btns"></div>`;
     api('epg?id=' + enc(c.id)).then(e => {
-      if (!e.length) return;
+      if (!e.length || o.dataset.menu || !$('.seek i', o)) return; // a menu or another channel replaced the controls
       var now = Date.now() / 1000;
       $('.os', o).innerHTML = [['NOW', e[0]], ['NEXT', e[1]], ['LATER', e[2]]].filter(x => x[1])
         .map(x => `<span class="slot"><span class="tag">${x[0]}</span><span class="st"><span class="tm">${clock(x[1].start)} – ${clock(x[1].end)}</span>${esc(x[1].title)}</span></span>`).join('');
       $('.seek i', o).style.width = Math.min(100, Math.max(0, (now - e[0].start) / (e[0].end - e[0].start) * 100)) + '%';
     });
-    var b = $('.btns', o);
-    if (PLAY.record) b.appendChild(act(h('<a class="btn primary f" tabindex="0">Record on PC</a>'), () => api('record?id=' + enc(c.id)).then(r => {
+    var b = $('.btns', o), lb = (icon, label, k, fn) => b.appendChild(roundBtn(icon, label, k, fn));
+    lb('back', 'Back', 'back', () => closePlayer()); // on the Live page: back to the channel list, still playing in the preview
+    lb('skip_previous', 'Previous channel', 'prev', () => zap(-1));
+    lb('pause', 'Pause', 'play', togglePause);
+    lb('skip_next', 'Next channel', 'next', () => zap(1));
+    lb('volume_up', 'Mute', 'mute', toggleMute);
+    lb('audiotrack', 'Audio', 'audio', showAudio);
+    lb('subtitles', 'Subtitles', 'subs', showSubs);
+    lb('guide', 'Guide', 'guide', () => { closePlayer(true); go('live', vv => viewGuide(vv, live$.cat, liveCatName()), true); });
+    if (PLAY.record) lb('record', 'Record on PC', 'rec', () => api('record?id=' + enc(c.id)).then(r => {
       toast(r.error ? r.error : `Recording "${r.title}" on the PC until ${clock(r.until)}`);
-    })));
-    b.appendChild(act(h('<a class="btn f" tabindex="0">Favorite</a>'), () => api('favorite?kind=live&id=' + enc(c.id)).then(r => toast(r.on ? 'Added to favorites' : 'Removed from favorites'))));
+    }));
+    lb(c.fav ? 'star' : 'star_border', c.fav ? 'Remove from favorites' : 'Add to favorites', 'fav', el => api('favorite?kind=live&id=' + enc(c.id)).then(r => {
+      c.fav = r.on; setRound(el, r.on ? 'star' : 'star_border', r.on ? 'Remove from favorites' : 'Add to favorites'); toast(r.on ? 'Added to favorites' : 'Removed from favorites');
+    }));
     b.appendChild(fsButton());
-    b.appendChild(act(h('<a class="btn f" tabindex="0">Close</a>'), () => closePlayer()));
+    lb('close', 'Close', 'close', () => closePlayer(true));
   } else if (vodItem) {
     var cs = srcs && srcs.at >= 0 && srcs.list ? srcs.list[srcs.at].label : srcs && srcs.at === -1 ? 'Your provider' : '';
     o.innerHTML = `<div class="ot">${esc(vodItem.title)}</div><div class="os">${esc(dot([vodItem.subtitle, srcs ? (srcs.auto ? 'Auto' : '') : '', cs]))}<span class="time"></span></div>
       <div class="seek f" tabindex="0" data-c="seek"><i></i><b></b></div><div class="btns"></div>`;
-    var bar = $('.seek', o), b2 = $('.btns', o), btn = (label, c, fn) => b2.appendChild(act(h(`<a class="btn f" tabindex="0" data-c="${c}">${label}</a>`), fn));
+    var bar = $('.seek', o), b2 = $('.btns', o), btn = (icon, label, c, fn) => b2.appendChild(roundBtn(icon, label, c, fn));
     bar._act = togglePause; // OK on the bar pauses; left/right on it seek (keys below)
     bar.addEventListener('click', e => { var r = bar.getBoundingClientRect(); if (video.duration) video.currentTime = (e.clientX - r.left) / r.width * video.duration; tick(); });
-    btn('', 'play', togglePause);
-    btn('−10 s', 'back', () => skip(-10));
-    btn('+30 s', 'fwd', () => skip(30));
-    btn('Audio', 'audio', showAudio);
-    btn('Subtitles', 'subs', showSubs);
-    if (srcs) btn('Sources', 'sources', showSources);
+    btn('pause', 'Pause', 'play', togglePause);
+    btn('replay', 'Back 10 s', 'back', () => skip(-10));
+    btn('forward', 'Forward 30 s', 'fwd', () => skip(30));
+    btn('volume_up', 'Mute', 'mute', toggleMute);
+    btn('audiotrack', 'Audio', 'audio', showAudio);
+    btn('subtitles', 'Subtitles', 'subs', showSubs);
+    if (srcs) btn('playlist_play', 'Sources', 'sources', showSources);
     b2.appendChild(fsButton());
-    btn('Close', 'close', () => closePlayer());
+    btn('close', 'Close', 'close', () => closePlayer());
     tick();
   }
   o.classList.remove('off');
@@ -1580,31 +1607,60 @@ function hideLater() {
   osdTimer = setTimeout(hideOsd, live ? 6000 : 5000);
 }
 function showControls(focusKey) { showOsd(); focus($(`#osd [data-c="${focusKey}"]`) || $('#osd .seek')); }
+function toggleMute() { video.muted = !video.muted; tick(); hideLater(); }
 function togglePause() { video.paused ? video.play() : video.pause(); tick(); hideLater(); }
 function skip(s) { video.currentTime = Math.max(0, Math.min((video.duration || 1e9) - 1, video.currentTime + s)); tick(); }
 // Keeps the time, bar and play button current while the controls are up.
 function tick() {
-  var o = $('#osd'); if (!vodItem || o.dataset.menu || !$('.seek.f', o)) return;
+  var o = $('#osd'), pb = $('[data-c="play"]', o), mb = $('[data-c="mute"]', o);
+  setRound(pb, video.paused ? 'play' : 'pause', video.paused ? 'Play' : 'Pause');
+  setRound(mb, video.muted ? 'volume_off' : 'volume_up', video.muted ? 'Unmute' : 'Mute');
+  if (!vodItem || o.dataset.menu || !$('.seek.f', o)) return;
   var d = video.duration || 0, t = video.currentTime || 0, pct = d ? Math.min(100, t / d * 100).toFixed(2) + '%' : '0%';
   $('.seek i', o).style.width = pct; $('.seek b', o).style.left = pct;
   $('.time', o).textContent = `${hms(t * 1000)} / ${hms(d * 1000)}`;
-  var pb = $('[data-c="play"]', o); if (pb) pb.textContent = video.paused ? 'Play' : 'Pause';
 }
 setInterval(() => { if (playerFull() && !$('#osd').classList.contains('off')) tick(); }, 500);
+video.addEventListener('volumechange', tick);
 ['play', 'pause'].forEach(e => video.addEventListener(e, () => { tick(); if (playerFull() && vodItem && !$('#osd').classList.contains('off')) hideLater(); }));
 // Pointer (Samsung/LG remote, mouse): moving it brings the controls up; clicking the preview goes full screen.
 player.addEventListener('mousemove', () => { if (inline || (!vodItem && !live)) return; if ($('#osd').classList.contains('off')) showOsd(); else hideLater(); });
-player.addEventListener('click', () => { if (inline) toFull(); });
+// Clicks on the controls stay with them: Close (to the preview) used to bubble here and reopen full screen.
+// Tapping the picture shows/hides the controls (phones and mice have no OK key).
+player.addEventListener('click', e => {
+  if (e.target.closest('#osd')) return;
+  if (inline) return toFull();
+  if (vodItem || live) { if ($('#osd').classList.contains('off')) showOsd(); else hideOsd(); }
+});
 
 /* ------------------------------------------------------------ keys */
 var KEY = { 37: 'left', 38: 'up', 39: 'right', 40: 'down', 13: 'ok', 8: 'back', 27: 'back', 10009: 'back', 461: 'back',
   415: 'play', 19: 'pause', 10252: 'playpause', 179: 'playpause', 413: 'stop', 427: 'chup', 428: 'chdown', 33: 'chup', 34: 'chdown',
   412: 'rew', 417: 'ff' };
+var lastBackKey = 0;
 document.addEventListener('keydown', e => {
   var k = KEY[e.keyCode]; if (!k) return;
   var a = document.activeElement;
   if (a && a.tagName === 'INPUT' && (k === 'left' || k === 'right' || k === 'ok' || (k === 'back' && e.keyCode === 8 && a.value))) return;
   e.preventDefault();
+  if (k === 'back') lastBackKey = Date.now();
+  press(k);
+});
+/* Many TV browsers (Android TV, Fire TV, Tizen/webOS outside an app) turn the remote's Back into the browser's own
+   Back, which left /play. A spare history entry catches it: its popstate runs the page's Back instead. The desktop
+   browser's Back button and a mouse's back button go through here too.
+   Chrome's Back skips entries added before the page had any key press or tap, so the first one waits for one; after
+   that each Back puts it straight back. */
+var backArmed = false;
+function armBack() { if (!backArmed) { backArmed = true; try { history.pushState({ zp: 1 }, ''); } catch (e) {} } }
+document.addEventListener('keydown', armBack, true);
+document.addEventListener('pointerdown', armBack, true);
+window.addEventListener('popstate', () => {
+  backArmed = false; armBack();
+  if (Date.now() - lastBackKey > 600) press('back'); // the key's own keydown already did it
+});
+function press(k) {
+  var a = document.activeElement;
   var arrow = k === 'up' || k === 'down' || k === 'left' || k === 'right';
   if (popOpen()) {
     if (k === 'back') return closePop();
@@ -1630,17 +1686,20 @@ document.addEventListener('keydown', e => {
       if (!menu0 && k === 'up' && $('#osd .btns').contains(a)) return focus($('#osd .seek'));
       return arrow ? move(k) : undefined;
     }
-    if (k === 'back') { if (osdOpen && live) return hideOsd(); return closePlayer(); }
     if (k === 'stop') return closePlayer(true);
     if (k === 'playpause' || k === 'play' || k === 'pause') { video.paused ? video.play() : video.pause(); return showOsd(); }
+    // Live. Hidden controls: up/down change channel, any other key brings them up. Back closes a menu, then the controls.
     if (live) {
+      if (k === 'back') { if (menu0) return showControls(menu0); if (osdOpen) return hideOsd(); return closePlayer(); }
       if (k === 'chup' || (k === 'up' && !osdOpen)) return zap(-1);
       if (k === 'chdown' || (k === 'down' && !osdOpen)) return zap(1);
-      if (k === 'ok' && !osdOpen) { showOsd(); return focus($('#osd .f')); }
-      if (osdOpen && (k === 'left' || k === 'right')) { clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 6000); return move(k); }
-      if (k === 'ok' && a && a._act) return a._act(a);
-      return;
+      if (k === 'rew' || k === 'ff') return;
+      if (!osdOpen || !(a && $('#osd').contains(a))) { showOsd(); return focus($('#osd [data-c="play"]') || $('#osd .f')); }
+      hideLater();
+      if (k === 'ok') return a._act && a._act(a);
+      return arrow ? move(k) : undefined;
     }
+    if (k === 'back') return closePlayer();
     return showOsd();
   }
   if (inline && (k === 'stop')) return stopPlayer();
@@ -1648,7 +1707,7 @@ document.addEventListener('keydown', e => {
   if (k === 'back') return back();
   if (k === 'ok') { if (a && a._act) a._act(a); return; }
   if (arrow) move(k);
-});
+}
 
 /* ------------------------------------------------------------ boot */
 $$('#nav .tab').forEach(n => act(n, () => { if (cur.tab !== n.dataset.view || stack.length) goTab(n.dataset.view); }));
@@ -1668,7 +1727,7 @@ act(fsnav, toggleFull);
 if (isTvBrowser) { document.addEventListener('keydown', goFull, true); document.addEventListener('click', goFull, true); }
 ['fullscreenchange', 'webkitfullscreenchange'].forEach(e => document.addEventListener(e, () => {
   paintFs();
-  var b = $('#osd .fsbtn'); if (b) b.textContent = isFull() ? 'Exit full screen' : 'Full screen';
+  paintFsBtn();
   if (inline) trackInline();
 }));
 goTab(VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'home'); // #live, #movies... open a view directly (TV bookmarks)

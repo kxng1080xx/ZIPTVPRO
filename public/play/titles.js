@@ -61,3 +61,36 @@ export function cleanChannelName(raw) {
   s = s.replace(/\s{2,}/g, ' ').trim();
   return s || raw.trim();
 }
+
+/** Port of logo_key (names.rs): the key the app's own guide index is built on. "US: CNN HD" -> { name: 'cnn', cc: 'us' }. */
+const CC_ALIAS = { uk: 'gb', eng: 'gb', usa: 'us', can: 'ca', aus: 'au', uae: 'ae' };
+export function logoKey(raw) {
+  raw = String(raw || '');
+  // "CNN | USA": the country at the end counts like a prefix ("USA: CNN").
+  const m = CH.suffix.exec(raw), tail = m && raw.slice(0, m.index).trim() ? m : null;
+  let s = (tail ? raw.slice(0, tail.index) : raw).toLowerCase();
+  let cc = tail ? tail[0].replace(/^[\s|:]+|[\s|:]+$/g, '').toLowerCase() : '';
+  cc = cc === 'gbr' ? 'gb' : CC_ALIAS[cc] || cc;
+  for (let i = 0; i < 3; i++) {
+    const k = /^\W*([a-z]{2,3})\W*(?:[:|\]]|\s[-–—])\s*/.exec(s);
+    if (!k) break;
+    cc = CC_ALIAS[k[1]] || k[1];
+    s = s.slice(k[0].length);
+  }
+  const name = s.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/\b(?:f?hd|uhd|sd|4k|8k|hevc|h\.?26[45]|\d{3,4}p|raw|backup|vip)\b/g, ' ').replace(/[^a-z0-9+]/g, '');
+  return { name, cc: cc.length === 2 ? cc : '' };
+}
+
+/** Port of KeyIndex::lookup (epg.rs): the guide file for a channel. epg_channel_id first (exact), then name + country,
+    then name; providers and guides disagree on a trailing "TV" ("Cozi" vs "Cozi TV"), so both spellings are tried. */
+export function guideFile(idx, name, epgId) {
+  if (!idx) return null;
+  const id = epgId && (idx.ids || {})[String(epgId).toLowerCase().split('@')[0]];
+  if (id != null) return idx.urls[id] ?? null;
+  const { name: key, cc } = logoKey(name);
+  if (!key) return null;
+  const alt = key.endsWith('tv') && key.length > 2 ? key.slice(0, -2) : key + 'tv', names = idx.names || {};
+  const get = k => (cc ? names[k + '.' + cc] : undefined) ?? names[k];
+  const i = get(key) ?? get(alt);
+  return i == null ? null : idx.urls[i] ?? null;
+}

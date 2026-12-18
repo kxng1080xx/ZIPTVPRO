@@ -355,9 +355,18 @@ body.over #main { top: 0; }
   box-shadow: 0 0 0 0.33rem rgba(59,130,246,0.45); opacity: 0; transition: opacity 0.15s ease-out; }
 .osd .seek.f:focus b { opacity: 1; }
 .osd .time { float: right; color: #C2C8D0; font-variant-numeric: tabular-nums; }
-.osd .btns { display: flex; flex-wrap: wrap; gap: 1.2rem; }
+.osd .btns { display: flex; flex-wrap: wrap; align-items: center; gap: 1.2rem; }
 .osd .btn { padding: 1.1rem 2.2rem; border-radius: 99rem; background: rgba(255,255,255,0.12); color: #fff; font-weight: 600; }
 .osd .btn.primary { background: var(--grad); }
+/* Round icon buttons; the focused or hovered one names itself above (TV remotes have no hover tooltips). */
+.osd .btn.ib { width: 5.6rem; height: 5.6rem; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+.osd .btn.ib .ic { width: 2.8rem; height: 2.8rem; }
+.osd .btn.ib[data-c="play"] { width: 7rem; height: 7rem; background: var(--grad); }
+.osd .btn.ib[data-c="play"] .ic { width: 3.6rem; height: 3.6rem; }
+.osd .btn.ib[data-c="close"] { margin-left: auto; }
+.osd .btn.ib::before { content: attr(aria-label); position: absolute; bottom: calc(100% + 0.8rem); left: 50%; transform: translateX(-50%); white-space: nowrap;
+  padding: 0.4rem 1rem; border-radius: 0.8rem; background: rgba(0,0,0,0.75); font-size: 1.5rem; line-height: 2rem; font-weight: 600; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.osd .btn.ib:focus::before, .osd .btn.ib:hover::before { opacity: 1; }
 .badge { display: inline-block; background: var(--live); color: #fff; font-size: 1.2rem; line-height: 1.6rem; font-weight: 700; padding: 0.2rem 0.8rem;
   border-radius: 0.6rem; margin-right: 1rem; vertical-align: 0.5rem; }
 #trailer { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 40; background: #000; animation: fadeIn 0.2s both; }

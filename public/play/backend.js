@@ -4,7 +4,7 @@
    - Nothing about movies, shows or channels passes through Cloudflare: the provider's lists, TMDB, Cinemeta and the
      source sites are all asked by this browser directly, and the <video> element loads the video itself.
      (Cloudflare only serves these files and /api/config, the TMDB token.) A site that blocks browsers (CORS) can't be used. */
-import { cleanTitle, fold, matchKey, cleanChannelName } from './titles.js';
+import { cleanTitle, fold, matchKey, cleanChannelName, guideFile } from './titles.js';
 import { lookup, personMovies } from './tmdb.js';
 import { findSources } from './scrapers.js';
 
@@ -63,7 +63,7 @@ function m3u() {
       if (vod) movies.push({ id, name, poster: logo, year: null, rating: 0, ext: (/\.(\w+)$/.exec(path) || [])[1] || null, added: 0 });
       else {
         if (!groups.has(group)) groups.set(group, String(groups.size + 1));
-        live.push({ id, name: cleanChannelName(name), logo, alt: null, cat: groups.get(group) });
+        live.push({ id, name: cleanChannelName(name), logo, alt: null, cat: groups.get(group), raw: name, epg: attr('tvg-id') || null });
       }
       info = null;
     }
@@ -80,7 +80,8 @@ function load(kind) {
   const p = creds.type === 'm3u' ? m3u().then(all => all[kind])
     : kind === 'live'
     ? Promise.all([xt(creds, 'action=get_live_categories'), xt(creds, 'action=get_live_streams')]).then(([cats, list]) => {
-      const items = uniq(arr(list).filter(s => s && s.stream_id != null).map(s => ({ id: String(s.stream_id), name: cleanChannelName(s.name), logo: str(s.stream_icon), alt: null, cat: String(s.category_id ?? '') })));
+      const items = uniq(arr(list).filter(s => s && s.stream_id != null).map(s => ({ id: String(s.stream_id), name: cleanChannelName(s.name), logo: str(s.stream_icon), alt: null, cat: String(s.category_id ?? ''),
+        raw: str(s.name), epg: str(s.epg_channel_id) })));
       const count = {};
       for (const c of items) count[c.cat] = (count[c.cat] || 0) + 1;
       return { items, cats: arr(cats).map(c => ({ id: String(c.category_id), name: String(c.category_name || ''), count: count[String(c.category_id)] || 0, pinned: false })) };
@@ -187,7 +188,20 @@ async function grid(series) {
   return (grids[kind] = own.concat(await cineRow(series, extras, true)).sort((a, b) => yr(b) - yr(a)));
 }
 
-/* ------------------------------------------------------------ guide (short EPG, per channel) */
+/* ------------------------------------------------------------ guide (per channel), like core/src/lib.rs epg():
+   the app's own guide first (epgshare01, built into the repo's epg-data branch by scripts/build-epg.mjs; provider
+   guides are often empty or wrong), the provider's full schedule as fallback. GitHub serves both to browsers. */
+const EXT_BASE = 'https://raw.githubusercontent.com/kxng1080xx/ZIPTVPRO/epg-data/';
+let extIndex = null;
+function external(ch) {
+  if (!extIndex) extIndex = fetch(EXT_BASE + 'index.json').then(r => r.ok ? r.json() : null).catch(() => null)
+    .then(i => { if (!i) extIndex = null; return i; }); // failed: ask again next time
+  return extIndex.then(idx => {
+    const f = guideFile(idx, ch.raw || ch.name, ch.epg);
+    return f ? fetch(`${EXT_BASE}ch/${f}.json`).then(r => r.ok ? r.json() : []) : [];
+  }).then(l => arr(l).map(e => ({ title: String(e.title || ''), desc: String(e.description || ''), start: +e.start_timestamp || 0, end: +e.end_timestamp || 0 })))
+    .catch(() => []);
+}
 const b64 = s => {
   if (!s || s.length % 4 || !/^[A-Za-z0-9+/]+=*$/.test(s)) return s || '';
   try { return new TextDecoder().decode(Uint8Array.from(atob(s), c => c.charCodeAt(0))); } catch (e) { return s; }
@@ -196,9 +210,12 @@ const epgCache = {};
 function epg(id) {
   const c = epgCache[id];
   if (c && Date.now() - c.at < 10 * 60000) return c.p;
-  const p = creds.type === 'm3u' ? Promise.resolve([]) : xt(creds, 'action=get_short_epg&limit=12&stream_id=' + enc(id)).then(j => arr(j && j.epg_listings).map(e => ({
+  // get_simple_data_table is the whole schedule; get_short_epg often only has past items. M3U has no player_api.
+  const provider = () => creds.type === 'm3u' || creds.tmdb ? [] : xt(creds, 'action=get_simple_data_table&stream_id=' + enc(id)).then(j => arr(j && j.epg_listings).map(e => ({
     title: b64(e.title), desc: b64(e.description), start: +e.start_timestamp || 0, end: +(e.stop_timestamp || e.end_timestamp) || 0,
-  }))).catch(() => []);
+  })).filter(e => e.end > e.start)).catch(() => []);
+  const p = load('live').then(({ items }) => items.find(x => x.id === id)).then(ch => ch ? external(ch) : [])
+    .then(l => l.length ? l : provider()).catch(() => []);
   epgCache[id] = { at: Date.now(), p };
   return p;
 }

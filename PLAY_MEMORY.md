@@ -121,6 +121,21 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   and the provider answered ERR_CONNECTION_RESET. Mixed content was only a warning, so the provider itself drops
   browser connections (likely blocks browser User-Agents, or a one-connection limit while another device plays).
   Native HLS failure now falls back to mpegts.js/hls.js. No fix without proxying video (not allowed).
+- 2026-12-17: Player work (owner: "the player needs a whole lot of work"). app.js now differs from v11 tv/app.js here:
+  - Close on live did nothing on the Live page: closePlayer() shrank to the preview, then the same click bubbled to
+    #player's "click the preview = full screen" handler. That handler now ignores clicks inside #osd; tapping the
+    picture shows/hides the controls (phones/mice).
+  - Controls are round icon buttons (roundBtn/setRound; the focused one names itself above). Live: Back (to the
+    preview), Previous/Next channel, Play/Pause, Mute, Audio, Subtitles, Guide, Favorite, Full screen, Close (stops).
+    Movies/episodes gained Mute. Live D-pad: hidden controls = up/down zap, any other key shows them; Back closes a
+    menu, then the controls, then the player.
+  - TV remote Back left /play (TV browsers map it to history back). A spare history entry (armBack/popstate) runs the
+    page's Back instead; keydown handler is now press(k). Verified: Back x2 with no key between stays on the page.
+  - Guide was empty: /play used the provider's get_short_epg only. Now like core lib.rs epg(): the app's own guide
+    (raw.githubusercontent.com/kxng1080xx/ZIPTVPRO/epg-data, index.json + ch/<file>.json, CORS open) first, matched
+    with ports of logo_key/KeyIndex::lookup in titles.js (check: node scripts/check-play-guide.mjs), then the
+    provider's get_simple_data_table. Channel items carry raw (provider name) and epg (epg_channel_id / tvg-id).
+  - Not done on v10-native tv/app.js.
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).
