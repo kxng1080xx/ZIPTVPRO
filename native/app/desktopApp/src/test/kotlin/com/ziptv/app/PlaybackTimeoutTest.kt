@@ -22,6 +22,16 @@ class PlaybackTimeoutTest {
         assertTrue(timeout.expired(PlayerState.Playing, 4500, 13000, 12000))
     }
 
+    @Test fun aSeekIsNotAStall() {
+        val timeout = PlaybackTimeout(true, 0)
+        assertFalse(timeout.expired(PlayerState.Playing, 60_000, 500, 12_000))
+        assertFalse(timeout.expired(PlayerState.Buffering(0), 900_000, 1_000, 12_000)) // seek forward
+        assertTrue(timeout.afterSeek(1_000))
+        assertFalse(timeout.expired(PlayerState.Buffering(50), 900_000, 18_000, 12_000)) // 17 s refill: still the seek's
+        assertTrue(timeout.expired(PlayerState.Buffering(50), 900_000, 21_500, 12_000))
+        assertFalse(timeout.afterSeek(21_500))
+    }
+
     @Test fun pausedMovieAndLiveStreamCanKeepTheSamePosition() {
         val movie = PlaybackTimeout(true, 0)
         assertFalse(movie.expired(PlayerState.Paused, 300, 60000, 12000))

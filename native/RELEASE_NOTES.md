@@ -1,3 +1,10 @@
+## ZIPTV Pro 12.0.3
+
+**Fixes**
+- PC and Mac: seeking no longer crashes the app now and then (it could happen while the player was lining up a different quality in the background).
+- Seeking no longer makes the player jump to another link that was playing fine. The wait after a seek is no longer taken for a slow or broken link.
+- Starting a live channel while a movie was playing could crash the app.
+
 ## ZIPTV Pro 12.0.2
 
 **Changes**

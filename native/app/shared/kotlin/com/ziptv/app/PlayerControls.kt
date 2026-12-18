@@ -116,6 +116,9 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
     var boxX by remember { mutableFloatStateOf(0f) }
     val anchors = remember { mutableStateMapOf<Pop, Float>() }
     fun at(p: Pop) = Modifier.onGloballyPositioned { anchors[p] = it.positionInRoot().x + it.size.width / 2f }
+    // A movie -> live switch in place (Live page preview) crashed reshaping the row: a ControlIcon's remembered slot held
+    // another composable's state (12.0.2, ClassCastException). ponytail: not reproduced; a new kind builds the chrome fresh.
+    androidx.compose.runtime.key(item.kind) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.matchParentSize()
         .onGloballyPositioned { boxX = it.positionInRoot().x }) {
     var pop by remember { mutableStateOf(Pop.None) }
@@ -403,6 +406,7 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
         }
         Pop.None -> {}
     }
+}
 }
 }
 

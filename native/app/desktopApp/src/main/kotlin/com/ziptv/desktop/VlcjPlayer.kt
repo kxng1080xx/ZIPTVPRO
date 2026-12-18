@@ -161,7 +161,13 @@ class VlcjPlayer : VideoPlayer {
             })
         }
 
+        /** Worker thread only. A seek's cancelStandby() and the switch thread can both close the standby: a second
+         *  stop() on the released player crashed VLC (input_resource_Terminate). */
+        var closed = false
+            private set
         fun close() {
+            if (closed) return
+            closed = true
             isActive = false
             runCatching { mp.controls().stop() }
             runCatching { mp.release() }
@@ -294,7 +300,7 @@ class VlcjPlayer : VideoPlayer {
             if (!urgent) {
                 val parkedAt = sb.position
                 if (parkedAt > active.position + 100L) {
-                    worker.execute { if (!sb.isActive) sb.mp.controls().setPause(true) }
+                    worker.execute { if (!sb.isActive && !sb.closed) sb.mp.controls().setPause(true) }
                     val syncDeadline = System.currentTimeMillis() + 8_500L
                     while (System.currentTimeMillis() < syncDeadline) {
                         if (switchGen.get() != gen) { worker.execute { sb.close() }; return@execute }

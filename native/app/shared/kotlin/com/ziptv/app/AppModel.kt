@@ -95,14 +95,23 @@ internal class PlaybackTimeout(private val seekable: Boolean, startedAt: Long) {
     var lastProgress = startedAt
         private set
     private var lastPosition = -1L
+    private var seekedAt = Long.MIN_VALUE / 2
+
+    /** Within [LOAD_TIMEOUT_MS] of a seek: buffering is the seek's, not a slow or dead link. */
+    fun afterSeek(now: Long) = now - seekedAt < LOAD_TIMEOUT_MS
 
     fun expired(state: PlayerState, position: Long, now: Long, limit: Long): Boolean {
+        // ponytail: a seek is read as the clock jumping (back, or 5 s+ ahead in one 500 ms tick), so every seekTo caller counts.
+        if (seekable && lastPosition >= 0 && (position < lastPosition - 1_500 || position > lastPosition + 5_000)) {
+            seekedAt = now
+            lastProgress = now
+        }
         if (state == PlayerState.Paused || (state == PlayerState.Playing && (!seekable || position != lastPosition))) {
             lastProgress = now
         }
         lastPosition = position
         return (state == PlayerState.Playing || state is PlayerState.Buffering || state == PlayerState.Idle) &&
-            now - lastProgress > limit
+            now - lastProgress > if (afterSeek(now)) maxOf(limit, LOAD_TIMEOUT_MS) else limit
     }
 }
 
@@ -1450,7 +1459,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                         } else {
                             lowSpeedSince = 0L
                         }
-                    } else if (s is PlayerState.Buffering && hasPlayed) {
+                    } else if (s is PlayerState.Buffering && hasPlayed && !timeout.afterSeek(t)) {
                         if (bufferingSince == 0L) {
                             bufferingSince = t
                             probeTopCandidates(session)
