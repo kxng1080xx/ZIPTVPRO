@@ -30,7 +30,7 @@ android {
 
     defaultConfig {
         applicationId = "com.iptv.player.zero" // = v9: v10 installs over v9 (same debug signing key)
-        minSdk = 24
+        minSdk = 22 // Fire OS 5 (Android 5.1)
         targetSdk = 36
         versionName = providers.gradleProperty("ziptv.version").get()
         versionCode = providers.gradleProperty("ziptv.versionCode").get().toInt()
@@ -55,6 +55,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true // Fire OS 5: Java 8+ APIs (forEach, newKeySet, toPath) are API 24+
     }
     buildFeatures { compose = true }
     packaging { jniLibs { useLegacyPackaging = true } }
@@ -65,6 +66,7 @@ kotlin { jvmToolchain(17) }
 tasks.named("preBuild") { dependsOn(copyLogoIndex, writeTmdbToken) }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5") // _nio: AppModel uses File.toPath
     val bom = platform("androidx.compose:compose-bom:2025.06.00") // newer BOMs need AGP 9.1+
     implementation(bom)
     implementation("androidx.compose.ui:ui")

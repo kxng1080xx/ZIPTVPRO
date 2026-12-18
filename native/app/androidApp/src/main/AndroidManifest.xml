@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- QuickJS says API 23 (its .so needs Android 6 libc). Fire OS 5 (API 22) still installs; JsRuntime turns the
+         load failure into a normal error, so only the JS plugin (anime) sources are off there. -->
+    <uses-sdk tools:overrideLibrary="com.dokar.quickjs" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

@@ -182,7 +182,7 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
     /** HDR types the screen takes + hardware decoders (libVLC uses MediaCodec; software 4K/10-bit stutters on TV boxes). */
     @Suppress("DEPRECATION")
     private fun detectCaps(): com.ziptv.sources.DeviceCaps {
-        val hdr = activity.windowManager.defaultDisplay.hdrCapabilities?.supportedHdrTypes?.toSet().orEmpty()
+        val hdr = if (android.os.Build.VERSION.SDK_INT < 24) emptySet() else activity.windowManager.defaultDisplay.hdrCapabilities?.supportedHdrTypes?.toSet().orEmpty()
         val hw = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.filter { c ->
             !c.isEncoder && if (android.os.Build.VERSION.SDK_INT >= 29) c.isHardwareAccelerated
             else !c.name.startsWith("OMX.google.", true) && !c.name.startsWith("c2.android.", true)

@@ -1,3 +1,8 @@
+## ZIPTV Pro 12.0.4
+
+**Changes**
+- Fire TV: the app now installs and runs on older Fire TV devices with Fire OS 5 (Fire TV Stick 1st and 2nd gen, Fire TV box 1st and 2nd gen). Anime sources are not available on those devices; everything else works.
+
 ## ZIPTV Pro 12.0.3
 
 **Fixes**

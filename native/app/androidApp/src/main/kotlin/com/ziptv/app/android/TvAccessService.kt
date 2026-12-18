@@ -83,7 +83,7 @@ class TvAccessService : Service() {
             .setShowWhen(false)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .addAction(@Suppress("DEPRECATION") Notification.Action.Builder(0, "Stop", stop).build()) // int-icon form: API 20 (Fire OS 5)
             .build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         else startForeground(ID, n)

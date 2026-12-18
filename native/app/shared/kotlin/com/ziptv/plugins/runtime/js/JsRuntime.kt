@@ -13,9 +13,15 @@ internal class JsRuntime {
     suspend fun <T> use(block: suspend QuickJs.() -> T): T {
         val dispatcher = (coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher)
             ?: pluginDispatcher
-        return quickJs(dispatcher) {
-            configurePluginRuntime()
-            block()
+        // Android 5 (Fire OS 5): libquickjs needs API 23 symbols, so it cannot load. Callers catch Exception, not Error:
+        // turn the load failure into one so JS plugin sources come back empty instead of crashing the app.
+        return try {
+            quickJs(dispatcher) {
+                configurePluginRuntime()
+                block()
+            }
+        } catch (e: LinkageError) {
+            throw IllegalStateException("QuickJS unavailable on this device", e)
         }
     }
 
