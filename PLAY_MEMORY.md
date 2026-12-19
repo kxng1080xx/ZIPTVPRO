@@ -138,8 +138,11 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   - Not done on v10-native tv/app.js.
 - 2026-12-19: Live froze 5-15 s in on a Samsung TV (/play, Tizen's own HLS player, straight from the provider): the
   provider cuts the session and nothing on the page reopened it (the app's LiveReader relay does this, the web has
-  none). watchLive(): a channel that played then stops moving 6 s is reopened (startLive(c, retries)); 5 in a row
-  without 30 s of picture -> toast. Not device-tested.
+  none). watchLive(): a channel that played then stops moving 2 s is reopened (startLive(c, retries)); 5 in a row
+  that bring back under 1 s of picture -> toast (30 s gave up after ~1 min on a provider cutting every 5-15 s).
+  Not device-tested. Found: an http provider on https /play plays live through /api/proxy (backend.js path()),
+  i.e. video through Cloudflare, against the rule above; likely why both Chrome and the TV freeze. Owner to decide.
+  Seamless needs a relay: the PC's /tv page with .ts through LiveReader (offered, not done).
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).

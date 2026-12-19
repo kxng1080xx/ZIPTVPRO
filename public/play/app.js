@@ -1328,8 +1328,9 @@ function startLive(c, retries) {
   if (p && p.catch) p.catch(() => { if (window.MediaSource && live && live.list[live.i] === c && !engine) { teardown(); mse(); } });
 }
 // Provider session cuts (some panels every ~5-25 s): the browser's player (Tizen/webOS HLS, hls.js, mpegts.js) just
-// freezes, there's no relay to splice like the app's. A channel that played and then stops moving for 6 s is
-// reopened (a fresh session). 5 reopens in a row without 30 s of picture: it's really down.
+// freezes, there's no relay to splice like the app's. A channel that played and then stops moving for 2 s is
+// reopened (a fresh session). 5 reopens in a row that each bring back under 1 s of picture (a channel that never comes back is the 20 s start timer's): it's really down.
+// ponytail: 2 s is the floor before ordinary buffering hiccups start costing a reopen; seamless needs a relay (the PC's /tv).
 function watchLive(c, retries) {
   clearInterval(watchLive.timer);
   var last = video.currentTime, since = Date.now(), played = 0;
@@ -1337,12 +1338,12 @@ function watchLive(c, retries) {
     if (!live || live.list[live.i] !== c) return clearInterval(watchLive.timer);
     var t = video.currentTime, now = Date.now();
     if ((video.paused && !video.ended) || t !== last) { if (t > last && t - last < 5) played += t - last; last = t; since = now; return; }
-    if (!played || now - since < 6000) return; // not started yet (the 20 s start timer covers that) or a short hiccup
+    if (!played || now - since < 2000) return; // not started yet (the 20 s start timer covers that) or a short hiccup
     clearInterval(watchLive.timer);
-    var n = played >= 30 ? 0 : retries + 1;
+    var n = played >= 1 ? 0 : retries + 1;
     if (n >= 5) { teardown(); return toast('This channel keeps stopping. Try another channel'); }
     startLive(c, n);
-  }, 1000);
+  }, 500);
 }
 function playLive(list, i, preview) {
   vodItem = null; nextOf = null; srcs = null;
