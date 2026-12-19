@@ -136,6 +136,10 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
     with ports of logo_key/KeyIndex::lookup in titles.js (check: node scripts/check-play-guide.mjs), then the
     provider's get_simple_data_table. Channel items carry raw (provider name) and epg (epg_channel_id / tvg-id).
   - Not done on v10-native tv/app.js.
+- 2026-12-19: Live froze 5-15 s in on a Samsung TV (/play, Tizen's own HLS player, straight from the provider): the
+  provider cuts the session and nothing on the page reopened it (the app's LiveReader relay does this, the web has
+  none). watchLive(): a channel that played then stops moving 6 s is reopened (startLive(c, retries)); 5 in a row
+  without 30 s of picture -> toast. Not device-tested.
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).

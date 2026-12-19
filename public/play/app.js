@@ -1303,10 +1303,11 @@ function startHls(url) {
   });
 }
 // Live: MPEG-TS through the PC (first frame in ~1-2 s, survives provider session cuts); HLS if this TV can't run mpegts.js.
-function startLive(c) {
+function startLive(c, retries) {
   teardown();
   var id = enc(c.id), ts = PLAY.live(c.id, 'ts'), m3u8 = PLAY.live(c.id, 'm3u8'); // straight from the provider
-  api('watched?id=' + id);
+  if (!retries) api('watched?id=' + id);
+  watchLive(c, retries || 0);
   // web: a provider that blocks web players never errors, it just never starts. Say so after 20 s.
   clearTimeout(startLive.timer);
   startLive.timer = setTimeout(() => { if (live && live.list[live.i] === c && video.readyState < 3) { teardown(); PLAY.liveError(c.id).then(toast); } }, 20000);
@@ -1325,6 +1326,23 @@ function startLive(c) {
   video.src = native ? m3u8 : ts;
   var p = video.play();
   if (p && p.catch) p.catch(() => { if (window.MediaSource && live && live.list[live.i] === c && !engine) { teardown(); mse(); } });
+}
+// Provider session cuts (some panels every ~5-25 s): the browser's player (Tizen/webOS HLS, hls.js, mpegts.js) just
+// freezes, there's no relay to splice like the app's. A channel that played and then stops moving for 6 s is
+// reopened (a fresh session). 5 reopens in a row without 30 s of picture: it's really down.
+function watchLive(c, retries) {
+  clearInterval(watchLive.timer);
+  var last = video.currentTime, since = Date.now(), played = 0;
+  watchLive.timer = setInterval(() => {
+    if (!live || live.list[live.i] !== c) return clearInterval(watchLive.timer);
+    var t = video.currentTime, now = Date.now();
+    if ((video.paused && !video.ended) || t !== last) { if (t > last && t - last < 5) played += t - last; last = t; since = now; return; }
+    if (!played || now - since < 6000) return; // not started yet (the 20 s start timer covers that) or a short hiccup
+    clearInterval(watchLive.timer);
+    var n = played >= 30 ? 0 : retries + 1;
+    if (n >= 5) { teardown(); return toast('This channel keeps stopping. Try another channel'); }
+    startLive(c, n);
+  }, 1000);
 }
 function playLive(list, i, preview) {
   vodItem = null; nextOf = null; srcs = null;
