@@ -33,7 +33,7 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
 | `functions/api/config.js` | Returns `{ tmdbToken }` from the Pages env `TMDB_TOKEN` |
 | `functions/api/device.js` | (shared with the apps) accepts platform `web` |
 | `public/play/titles.js` | Ports of `clean_title` (tmdb.rs), `match_key`/`fold` (lib.rs), `clean_channel_name` (names.rs) |
-| `public/play/web.css` | Sign-in card only |
+| `public/play/web.css` | /play-only styles: sign-in card, Settings, Guide, touch, and the phone layout |
 
 ## Keeping it 1:1 with the app
 - When v11's `tv/app.js` changes, re-copy it and re-apply the hooks listed above (grep `PLAY.` in the copy).
@@ -49,7 +49,7 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
 - http-only providers: lists load (via proxy), but their video can't play on the https page (mixed content).
   Movies/episodes fall back to sources; live TV needs the provider to answer on https too.
 - Without a TMDB token, Cinemeta supplies the IMDb/TMDB ids the sources need.
-- Layout is TV-sized: fine on desktop, small on phones.
+- Phones in landscape get the TV layout as is (it fits; bigger text pushed the live preview's name off screen).
 - No recordings.
 
 ## Log
@@ -143,7 +143,10 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   Not device-tested. Found: an http provider on https /play plays live through /api/proxy (backend.js path()),
   i.e. video through Cloudflare, against the rule above; likely why both Chrome and the TV freeze. Owner to decide.
   Seamless needs a relay: the PC's /tv page with .ts through LiveReader (offered, not done).
+- 2026-12-20: Phone layout (portrait, width <= 600px) in web.css only, app.css untouched: 1rem = 9px (was ~4.9px),
+  tabs in a floating bar at the bottom, Live stacks preview over the list, details put the poster above the text,
+  3-column catalogs, smaller episode stills, hourly guide labels, smaller player buttons. On touch only the open tab
+  lights up (a focused one stayed white). Checked with headless Chrome at 390x844 and 844x390 on a mock provider.
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).
-- Phone layout for /play (bigger root font under ~800px).

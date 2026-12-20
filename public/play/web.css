@@ -54,6 +54,7 @@ body { height: 100dvh; touch-action: manipulation; }
 .touch .f:focus:not(:focus-visible) { transform: none; }
 .touch .f:focus:not(:focus-visible)::after { opacity: 0; }
 .touch .f:active { transform: scale(0.97); }
+.touch .tab:focus:not(.on):not(:focus-visible) { background: transparent; color: #CED0D6; } /* only the open tab lights up */
 /* Portrait tablet: the TV canvas (1rem = 0.94vw) gets too small; a third bigger still fits every screen. */
 @media (orientation: portrait) { html.touch { font-size: 1.25vw; } }
 
@@ -71,3 +72,47 @@ body { height: 100dvh; touch-action: manipulation; }
 .gp.now { background: var(--high); }
 .gp.none { display: flex; align-items: center; }
 .gnow { position: absolute; top: -0.3rem; bottom: -0.3rem; width: 0.2rem; background: var(--live); z-index: 5; pointer-events: none; }
+
+/* Phones. The TV canvas (1rem = 0.94vw) is ~4px on a phone in portrait: fixed rem there, the tabs move to a floating
+   bar at the bottom, and the side-by-side pages stack. Landscape phones keep the TV layout. */
+@media (orientation: portrait) and (max-width: 600px) {
+  html, html.touch { font-size: 9px; }
+  :root { --tabbar: calc(7.2rem + env(safe-area-inset-bottom)); }
+  #nav .pill { position: fixed; left: 50%; bottom: calc(1.2rem + env(safe-area-inset-bottom)); transform: translateX(-50%); }
+  #nav .tab { padding: 0.9rem 1.3rem; }
+  #main { bottom: var(--tabbar); }
+  .toast, #blocked { bottom: calc(var(--tabbar) + 1.2rem); max-width: calc(100% - 3.2rem); }
+  .dlg { width: calc(100vw - 3.2rem); }
+  /* Home hero: no logo tile, the text gets the width */
+  .hero { height: calc(36rem + var(--nav)); }
+  .hlogo { display: none; }
+  .htext { left: 2rem; right: 2rem; bottom: 4.4rem; }
+  .htitle { font-size: 3.2rem; line-height: 3.8rem; }
+  .dots { right: 2rem; bottom: 2rem; }
+  /* Catalogs: three posters across */
+  .cat { padding: 0.8rem 1.6rem 2.4rem; }
+  .pr { width: 11.6rem; }
+  .cw { width: 22rem; }
+  .pgrid { grid-template-columns: repeat(auto-fill, minmax(10.4rem, 1fr)); gap: 1.6rem 1rem; }
+  /* Details: poster above the text */
+  .dbody { flex-direction: column; gap: 1.6rem; padding: 1.6rem 2rem; }
+  .dbody > .pimg { width: 16rem; padding-top: 24rem; }
+  .ep .still { width: 13rem; padding-top: 7.3rem; }
+  .ep .d { display: none; }
+  /* Live: the preview on top, the list under it */
+  .livep { flex-direction: column; left: 1rem; right: 1rem; bottom: 1rem; gap: 1rem; }
+  .preview { order: -1; flex: none; }
+  .preview .guide { max-height: 13rem; }
+  .lpanel { flex: 1; min-width: 0; max-width: none; min-height: 0; }
+  /* Guide page: narrower channel column */
+  .guidev { padding: 0 1rem 4rem; }
+  .gch { width: 13rem; padding: 0 0.6rem; gap: 0.6rem; }
+  .gch .logo { width: 3.2rem; height: 3.2rem; }
+  .gtimes { margin-left: 14rem; }
+  .gtimes span:nth-child(even) { display: none; } /* half-hour labels overlap: hourly only */
+  /* Player controls: smaller round buttons so a row holds more */
+  .osd { padding: 4rem 1.6rem calc(1.6rem + env(safe-area-inset-bottom)); }
+  .osd .btns { gap: 0.8rem; }
+  .osd .btn.ib { width: 4.8rem; height: 4.8rem; }
+  .osd .btn.ib[data-c="play"] { width: 5.8rem; height: 5.8rem; }
+}
