@@ -1,3 +1,8 @@
+## ZIPTV Pro 12.0.5
+
+**Fixes**
+- TV: websites in web tabs no longer look zoomed in. Pages now get their normal desktop layout instead of the oversized tablet one, and the remote cursor still points and clicks in the right place.
+
 ## ZIPTV Pro 12.0.4
 
 **Changes**
