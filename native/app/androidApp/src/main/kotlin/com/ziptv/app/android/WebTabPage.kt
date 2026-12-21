@@ -12,7 +12,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,25 +22,37 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.roundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ziptv.app.WebControls
 import com.ziptv.core.AdBlock
 import com.ziptv.core.WebTab
 
+/** CSS px a TV web page is laid out across. A TV reports ~960 dp, which sites take for a tablet and blow
+ *  everything up; this many gives them their desktop layout. ponytail: one width for all TVs, a per-tab
+ *  zoom setting if some site wants another. */
+private const val TV_PAGE_WIDTH = 1280f
+
 /** A web tab: WebView + ad blocker. On TV the remote drives it with a cursor or by jumping between links. */
 @Composable
 fun WebTabPage(tab: WebTab, adblock: AdBlock?, controls: WebControls, tv: Boolean, modifier: Modifier) {
     var cursor by remember { mutableStateOf<Offset?>(null) }
-    Box(modifier) {
+    BoxWithConstraints(modifier) {
+        val zoom = if (tv) (maxWidth.value / TV_PAGE_WIDTH).coerceAtMost(1f) else 1f
         AndroidView(
             factory = { ctx ->
                 TvWebView(ctx, tv, controls, adblock) { cursor = it }.apply {
+                    this.zoom = zoom
                     loadUrl(tab.url)
                     if (tv) post { requestFocus() }
                 }
             },
-            modifier = Modifier.fillMaxSize(),
+            update = { it.zoom = zoom },
+            modifier = Modifier.fillMaxSize().zoomOut(zoom),
             onRelease = { it.hideFullscreen(); it.destroy() },
         )
         val at = cursor
@@ -52,6 +64,14 @@ fun WebTabPage(tab: WebTab, adblock: AdBlock?, controls: WebControls, tv: Boolea
     }
 }
 
+/** Lays the view out 1/z as big and draws it scaled by z, so the page gets more CSS px across the same screen. */
+private fun Modifier.zoomOut(z: Float) = if (z >= 1f) this else layout { m, c ->
+    val p = m.measure(Constraints.fixed((c.maxWidth / z).roundToInt(), (c.maxHeight / z).roundToInt()))
+    layout(c.maxWidth, c.maxHeight) {
+        p.placeWithLayer(0, 0) { scaleX = z; scaleY = z; transformOrigin = TransformOrigin(0f, 0f) }
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled", "ViewConstructor")
 private class TvWebView(
     ctx: Context,
@@ -60,6 +80,8 @@ private class TvWebView(
     private val adblock: AdBlock?,
     private val onCursor: (Offset?) -> Unit,
 ) : WebView(ctx) {
+    /** The scale [zoomOut] draws this view at: cursor maths is in view px, the overlay in screen px. */
+    var zoom = 1f
     @Volatile private var pageUrl = ""
     private var cx = -1f
     private var cy = -1f
@@ -131,8 +153,10 @@ private class TvWebView(
         super.onSizeChanged(w, h, ow, oh)
         if (cx < 0) { cx = w / 2f; cy = h / 2f }
         cx = cx.coerceIn(0f, w.toFloat()); cy = cy.coerceIn(0f, h.toFloat())
-        if (tv) onCursor(Offset(cx, cy))
+        if (tv) showCursor()
     }
+
+    private fun showCursor() = onCursor(Offset(cx * zoom, cy * zoom))
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         if (!tv) return super.dispatchKeyEvent(e)
@@ -159,8 +183,8 @@ private class TvWebView(
             return true
         }
         if (e.action != KeyEvent.ACTION_DOWN) return true
-        val step = resources.displayMetrics.density * (10 + minOf(e.repeatCount, 15) * 3)
-        val margin = resources.displayMetrics.density * 24
+        val step = resources.displayMetrics.density * (10 + minOf(e.repeatCount, 15) * 3) / zoom
+        val margin = resources.displayMetrics.density * 24 / zoom
         when (dir) {
             "left" -> { if (cx <= 0f) return false; cx -= step } // at the edge: let the app's rail take focus
             "right" -> cx += step
@@ -168,7 +192,7 @@ private class TvWebView(
             "down" -> if (cy >= height - margin) scrollPage(step * 2) else cy += step
         }
         cx = cx.coerceIn(0f, width.toFloat()); cy = cy.coerceIn(0f, height.toFloat())
-        onCursor(Offset(cx, cy))
+        showCursor()
         return true
     }
 
