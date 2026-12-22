@@ -230,6 +230,15 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     var fullscreen by mutableStateOf(false)
     /** A web tab's page is fullscreen (its video): rail, header and toolbar hide, the window goes fullscreen. */
     var webFullscreen by mutableStateOf(false)
+    /** The user hid the bars over web tabs (the app's tabs and the page toolbar); Back or Up at the top shows them. */
+    var webBarsHidden by mutableStateOf(false)
+    private val webZoomFile = File(platform.dataDir, "web_zoom")
+    /** TV web tabs: the scale pages are drawn at. 0.6 = a 960 dp TV gives pages 1600 CSS px, a desktop layout. */
+    var webZoom by mutableStateOf(runCatching { webZoomFile.readText().toFloat() }.getOrNull()?.takeIf { it in WEB_ZOOMS } ?: 0.6f); private set
+    fun cycleWebZoom() {
+        webZoom = WEB_ZOOMS[(WEB_ZOOMS.indexOf(webZoom) + 1) % WEB_ZOOMS.size]
+        runCatching { webZoomFile.writeText(webZoom.toString()) }
+    }
     /** Detail pages opened from elsewhere (Home, Search). */
     var openMovie by mutableStateOf<com.ziptv.core.Movie?>(null)
     /** Movie playlist page (Movies tab). */
@@ -2021,3 +2030,6 @@ fun qualityBadge(rawName: String): String? {
         else -> null
     }
 }
+
+/** TV web tab zoom steps, the toolbar cycles through them: 100%, 75%, 60%, 50%. */
+private val WEB_ZOOMS = listOf(1f, 0.75f, 0.6f, 0.5f)

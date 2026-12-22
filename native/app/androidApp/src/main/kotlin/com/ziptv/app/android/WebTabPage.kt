@@ -12,7 +12,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,17 +32,13 @@ import com.ziptv.app.WebControls
 import com.ziptv.core.AdBlock
 import com.ziptv.core.WebTab
 
-/** CSS px a TV web page is laid out across. A TV reports ~960 dp, which sites take for a tablet and blow
- *  everything up; this many gives them their desktop layout. ponytail: one width for all TVs, a per-tab
- *  zoom setting if some site wants another. */
-private const val TV_PAGE_WIDTH = 1280f
-
 /** A web tab: WebView + ad blocker. On TV the remote drives it with a cursor or by jumping between links. */
 @Composable
 fun WebTabPage(tab: WebTab, adblock: AdBlock?, controls: WebControls, tv: Boolean, modifier: Modifier) {
     var cursor by remember { mutableStateOf<Offset?>(null) }
-    BoxWithConstraints(modifier) {
-        val zoom = if (tv) (maxWidth.value / TV_PAGE_WIDTH).coerceAtMost(1f) else 1f
+    Box(modifier) {
+        // A TV reports ~960 dp, which sites take for a tablet and blow up; the toolbar's Zoom zooms the page out.
+        val zoom = if (tv) controls.zoom else 1f
         AndroidView(
             factory = { ctx ->
                 TvWebView(ctx, tv, controls, adblock) { cursor = it }.apply {
@@ -109,6 +105,7 @@ private class TvWebView(
         controls.forward = { if (canGoForward()) goForward() }
         controls.reload = { reload() }
         controls.exitFullscreen = { hideFullscreen() }
+        controls.focusPage = { requestFocus() }
         webChromeClient = object : WebChromeClient() {
             override fun onReceivedTitle(view: WebView, title: String?) { controls.title = title.orEmpty() }
 

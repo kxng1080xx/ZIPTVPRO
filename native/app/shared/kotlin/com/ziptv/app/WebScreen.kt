@@ -1,5 +1,6 @@
 package com.ziptv.app
 
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Mouse
@@ -44,6 +46,10 @@ class WebControls(nav: String) {
     var reload: () -> Unit = {}
     /** TV: the page hands focus up to the toolbar (Up at the top of the page). */
     var focusToolbar: () -> Unit = {}
+    /** TV: focus goes into the page (the toolbar button that had it just went away). */
+    var focusPage: () -> Unit = {}
+    /** TV: the scale the page is drawn at (1 = as the TV reports its size; less = more page on screen). */
+    var zoom by mutableStateOf(1f)
     /** A video (or anything) on the page went fullscreen: the whole app goes fullscreen with it. */
     var fullscreen by mutableStateOf(false)
     var exitFullscreen: () -> Unit = {}
@@ -72,13 +78,17 @@ fun WebScreen(model: AppModel) {
     val controls = remember(tab.id, tab.url) { WebControls(tab.nav) }
     val tv = model.platform.device == DeviceClass.Tv
     val toolbar = remember { androidx.compose.ui.focus.FocusRequester() }
-    controls.focusToolbar = { runCatching { toolbar.requestFocus() } }
-    model.platform.BackHandler(enabled = controls.canGoBack && !model.fullscreen && !controls.fullscreen) { controls.back() }
+    controls.zoom = model.webZoom
+    val hidden = model.webBarsHidden && !controls.fullscreen
+    // Bars hidden: the first Up at the top of the page brings them back, the next one focuses the toolbar.
+    controls.focusToolbar = { if (model.webBarsHidden) model.webBarsHidden = false else runCatching { toolbar.requestFocus() } }
+    model.platform.BackHandler(enabled = controls.canGoBack && !model.fullscreen && !controls.fullscreen && !hidden) { controls.back() }
+    model.platform.BackHandler(enabled = hidden) { model.webBarsHidden = false }
     model.platform.BackHandler(enabled = controls.fullscreen) { controls.exitFullscreen() }
-    androidx.compose.runtime.LaunchedEffect(controls.fullscreen) { model.webFullscreen = controls.fullscreen }
+    androidx.compose.runtime.LaunchedEffect(controls.fullscreen, hidden) { model.webFullscreen = controls.fullscreen || hidden }
     androidx.compose.runtime.DisposableEffect(controls) { onDispose { model.webFullscreen = false } }
     Column(Modifier.fillMaxSize()) {
-        if (!controls.fullscreen) Row(
+        if (!controls.fullscreen && !hidden) Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -88,6 +98,9 @@ fun WebScreen(model: AppModel) {
             WebTabIcon(tab, Modifier.padding(start = 8.dp, end = 10.dp).size(20.dp))
             Text(controls.title.ifBlank { tab.name }, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (tv) Text("Zoom ${(model.webZoom * 100).roundToInt()}%", Modifier.focusRing(RoundedCornerShape(50))
+                .clip(RoundedCornerShape(50)).clickable { model.cycleWebZoom() }.padding(horizontal = 12.dp, vertical = 8.dp),
+                color = Z.text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             // TV remote: cursor or jump between links (the Menu key flips it too).
             if (tv) ToolButton(if (controls.nav == "cursor") Icons.Rounded.Mouse else Icons.Rounded.Link,
                 if (controls.nav == "cursor") "Cursor" else "Links") {
@@ -96,6 +109,8 @@ fun WebScreen(model: AppModel) {
             else ToolButton(Icons.AutoMirrored.Rounded.OpenInNew, "Open in browser") {
                 model.platform.openUrl(controls.url.ifBlank { tab.url })
             }
+            // Not on PC: WebView2 keeps Escape, so there would be no way back.
+            if (model.platform.device != DeviceClass.Desktop) ToolButton(Icons.Rounded.Fullscreen, "Hide bars") { model.webBarsHidden = true; controls.focusPage() }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             model.platform.WebPage(tab, model.adblock, model.adblockOn, controls, Modifier.fillMaxSize())
