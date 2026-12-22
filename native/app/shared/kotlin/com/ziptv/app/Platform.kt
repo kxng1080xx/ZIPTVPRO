@@ -74,7 +74,7 @@ interface VideoPlayer {
     var pictureSize: PictureSize
     /** Preferred audio language (ISO code, "en"): files with several audio tracks start on it. Next play(). */
     var audioLanguage: String
-    /** The next play() / switchSeamless() is 4K, HDR or Dolby Vision: Android opens that in ExoPlayer. */
+    /** The next play() / switchSeamless() is 4K, HDR or Dolby Vision: Android opens that in ExoPlayer, desktop gives it a bigger network cache. */
     var hardContent: Boolean
         get() = false
         set(_) {}

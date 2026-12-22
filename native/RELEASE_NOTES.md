@@ -1,3 +1,12 @@
+## ZIPTV Pro 12.1.2
+
+**Fixes**
+- PC and Mac: 4K plays much smoother. The graphics card now converts the picture's colors instead of the processor, which cuts processor use by roughly a third to a half. 10-bit video, which includes HDR, gains the most: it used to skip many frames.
+- PC and Mac: 4K and HDR links load further ahead (10 seconds instead of 3), so short network dips are less likely to pause them. They may take a little longer to start.
+
+**Changes**
+- PC and Mac: colors in HD and 4K video may look slightly different. They now follow the HD color standard.
+
 ## ZIPTV Pro 12.1.1
 
 **Fixes**

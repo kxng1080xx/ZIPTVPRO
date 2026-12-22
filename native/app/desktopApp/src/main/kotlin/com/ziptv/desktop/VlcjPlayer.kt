@@ -8,30 +8,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import com.ziptv.app.PlayerState
 import com.ziptv.app.Track
 import com.ziptv.app.VideoPlayer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import org.jetbrains.skia.Bitmap
-import org.jetbrains.skia.ColorAlphaType
-import org.jetbrains.skia.ColorType
-import org.jetbrains.skia.ImageInfo
+import uk.co.caprica.vlcj.binding.internal.libvlc_display_callback_t
+import uk.co.caprica.vlcj.binding.internal.libvlc_lock_callback_t
+import uk.co.caprica.vlcj.binding.internal.libvlc_unlock_callback_t
+import uk.co.caprica.vlcj.binding.internal.libvlc_video_cleanup_cb
+import uk.co.caprica.vlcj.binding.internal.libvlc_video_format_cb
+import uk.co.caprica.vlcj.binding.lib.LibVlc
 import uk.co.caprica.vlcj.factory.MediaPlayerFactory
 import uk.co.caprica.vlcj.media.MediaSlaveType
 import uk.co.caprica.vlcj.player.base.MediaPlayer
 import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
 import uk.co.caprica.vlcj.player.embedded.EmbeddedMediaPlayer
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.BufferFormat
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.BufferFormatCallback
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.RenderCallback
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.format.RV32BufferFormat
-import java.nio.ByteBuffer
+import uk.co.caprica.vlcj.player.embedded.videosurface.VideoSurface
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -39,7 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 /**
- * VLC 3 via vlcj, rendered into a Compose bitmap (not a heavyweight AWT
+ * VLC 3 via vlcj, drawn by Compose ([YuvFrame], not a heavyweight AWT
  * canvas) so the player controls can draw on top of the video.
  * Supports dual-decoder standby pre-buffering ("park-ahead & rendezvous") so adaptive quality switches
  * across separate hosts/files cross-cut on an exact decoded frame with zero black flash.
@@ -74,48 +69,69 @@ class VlcjPlayer : VideoPlayer {
     override val state: StateFlow<PlayerState> = _state
 
     // Compose can retain a frame after VLC delivers the next one.
-    @Volatile private var front: Bitmap? = null
+    @Volatile private var front: YuvFrame? = null
+    /** The frame the UI is drawing (and the GPU may still be uploading): VLC mustn't write into it. */
+    @Volatile private var drawing: YuvFrame? = null
     private val frame = mutableIntStateOf(0)
 
     private inner class Slot(@Volatile var isActive: Boolean) {
         val mp: EmbeddedMediaPlayer = factory.mediaPlayers().newEmbeddedMediaPlayer()
-        @Volatile var slotFront: Bitmap? = null
+        @Volatile var slotFront: YuvFrame? = null
         @Volatile var position = 0L
         @Volatile var duration = 0L
         @Volatile var slotState: PlayerState = PlayerState.Idle
-        private var pixels = ByteArray(0)
-        private var width = 0
-        private var height = 0
+        /**
+         * Frames allocated once per video size, used in turn. Never written: the one on screen ([front]), the one being
+         * drawn ([drawing]), this slot's newest. So 4: one is always free.
+         */
+        private var ring = emptyList<YuvFrame>()
+        private var turn = 0
+        private var writing: YuvFrame? = null
 
         init {
-            val formatCb = object : BufferFormatCallback {
-                override fun getBufferFormat(sourceWidth: Int, sourceHeight: Int): BufferFormat {
-                    width = sourceWidth; height = sourceHeight
-                    pixels = ByteArray(width * height * 4)
-                    slotFront = null
-                    return RV32BufferFormat(sourceWidth, sourceHeight)
+            // libVLC's own callbacks, not vlcj's: those hide the source's format (needed to take 10-bit frames as they
+            // are; VLC converts them on the CPU, twice) and copy every frame once more. VLC calls all of these in turn on
+            // its video thread. The surface holds them, so the GC can't take them from under VLC.
+            mp.videoSurface().set(object : VideoSurface(null) {
+                val setup = libvlc_video_format_cb { _, chroma, width, height, pitches, lines ->
+                    runCatching {
+                        val tenBit = YuvFrame.isTenBit(String(chroma.pointer.getByteArray(0, 4), Charsets.ISO_8859_1))
+                        // Old frames aren't closed: the screen may still hold one; the GC frees them.
+                        ring = List(4) { YuvFrame(width.value, height.value, tenBit) }
+                        slotFront = null
+                        // VLC only gives the padded size here. Not asked on this thread: VLC may be holding its lock.
+                        val frames = ring
+                        runCatching { worker.execute { if (!closed) mp.video().videoDimension()?.let { d -> frames.forEach { it.crop(d.width, d.height) } } } }
+                        chroma.pointer.write(0, YuvFrame.chroma(tenBit).toByteArray(), 0, 4)
+                        pitches.pointer.write(0, ring[0].pitches, 0, 3)
+                        lines.pointer.write(0, ring[0].lines, 0, 3)
+                        1
+                    }.getOrDefault(0) // 0 = no video
                 }
-                override fun newFormatSize(bufferWidth: Int, bufferHeight: Int, displayWidth: Int, displayHeight: Int) {}
-                override fun allocatedBuffers(buffers: Array<out ByteBuffer>) {}
-            }
-            val renderCb = object : RenderCallback {
-                override fun lock(mediaPlayer: MediaPlayer) {}
-                override fun display(mediaPlayer: MediaPlayer, nativeBuffers: Array<out ByteBuffer>, bufferFormat: BufferFormat, displayWidth: Int, displayHeight: Int) {
-                    val buf = nativeBuffers[0]
-                    buf.rewind(); buf.get(pixels, 0, minOf(pixels.size, buf.remaining()))
-                    // RV32 is BGRA in memory. Named outright: Skia's N32 is BGRA on Windows but needn't be elsewhere.
-                    val bmp = Bitmap()
-                    if (!bmp.installPixels(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), pixels, width * 4)) return
-                    bmp.setImmutable()
-                    slotFront = bmp
-                    if (isActive) {
-                        front = bmp
-                        frame.intValue++
+                val cleanup = libvlc_video_cleanup_cb { }
+                val lock = libvlc_lock_callback_t { _, planes ->
+                    var next: YuvFrame
+                    do next = ring[turn++ % ring.size] while (next === slotFront || next === front || next === drawing)
+                    writing = next
+                    next.memory.forEachIndexed { i, m -> planes.pointer.setPointer(i.toLong() * com.sun.jna.Native.POINTER_SIZE, m) }
+                    null
+                }
+                val unlock = libvlc_unlock_callback_t { _, _, _ -> }
+                val display = libvlc_display_callback_t { _, _ ->
+                    writing?.let {
+                        it.written()
+                        slotFront = it
+                        if (isActive) {
+                            front = it
+                            frame.intValue++
+                        }
                     }
                 }
-                override fun unlock(mediaPlayer: MediaPlayer) {}
-            }
-            mp.videoSurface().set(factory.videoSurfaces().newVideoSurface(formatCb, renderCb, true))
+                override fun attach(mediaPlayer: MediaPlayer) {
+                    LibVlc.libvlc_video_set_format_callbacks(mediaPlayer.mediaPlayerInstance(), setup, cleanup)
+                    LibVlc.libvlc_video_set_callbacks(mediaPlayer.mediaPlayerInstance(), lock, unlock, display, null)
+                }
+            })
             mp.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
                 override fun timeChanged(mediaPlayer: MediaPlayer, newTime: Long) {
                     position = newTime.coerceAtLeast(0)
@@ -185,11 +201,10 @@ class VlcjPlayer : VideoPlayer {
     }
 
     override var deinterlace = false
+    override var hardContent = false
     override var upscale = false
     override val anime4kSupported = true
     override var anime4k by mutableStateOf(false) // state: the next frame drawn picks it up
-    /** Compiled once; null = this Skia can't compile it (the button still toggles, the picture stays plain). */
-    private val anime4kEffect by lazy { runCatching { org.jetbrains.skia.RuntimeEffect.makeForShader(com.ziptv.app.ANIME4K_SKSL) }.getOrNull() }
     override var audioLanguage = "en"
     override var volume: Int = 100
         set(v) { field = v.coerceIn(0, 100); active.mp.audio().setVolume(field) }
@@ -209,6 +224,10 @@ class VlcjPlayer : VideoPlayer {
 
     private fun mediaOpts(startMs: Long): Array<String> = buildList {
         if (startMs > 0) add(":start-time=${"%.2f".format(Locale.US, startMs / 1000.0)}")
+        // 4K remuxes run 40-80 Mbps: 3 s of cache (the factory default) runs dry at the first network dip.
+        if (hardContent) add(":network-caching=10000")
+        // Windows: d3d11va frames never reached the frame callback (black movies), so GPU decoding is off there.
+        // Mac is unaffected: VLC's separate videotoolbox decoder still decodes HEVC on the GPU (checked in VLC's log).
         if (System.getenv("ZIPTV_HW_DECODE") == null) add(":avcodec-hw=none")
         if (deinterlace) { add(":deinterlace=1"); add(":deinterlace-mode=yadif2x") }
         if (upscale) { add(":video-filter=sharpen"); add(":sharpen-sigma=0.45") }
@@ -381,45 +400,16 @@ class VlcjPlayer : VideoPlayer {
     override fun Surface(modifier: Modifier) {
         Canvas(modifier.clipToBounds()) {
             frame.intValue
-            val bmp = front ?: return@Canvas
-            val img = bmp.asComposeImageBitmap()
-            val sx = size.width / img.width; val sy = size.height / img.height
+            val picture = front ?: return@Canvas
+            drawing = picture
+            val sx = size.width / picture.width; val sy = size.height / picture.height
             val (w, h) = when (pictureSize) {
-                com.ziptv.app.PictureSize.Fit -> minOf(sx, sy).let { (img.width * it).toInt() to (img.height * it).toInt() }
-                com.ziptv.app.PictureSize.Fill -> maxOf(sx, sy).let { (img.width * it).toInt() to (img.height * it).toInt() }
+                com.ziptv.app.PictureSize.Fit -> minOf(sx, sy).let { (picture.width * it).toInt() to (picture.height * it).toInt() }
+                com.ziptv.app.PictureSize.Fill -> maxOf(sx, sy).let { (picture.width * it).toInt() to (picture.height * it).toInt() }
                 com.ziptv.app.PictureSize.Stretch -> size.width.toInt() to size.height.toInt()
             }
             val x = ((size.width - w) / 2).toInt(); val y = ((size.height - h) / 2).toInt()
-            val effect = if (anime4k) anime4kEffect else null
-            if (effect != null) drawIntoCanvas { drawAnime4k(it.nativeCanvas, effect, bmp, x, y, w, h) }
-            else drawImage(
-                img, srcOffset = IntOffset.Zero, srcSize = IntSize(img.width, img.height),
-                dstOffset = IntOffset(x, y),
-                dstSize = IntSize(w, h),
-                filterQuality = if (upscale) androidx.compose.ui.graphics.FilterQuality.High else androidx.compose.ui.graphics.FilterQuality.Low,
-            )
+            drawIntoCanvas { picture.draw(it.nativeCanvas, x, y, w, h, sharpScaling = upscale, anime4k = anime4k) }
         }
-    }
-
-    /**
-     * The frame scaled into (x, y, w, h), then [com.ziptv.app.ANIME4K_SKSL] over it. Bilinear, not v9's Catmull-Rom: the
-     * shader reads the picture ~15 times a pixel and a Catmull-Rom read is 16 texel fetches (~240 a pixel: Anime4K lagged
-     * on a Retina screen); bilinear is one hardware fetch. ponytail: Catmull-Rom once into a saveLayer with the shader as
-     * its ImageFilter brings the bicubic base back at about this cost, if the softer base shows.
-     */
-    private fun drawAnime4k(canvas: org.jetbrains.skia.Canvas, effect: org.jetbrains.skia.RuntimeEffect, bmp: Bitmap, x: Int, y: Int, w: Int, h: Int) {
-        val (px, py) = com.ziptv.app.anime4kPx(bmp.width, bmp.height, w.toFloat(), h.toFloat(), com.ziptv.app.PictureSize.Stretch)
-        val local = org.jetbrains.skia.Matrix33.makeTranslate(x.toFloat(), y.toFloat()).makeConcat(org.jetbrains.skia.Matrix33.makeScale(px, py))
-        val image = org.jetbrains.skia.Image.makeFromBitmap(bmp)
-        val src = image.makeShader(org.jetbrains.skia.FilterTileMode.CLAMP, org.jetbrains.skia.FilterTileMode.CLAMP,
-            org.jetbrains.skia.FilterMipmap(org.jetbrains.skia.FilterMode.LINEAR, org.jetbrains.skia.MipmapMode.NONE), local)
-        val builder = org.jetbrains.skia.RuntimeShaderBuilder(effect)
-        builder.uniform("px", px, py)
-        builder.uniform("sharp", com.ziptv.app.ANIME4K_SHARP)
-        builder.child("image", src)
-        val shader = builder.makeShader()
-        val paint = org.jetbrains.skia.Paint().apply { this.shader = shader }
-        canvas.drawRect(org.jetbrains.skia.Rect.makeXYWH(x.toFloat(), y.toFloat(), w.toFloat(), h.toFloat()), paint)
-        paint.close(); shader.close(); builder.close(); src.close(); image.close()
     }
 }
