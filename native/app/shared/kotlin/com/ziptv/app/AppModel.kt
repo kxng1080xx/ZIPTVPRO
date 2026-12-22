@@ -85,6 +85,9 @@ sealed interface Screen {
 private const val MAX_RETRIES = 4
 private const val LOAD_TIMEOUT_MS = 20_000L // loading this long with no picture counts as a failed attempt
 private const val VOD_TIMEOUT_MS = 12_000L  // movies/episodes have a backup (the built-in sources), so give up on a link sooner
+/** How long the filler card offers the next story episode. */
+const val FILLER_OFFER_SECS = 15
+private const val HARD_TIMEOUT_MS = 30_000L // 4K / HDR: big files on slow hosts take a while to start
 private const val INITIAL_LINEUP_MS = 3_000L // brief window for top-rung discovery when Play is pressed outside Details
 private const val LINEUP_TTL_MS = 20 * 60_000L
 private const val THROTTLE_COOLDOWN_MS = 75_000L
@@ -369,18 +372,19 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     fun cancelUpNext() { upNextCancelled = true; upNext = null }
 
     // ------------------------------------------------------------ filler skip (anime)
-    /** Anime tab, a filler episode (animefillerlist.com): the next canon episode, offered for 7 s once it plays. */
+    /** A filler episode (animefillerlist.com), from any tab: the next canon episode, offered for [FILLER_OFFER_SECS] once it
+     *  plays. Shows the site doesn't list cost one cached lookup; a same-named live-action show fails the title match. */
     var fillerSkip by mutableStateOf<Playable?>(null); private set
     var fillerSkipIn by mutableStateOf(0); private set
     private var fillerJob: Job? = null
 
     private fun checkFiller(item: Playable) {
         dismissFiller()
-        if (!playingAnime || item.kind != PlayKind.Episode || item.seriesId == null) return
+        if (item.kind != PlayKind.Episode || item.seriesId == null) return
         fillerJob = scope.launch {
             val canon = withContext(Dispatchers.IO) { runCatching { nextCanon(item) }.getOrNull() } ?: return@launch
             while (nowPlaying === item && !(streamOf === item && player.state.value == PlayerState.Playing)) delay(500)
-            for (s in 7 downTo 1) {
+            for (s in FILLER_OFFER_SECS downTo 1) {
                 if (nowPlaying !== item) break
                 fillerSkip = canon; fillerSkipIn = s
                 delay(1000)
@@ -389,17 +393,22 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         }
     }
 
-    /** The first non-filler episode after [item], when [item] is filler. Overall number = place in the episode list
-     *  (specials left out). ponytail: assumes the list starts at episode 1; a provider missing early episodes shifts it. */
+    /** The first non-filler episode after [item], when [item] is filler. Numbers as on animefillerlist.com: place in the
+     *  episode list (specials left out), lined up by title where IMDb's list drifts ([Fillers.number]). */
     private fun nextCanon(item: Playable): Playable? {
         val lib = library ?: return null
         val sid = item.seriesId ?: return null
-        val show = item.title.substringBefore(" · ")
-        val fillers = Fillers.of(show).ifEmpty { return null }
+        val show = item.title.substringBefore(" \u00b7 ")
+        fun no(why: String): Playable? { DebugLog.add("Filler check: ${item.title} $why"); return null }
+        val site = Fillers.of(show) ?: return no("- no filler list at animefillerlist.com/shows/${Fillers.slug(show)}")
         val eps = episodes(lib, sid, show, item.source?.year).filter { it.season > 0u }
-        val i = eps.indexOfFirst { it.id == item.streamId }.takeIf { it >= 0 } ?: return null
-        if (i + 1 !in fillers) return null
-        val e = (i + 1 until eps.size).firstOrNull { it + 1 !in fillers }?.let(eps::get) ?: return null
+        val i = eps.indexOfFirst { it.id == item.streamId }.takeIf { it >= 0 } ?: return no("- not in its own episode list (${eps.size})")
+        val n = Fillers.number(site, eps.map { it.title }, i)
+            ?: return no("- '${eps[i].title}' not found near #${i + 1} (app ${eps.size} eps, site ${site.titles.size})")
+        if (n !in site.fillers) return no("= #$n, not filler")
+        val shift = n - (i + 1)
+        val e = (i + 1 until eps.size).firstOrNull { it + 1 + shift !in site.fillers }?.let(eps::get) ?: return no("= #$n filler, no canon after it")
+        DebugLog.add("Filler check: ${item.title} = #$n filler, offering S${e.season}E${e.number}")
         return episodePlayable(lib, show, sid, item.source?.year, item.image, e, e.title.ifBlank { "Episode ${e.number}" })
     }
 
@@ -1032,7 +1041,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         val cached = linkMemory.get(key)?.takeIf { it.url !in deadUrls } ?: return false
         link = cached
         startStream(item)
-        val s = withTimeoutOrNull(15_000L) { player.state.first { it == PlayerState.Playing || it is PlayerState.Failed } }
+        val s = withTimeoutOrNull(if (isHardLink(cached)) HARD_TIMEOUT_MS else 15_000L) { player.state.first { it == PlayerState.Playing || it is PlayerState.Failed } }
         if (nowPlaying !== item) return false
         if (s == PlayerState.Playing) return true
         deadUrls += cached.url
@@ -1298,7 +1307,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 maxDurationDiffMs = maxDurationDiffMs,
                 urgent = urgent,
             ) { ok -> done.complete(ok) }
-            val ok = withTimeoutOrNull(14_000L) { done.await() } ?: false
+            val ok = withTimeoutOrNull(if (isHardLink(target)) HARD_TIMEOUT_MS else 14_000L) { done.await() } ?: false
             if (ok && nowPlaying === item) {
                 link = target
                 saveProgress()
@@ -1312,6 +1321,12 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     /** 4K, HDR or Dolby Vision: the hard streams Android plays in ExoPlayer ([VideoPlayer.hardContent]). */
     private fun isHardLink(l: com.ziptv.sources.SourceLink): Boolean =
         l.height >= 2160 || l.formats.any { it == "HDR10" || it == "HDR10+" || it == "HDR" || it == "HLG" || it == "Dolby Vision" }
+
+    /** The best 4K link not yet failed, in the lineup's order; preferred language first. */
+    private fun next4k(pool: List<com.ziptv.sources.SourceLink>): com.ziptv.sources.SourceLink? {
+        val left = pool.filter { it.height >= 2160 && it.url !in deadUrls && it.probeState >= 0 }
+        return Sources.preferredAutoSource(left, audioLanguage, platform.caps) ?: left.maxByOrNull { it.langTier(audioLanguage) }
+    }
 
     private fun isTopRung(l: com.ziptv.sources.SourceLink): Boolean =
         if (platform.screen4k) l.height >= 2160 else l.height in 1080 until 2160
@@ -1483,7 +1498,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                         preferredAudioTrack(tracks, player.audioTrack(), audioLanguage)?.let(player::selectAudio)
                     }
                 }
-                val limit = if (item.source != null) VOD_TIMEOUT_MS else LOAD_TIMEOUT_MS
+                val limit = if (item.source == null) LOAD_TIMEOUT_MS else if (link?.let(::isHardLink) == true) HARD_TIMEOUT_MS else VOD_TIMEOUT_MS
                 val stuck = timeout.expired(s, if (item.seekable) player.positionMs() else 0L, t, limit)
 
                 if (!autoQuality || s != PlayerState.Playing || stuck || upgradeFrom != link?.url) {
@@ -1635,12 +1650,16 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 DebugLog.add("  failed (${if (stuck) "no progress: " + when (s) { is PlayerState.Buffering -> "buffering ${s.percent}%"; PlayerState.Playing -> "frozen at ${player.positionMs() / 1000}s"; else -> "never opened" } else if (earlyEnd) "ended early" else (s as? PlayerState.Failed)?.message ?: "error"}): ${link?.source ?: "provider"}${probeNote(session, link?.url)}")
                 if (session != null) {
                     saveProgress()
+                    val failedLink = link
                     link?.url?.let { failed ->
                         deadUrls += failed
                         val key = lineupKey(item)
                         launch(Dispatchers.IO) { if (linkMemory.get(key)?.url == failed) linkMemory.remove(key) }
                     }
-                    var next = bestPlayable(session.ranked.value)
+                    // A 4K link picked by hand: the other 4K links first, Auto's choice (often 1080p) only when none is left.
+                    var next = (if (!autoQuality && failedLink != null && failedLink.height >= 2160) next4k(session.ranked.value) else null)
+                        ?.also { DebugLog.add("  you picked 4K: trying the next 4K link (${it.source})") }
+                        ?: bestPlayable(session.ranked.value)
                     // The provider's copy can fail before the other sources are found: wait for them instead of
                     // showing "Try again" while the search is still running.
                     if (next == null && !session.finished.value) {

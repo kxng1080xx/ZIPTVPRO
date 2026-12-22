@@ -13,7 +13,7 @@ class HdHubScraper(private val http: CinemaHttp) : CinemaScraper {
     override val description = "HDHub direct MKV / MP4 links"
     override val budgetMs = 20_000L
 
-    private class Cand(
+    private data class Cand(
         val url: String,
         val n: Int,
         val quality: String,
@@ -81,22 +81,35 @@ class HdHubScraper(private val http: CinemaHttp) : CinemaScraper {
             .sortedBy { rank(it.n) }
             .take(MAX_CANDIDATES)
 
-        // All candidates probed concurrently; stop once enough are verified.
-        val ok = parallelUntil<Cand, Cand>(
+        // All candidates probed concurrently. The addon sometimes hands out the HubCloud page instead of the file
+        // (an HTML page no player opens): resolve it to the file first, as the 4KHDHub / HDhub4u scrapers do.
+        class Checked(val from: Cand, val cand: Cand?, val good: Boolean)
+        val checked = parallelUntil<Cand, Checked>(
             items = cands,
-            timeoutMs = 12_000,
+            timeoutMs = 15_000,
             enough = { false }
-        ) { c ->
+        ) { c0 ->
+            if (HUB_PAGE.containsMatchIn(CinemaHttp.hostOf(c0.url))) {
+                // A page lists a few servers (10Gbps, FSL, PixelDrain…): the first that answers with video, else the first.
+                val files = CinemaKit.resolveAny(http, c0.url).take(3).map { c0.copy(url = it.url, headers = emptyMap()) }
+                if (files.isEmpty()) return@parallelUntil Checked(c0, null, false) // no file behind the page: never plays
+                val good = files.firstOrNull { http.isVideo(it.url, emptyMap(), timeoutMs = 7_000) }
+                return@parallelUntil Checked(c0, good ?: files.first(), good != null)
+            }
+            val c = c0
             val good = if (c.isHls) {
                 val r = http.fetch(c.url, c.headers, timeoutMs = 7_000, maxBytes = 4096)
                 r != null && r.ok && r.text.contains("#EXTM3U")
             } else http.isVideo(c.url, c.headers, timeoutMs = 7_000)
-            if (good) c else null
+            Checked(c0, c, good)
         }
 
-        // Every link the addon returned is kept: the ones that passed the probe lead, the rest follow.
-        val okSet = ok.toHashSet()
-        val unverified = cands.filter { it !in okSet }
+        // Every playable link is kept: the ones that passed the probe lead, the rest follow (a probe that timed out
+        // keeps the addon's link; a HubCloud page only stays once it resolved to a file).
+        val ok = checked.filter { it.good }.mapNotNull { it.cand }
+        val seen = checked.mapTo(HashSet()) { it.from }
+        val unverified = checked.filter { !it.good }.mapNotNull { it.cand } +
+            cands.filter { it !in seen && !HUB_PAGE.containsMatchIn(CinemaHttp.hostOf(it.url)) }
         return (ok.sortedBy { rank(it.n) } + unverified.sortedBy { rank(it.n) }).map { x ->
             PluginRuntimeResult(
                 name = "HDHub · ${x.host} · ${x.quality}",
@@ -161,14 +174,16 @@ class HdHubScraper(private val http: CinemaHttp) : CinemaScraper {
         else -> 3
     }
 
+    /** "1080p UHD BluRay" is a 1080p file made from a UHD disc: a written resolution wins over "UHD" / "4K". */
     private fun qualityOf(text: String): Int {
-        if (Regex("2160p|\\b4k\\b|uhd", RegexOption.IGNORE_CASE).containsMatchIn(text)) return 2160
-        return Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        Regex("\\b(\\d{3,4})p\\b", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
+        return if (Regex("\\b4k\\b|uhd", RegexOption.IGNORE_CASE).containsMatchIn(text)) 2160 else 0
     }
 
     private companion object {
         const val BASE = "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9"
         const val MAX_CANDIDATES = 120
+        val HUB_PAGE = Regex("hubcloud|hubdrive|hblinks|vcloud", RegexOption.IGNORE_CASE)
         const val ANSWER_TIMEOUT_MS = 8_000L
         const val SKIP_MS = 5 * 60_000L
 

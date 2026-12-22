@@ -1,3 +1,16 @@
+## ZIPTV Pro 12.1.1
+
+**Fixes**
+- Anime: the filler card now also comes up when you start or resume an episode from Home, Continue Watching or Search, not only from the Anime tab.
+- Anime: One Piece no longer offers the wrong episodes as filler after episode 575 (IMDb counts some specials the filler list doesn't).
+- 4K and HDR links get 30 seconds to start instead of 12. They're big files and often slow to begin.
+- If a 4K link you picked fails, the app tries the other 4K links before falling back to 1080p.
+- More movies have working high-quality links. HDHub links that led to a download page instead of the video now resolve to the video file.
+- Files named "1080p UHD BluRay" are no longer labeled 4K. They're 1080p copies of a 4K disc.
+
+**Changes**
+- Anime: the filler card has a new look: a FILLER tag, the story episode to skip to, a Skip filler button, and a bar that shows how long it stays up (15 seconds). It sits above "Skip intro" so both can show at once.
+
 ## ZIPTV Pro 12.1.0
 
 **New**

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -168,9 +169,11 @@ fun PlayerScreen(model: AppModel) {
 
         PlayerStatus(model)
 
-        model.upNext?.let { UpNextCard(model, it, Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 140.dp)) }
-            ?: model.fillerSkip?.let { FillerCard(model, it, Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 140.dp)) }
-            ?: SkipButton(model, item, Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 140.dp))
+        model.upNext?.let { UpNextCard(model, it, Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 140.dp)) } ?: run {
+            // The filler card sits above "Skip intro": it stays up through most intros.
+            model.fillerSkip?.let { FillerCard(model, it, Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 210.dp)) }
+            SkipButton(model, item, Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 140.dp))
+        }
 
         AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
@@ -430,23 +433,52 @@ private fun SkipButton(model: AppModel, item: Playable, modifier: Modifier) {
             .background(Z.bg.copy(alpha = 0.85f)).clickable { model.skip(seg) }.padding(horizontal = 22.dp, vertical = 12.dp))
 }
 
-/** A filler episode just started (Anime tab): skip to the next canon one, for 7 s; OK on the remote skips. */
+/** A filler episode just started: the next story episode, offered for [FILLER_OFFER_SECS] (the bar along
+ *  the bottom drains meanwhile); OK on the remote skips. Same frame as [UpNextCard], amber tag so the two read apart. */
 @Composable
 private fun FillerCard(model: AppModel, canon: Playable, modifier: Modifier) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(canon.url) { runCatching { focus.requestFocus() } }
-    Column(modifier.widthIn(max = 460.dp).clip(RoundedCornerShape(16.dp)).background(Z.bg.copy(alpha = 0.92f)).padding(16.dp)) {
-        Text("FILLER EPISODE", color = Z.focus, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-        Text("Next story episode: ${canon.title.substringAfter(" · ")} · ${canon.subtitle}", style = MaterialTheme.typography.titleSmall,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Skip filler", color = Color.White, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.focusRequester(focus).focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
-                    .background(Z.accentGradient).clickable { model.skipFiller() }.padding(horizontal = 14.dp, vertical = 7.dp))
-            Text("Watch it", color = Z.text,
-                modifier = Modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
-                    .background(Z.surfaceHigh).clickable { model.dismissFiller() }.padding(horizontal = 14.dp, vertical = 7.dp))
-            Text("${model.fillerSkipIn}s", color = Z.textMuted, style = MaterialTheme.typography.labelMedium)
+    val left = remember(canon.url) { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(canon.url) {
+        left.animateTo(0f, tween(FILLER_OFFER_SECS * 1000, easing = androidx.compose.animation.core.LinearEasing))
+    }
+    Column(modifier.widthIn(max = 460.dp).clip(RoundedCornerShape(16.dp)).background(Z.bg.copy(alpha = 0.92f))) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val code = canon.title.substringAfter(" \u00b7 ")
+            // No still for the episode (anime stills often 404): no empty box, the code moves into the title.
+            var noStill by remember(canon.image) { mutableStateOf(canon.image == null) }
+            if (!noStill) Box(Modifier.padding(end = 14.dp).size(width = 128.dp, height = 72.dp).clip(RoundedCornerShape(10.dp)).background(Z.surfaceHigh)) {
+                coil3.compose.AsyncImage(canon.image, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    onError = { noStill = true }, modifier = Modifier.fillMaxSize())
+                Text(code, color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 6.dp, vertical = 2.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("FILLER", color = Color(0xFF1F1300), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFF59E0B)).padding(horizontal = 7.dp, vertical = 2.dp))
+                    Text("Not part of the main story", color = Z.textMuted, style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+                }
+                Text("Skip to ${if (noStill) "$code \u00b7 " else ""}${canon.subtitle}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp))
+                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.focusRequester(focus).focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50)).background(Z.accentGradient)
+                        .clickable { model.skipFiller() }.padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.SkipNext, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Text("Skip filler", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+                    }
+                    Text("Watch it", color = Z.text,
+                        modifier = Modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
+                            .background(Z.surfaceHigh).clickable { model.dismissFiller() }.padding(horizontal = 14.dp, vertical = 7.dp))
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(3.dp).background(Z.surfaceHigh)) {
+            Box(Modifier.fillMaxWidth(left.value).height(3.dp).background(Z.accentGradient))
         }
     }
 }
