@@ -1,12 +1,15 @@
 package com.ziptv.app
 
 /**
- * v9's Anime4K mode (src/components/upscaler.js) as one runtime shader, for Skia on PC and AGSL on Android 13+
- * (same language). The picture is already scaled to the screen when this runs, so:
- *  - [px] = one *video* pixel in screen pixels (2.0 for 960 wide on a 1920 screen): the line pass works at the
- *    video's resolution like v9's pass 1;
- *  - CAS (v9's last pass) works one screen pixel around.
- * ponytail: v9's 3 passes folded into 1 (CAS sees the unrefined neighbours); split into passes if lines halo.
+ * Anime4K-style line art sharpening as one runtime shader, for Skia on PC and AGSL on Android 13+ (same language).
+ * The picture is already scaled to the screen when this runs, so [px] = one *video* pixel in screen pixels (2.0 for
+ * 960 wide on a 1920 screen) and every tap is that far apart: on the screen's own (interpolated) pixels any
+ * sharpening rings into outlines.
+ * Five taps (pixel + 4 neighbours), shared by both steps: TV GPUs run this at 4K, 9 taps made playback hitch.
+ *  1. Dark lines: line art is darker than its surroundings, so deepen exactly that (pixel below its local blur);
+ *     differences under the noise floor are left alone, so grain and compression blocks aren't touched.
+ *  2. CAS (contrast-adaptive sharpening) over the same taps: crisp edges, flat areas stay flat.
+ * Nothing is moved: v9's "push toward the brighter side" pass dragged every noisy pixel about and smeared the picture.
  */
 const val ANIME4K_SKSL = """
 uniform shader image;
@@ -17,34 +20,19 @@ float luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
 float3 at(float2 p) { return float3(image.eval(p).rgb); }
 
 half4 main(float2 p) {
+    float2 o = max(px, float2(1.0)); // 4K on a 1080p screen: never between screen pixels (that only blurs)
     float3 c = at(p);
-    float tl = luma(at(p + float2(-px.x, -px.y)));
-    float t  = luma(at(p + float2(0.0, -px.y)));
-    float tr = luma(at(p + float2(px.x, -px.y)));
-    float l  = luma(at(p + float2(-px.x, 0.0)));
-    float r  = luma(at(p + float2(px.x, 0.0)));
-    float bl = luma(at(p + float2(-px.x, px.y)));
-    float b  = luma(at(p + float2(0.0, px.y)));
-    float br = luma(at(p + float2(px.x, px.y)));
-    float gx = (tr + 2.0 * r + br) - (tl + 2.0 * l + bl);
-    float gy = (bl + 2.0 * b + br) - (tl + 2.0 * t + tr);
-    float g = sqrt(gx * gx + gy * gy);
-    // Line art: pull edge pixels toward the side with more contrast (thinner, crisper lines).
-    if (g > 0.02) {
-        float2 d = normalize(float2(gx, gy)) * px * (0.5 + sharp * 0.75);
-        float3 pPos = at(p + d);
-        float3 pNeg = at(p - d);
-        float lp = luma(pPos);
-        float ln = luma(pNeg);
-        if (abs(lp - ln) > 0.04) {
-            c = mix(c, lp > ln ? pPos : pNeg, clamp(g * (0.8 + sharp * 0.8), 0.0, 0.85));
-        }
-    }
-    // CAS: contrast-adaptive sharpening.
-    float3 n = at(p + float2(0.0, -1.0));
-    float3 w = at(p + float2(-1.0, 0.0));
-    float3 e = at(p + float2(1.0, 0.0));
-    float3 s = at(p + float2(0.0, 1.0));
+    float3 n = at(p + float2(0.0, -o.y));
+    float3 s = at(p + float2(0.0, o.y));
+    float3 w = at(p + float2(-o.x, 0.0));
+    float3 e = at(p + float2(o.x, 0.0));
+    float lc = luma(c);
+    float blur = (4.0 * lc + luma(n) + luma(s) + luma(w) + luma(e)) / 8.0;
+    // 1. Dark lines.
+    float dark = min(lc - blur, 0.0);
+    dark *= smoothstep(0.012, 0.05, -dark);
+    c = c + dark * (0.5 + sharp);
+    // 2. CAS.
     float3 mn = min(min(min(n, w), min(e, s)), c);
     float3 mx = max(max(max(n, w), max(e, s)), c);
     float3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, float3(0.0001)), 0.0, 1.0));

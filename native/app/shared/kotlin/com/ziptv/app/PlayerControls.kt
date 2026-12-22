@@ -374,6 +374,7 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
                 diagnostics.droppedFrames?.let { InfoRow("Dropped frames", it.toString()) }
             }
             InfoRow("Your screen", model.platform.caps.label())
+            model.player.engine.takeIf { it.isNotEmpty() }?.let { InfoRow("Player", it) }
         }
         // One menu for both picture boosts: off, VLC's sharpen (Anime4K on the Anime tab), or Anime4K everywhere.
         Pop.Upscale -> Menu {

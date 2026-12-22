@@ -84,4 +84,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.10.0")
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     implementation("org.videolan.android:libvlc-all:3.6.5")
+    // Second engine for 4K / HDR / Dolby Vision (HybridPlayer). 1.8 is the last Media3 for Android 5 (Fire OS 5);
+    // Jellyfin's FFmpeg decoder (same Media3 version) decodes TrueHD / DTS where the TV can't take them as passthrough.
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.media3:media3-exoplayer-hls:1.8.0")
+    implementation("androidx.media3:media3-ui:1.8.0")
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1")
 }

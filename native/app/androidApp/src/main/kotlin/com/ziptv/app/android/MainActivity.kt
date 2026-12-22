@@ -179,6 +179,51 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
         runCatching { detectCaps() }.getOrDefault(com.ziptv.sources.DeviceCaps(screen4k = screen4k, hevc10 = false, av1 = false, hi10p = false))
     }
 
+    override val deviceInfo: String by lazy { runCatching { describeDevice() }.getOrElse { "device info failed: $it" }.also { android.util.Log.i("ZIPTV", it) } }
+
+    @Suppress("DEPRECATION")
+    private fun describeDevice(): String {
+        val v = android.os.Build.VERSION.SDK_INT
+        val b = StringBuilder()
+        val mem = android.app.ActivityManager.MemoryInfo().also {
+            (activity.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it)
+        }
+        b.append("Device: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (${android.os.Build.DEVICE}, ${android.os.Build.HARDWARE})")
+            .append(" \u00b7 Android ${android.os.Build.VERSION.RELEASE} (API $v) \u00b7 RAM ${mem.totalMem shr 20} MB\n")
+        val d = activity.windowManager.defaultDisplay
+        val m = d.mode
+        b.append("Screen: now ${m.physicalWidth}x${m.physicalHeight}@${"%.0f".format(m.refreshRate)}; modes ")
+            .append(d.supportedModes.map { "${it.physicalWidth}x${it.physicalHeight}@${"%.0f".format(it.refreshRate)}" }.distinct().joinToString(" "))
+            .append(" \u00b7 UI density ${activity.resources.displayMetrics.densityDpi}\n")
+        if (v >= 24) b.append("HDR: ").append(d.hdrCapabilities?.supportedHdrTypes?.joinToString(" ") { when (it) {
+            1 -> "DolbyVision"; 2 -> "HDR10"; 3 -> "HLG"; 4 -> "HDR10+"; else -> "type$it" } }?.ifEmpty { null } ?: "none").append('\n')
+        // Hardware video decoders and what matters for 4K: HEVC Main10, Dolby Vision profiles, size limit.
+        val codecs = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.filter { c ->
+            !c.isEncoder && (if (v >= 29) c.isHardwareAccelerated else !c.name.startsWith("OMX.google.", true) && !c.name.startsWith("c2.android.", true))
+        }
+        b.append("Decoders:\n")
+        for (c in codecs) for (t in c.supportedTypes.filter { it.startsWith("video/") }) {
+            val cap = runCatching { c.getCapabilitiesForType(t) }.getOrNull() ?: continue
+            val extra = when (t.lowercase()) {
+                "video/hevc" -> if (cap.profileLevels.any { it.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 }) " Main10" else " 8-bit only"
+                "video/dolby-vision" -> " profiles " + cap.profileLevels.map { Integer.numberOfTrailingZeros(it.profile) }.distinct().sorted().joinToString(",")
+                else -> ""
+            }
+            val size = cap.videoCapabilities?.let { "${it.supportedWidths.upper}x${it.supportedHeights.upper}" }.orEmpty()
+            b.append("  $t $size$extra (${c.name})\n")
+        }
+        // What the TV/receiver takes as a bitstream (passthrough): TrueHD/DTS films fail or go silent without it.
+        if (v >= 23) {
+            val names = mapOf(5 to "AC3", 6 to "EAC3", 7 to "DTS", 8 to "DTS-HD", 14 to "TrueHD", 17 to "AC4", 18 to "EAC3-JOC(Atmos)")
+            val am = activity.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).forEach { o ->
+                val enc = o.encodings.toList().mapNotNull { names[it] }.distinct()
+                b.append("Audio out: ${o.productName} type ${o.type}: ${enc.ifEmpty { listOf("PCM only") }.joinToString(",")}\n")
+            }
+        }
+        return b.toString().trimEnd()
+    }
+
     /** HDR types the screen takes + hardware decoders (libVLC uses MediaCodec; software 4K/10-bit stutters on TV boxes). */
     @Suppress("DEPRECATION")
     private fun detectCaps(): com.ziptv.sources.DeviceCaps {
@@ -283,7 +328,7 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
     override val dataDir: String = activity.filesDir.path
     override fun logoIndexJson(): String? =
         runCatching { activity.assets.open("channel-logos.json").bufferedReader().use { it.readText() } }.getOrNull()
-    override fun createPlayer(): VideoPlayer = VlcPlayer(activity)
+    override fun createPlayer(): VideoPlayer = HybridPlayer(activity)
     override fun logoTransformation() = LogoContrast()
 
     @Composable

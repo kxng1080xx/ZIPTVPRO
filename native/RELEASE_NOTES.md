@@ -1,3 +1,13 @@
+## ZIPTV Pro 12.1.0
+
+**New**
+- Anime: when a filler episode starts (as listed on animefillerlist.com), a card offers to skip to the next story episode for 7 seconds. Press OK to skip, or ignore it to keep watching. Episodes that mix story and filler aren't offered.
+- Android TV and phone: a second player built in for 4K, HDR and other hard-to-play content. 4K and HDR links open in it first. If either player can't play something, the other one tries automatically from the same spot. The Info panel shows which player is in use.
+- The diagnostics log now includes the device's specs: model, Android version, memory, screen modes, HDR support, video decoders (and whether they handle 10-bit HEVC and Dolby Vision), and audio formats the TV or receiver accepts.
+
+**Fixes**
+- Anime4K no longer looks smeared, with outlines drawn around everything. It now only sharpens line art and leaves the rest of the picture alone. It is also lighter on the TV, so playback shouldn't hitch with it on.
+
 ## ZIPTV Pro 12.0.6
 
 **Fixes**

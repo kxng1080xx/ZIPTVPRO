@@ -169,6 +169,7 @@ fun PlayerScreen(model: AppModel) {
         PlayerStatus(model)
 
         model.upNext?.let { UpNextCard(model, it, Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 140.dp)) }
+            ?: model.fillerSkip?.let { FillerCard(model, it, Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 140.dp)) }
             ?: SkipButton(model, item, Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 140.dp))
 
         AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
@@ -427,6 +428,27 @@ private fun SkipButton(model: AppModel, item: Playable, modifier: Modifier) {
     Text(if (seg.kind == Segment.Kind.Recap) "Skip recap" else "Skip intro", color = Color.White, fontWeight = FontWeight.SemiBold,
         modifier = modifier.focusRequester(focus).focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
             .background(Z.bg.copy(alpha = 0.85f)).clickable { model.skip(seg) }.padding(horizontal = 22.dp, vertical = 12.dp))
+}
+
+/** A filler episode just started (Anime tab): skip to the next canon one, for 7 s; OK on the remote skips. */
+@Composable
+private fun FillerCard(model: AppModel, canon: Playable, modifier: Modifier) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(canon.url) { runCatching { focus.requestFocus() } }
+    Column(modifier.widthIn(max = 460.dp).clip(RoundedCornerShape(16.dp)).background(Z.bg.copy(alpha = 0.92f)).padding(16.dp)) {
+        Text("FILLER EPISODE", color = Z.focus, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        Text("Next story episode: ${canon.title.substringAfter(" · ")} · ${canon.subtitle}", style = MaterialTheme.typography.titleSmall,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Skip filler", color = Color.White, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.focusRequester(focus).focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
+                    .background(Z.accentGradient).clickable { model.skipFiller() }.padding(horizontal = 14.dp, vertical = 7.dp))
+            Text("Watch it", color = Z.text,
+                modifier = Modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
+                    .background(Z.surfaceHigh).clickable { model.dismissFiller() }.padding(horizontal = 14.dp, vertical = 7.dp))
+            Text("${model.fillerSkipIn}s", color = Z.textMuted, style = MaterialTheme.typography.labelMedium)
+        }
+    }
 }
 
 @Composable

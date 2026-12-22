@@ -74,6 +74,12 @@ interface VideoPlayer {
     var pictureSize: PictureSize
     /** Preferred audio language (ISO code, "en"): files with several audio tracks start on it. Next play(). */
     var audioLanguage: String
+    /** The next play() / switchSeamless() is 4K, HDR or Dolby Vision: Android opens that in ExoPlayer. */
+    var hardContent: Boolean
+        get() = false
+        set(_) {}
+    /** The engine playing now ("VLC", "ExoPlayer"), for the Info panel; "" = the only one there is. */
+    val engine: String get() = ""
     /** startMs > 0 resumes a movie/episode where the user left off. */
     fun play(url: String, startMs: Long = 0)
     fun togglePause()
@@ -154,6 +160,8 @@ interface Platform {
     /** Screen HDR + hardware decoders, for Auto's pick. Default (PC): decodes everything, SDR picture (the frame
      *  callback is 8-bit, so HDR is tone-mapped). */
     val caps: com.ziptv.sources.DeviceCaps get() = com.ziptv.sources.DeviceCaps(screen4k = screen4k)
+    /** Model, OS, screen modes, HDR, hardware decoders, audio passthrough: the uploaded log's header, to diagnose. */
+    val deviceInfo: String get() = ""
     /** Picture-in-picture where the OS supports it; false = not available. */
     fun enterPip(): Boolean = false
     /** PC: model.pip opens a floating always-on-top window instead of the in-app mini player. */

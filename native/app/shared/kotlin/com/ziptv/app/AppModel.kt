@@ -368,6 +368,44 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     fun cancelUpNext() { upNextCancelled = true; upNext = null }
 
+    // ------------------------------------------------------------ filler skip (anime)
+    /** Anime tab, a filler episode (animefillerlist.com): the next canon episode, offered for 7 s once it plays. */
+    var fillerSkip by mutableStateOf<Playable?>(null); private set
+    var fillerSkipIn by mutableStateOf(0); private set
+    private var fillerJob: Job? = null
+
+    private fun checkFiller(item: Playable) {
+        dismissFiller()
+        if (!playingAnime || item.kind != PlayKind.Episode || item.seriesId == null) return
+        fillerJob = scope.launch {
+            val canon = withContext(Dispatchers.IO) { runCatching { nextCanon(item) }.getOrNull() } ?: return@launch
+            while (nowPlaying === item && !(streamOf === item && player.state.value == PlayerState.Playing)) delay(500)
+            for (s in 7 downTo 1) {
+                if (nowPlaying !== item) break
+                fillerSkip = canon; fillerSkipIn = s
+                delay(1000)
+            }
+            fillerSkip = null
+        }
+    }
+
+    /** The first non-filler episode after [item], when [item] is filler. Overall number = place in the episode list
+     *  (specials left out). ponytail: assumes the list starts at episode 1; a provider missing early episodes shifts it. */
+    private fun nextCanon(item: Playable): Playable? {
+        val lib = library ?: return null
+        val sid = item.seriesId ?: return null
+        val show = item.title.substringBefore(" · ")
+        val fillers = Fillers.of(show).ifEmpty { return null }
+        val eps = episodes(lib, sid, show, item.source?.year).filter { it.season > 0u }
+        val i = eps.indexOfFirst { it.id == item.streamId }.takeIf { it >= 0 } ?: return null
+        if (i + 1 !in fillers) return null
+        val e = (i + 1 until eps.size).firstOrNull { it + 1 !in fillers }?.let(eps::get) ?: return null
+        return episodePlayable(lib, show, sid, item.source?.year, item.image, e, e.title.ifBlank { "Episode ${e.number}" })
+    }
+
+    fun skipFiller() { val n = fillerSkip ?: return; dismissFiller(); play(n, full = true) }
+    fun dismissFiller() { fillerJob?.cancel(); fillerSkip = null }
+
     /** The player bar's Previous / Next: the channel either side on live, else the episode either side. */
     fun skipTo(delta: Int) {
         val item = nowPlaying ?: return
@@ -423,7 +461,8 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         DebugLog.changed = false
         val crash = CrashLog.read()?.let { "--- Last crash ---\n$it\n--- Log ---\n" }.orEmpty()
         val body = org.json.JSONObject().put("action", "log").put("device_id", cloud.deviceCode())
-            .put("log", "ZIPTV Pro ${platform.appVersion} · ${platform.updatePlatform} · ${platform.caps.label()}\n" + crash +
+            .put("log", "ZIPTV Pro ${platform.appVersion} · ${platform.updatePlatform} · ${platform.caps.label()}\n" +
+                platform.deviceInfo.let { if (it.isEmpty()) "" else "$it\n" } + crash +
                 DebugLog.read().takeLast(230_000))
         val ok = runCatching {
             (java.net.URL("https://ziptvpro.pages.dev/api/device").openConnection() as java.net.HttpURLConnection).run {
@@ -727,6 +766,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         playingAnime = tab == Tab.Anime
         applyPicture()
         loadSegments(item)
+        checkFiller(item)
         val session = if (item.source != null) prepareLineup(item) else null
         playbackLineup = session
         previousLineup?.let { releaseUnusedLineup(it) }
@@ -843,6 +883,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         val url = link?.let { viaProxy(it) } ?: item.url.takeUnless { Extras.isExt(it) }?.let { liveViaProxy(item, it) } ?: return
         streamOf = item
         DebugLog.add("Play ${item.title} ${item.subtitle}: ${link?.let { "${it.source} ${it.height}p ${it.url.take(90)}" } ?: "provider"}")
+        player.hardContent = link?.let(::isHardLink) == true
         // A watched episode (kept so it shows as Watched) starts over, not at its end.
         player.play(url, resumeMs ?: item.progressKey?.let { user?.progress(it) }
             ?.takeIf { it.durationMs <= 0 || it.positionMs * 100 < it.durationMs * 95 }?.positionMs ?: 0L)
@@ -1250,6 +1291,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         switching = true
         return try {
             val done = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            player.hardContent = isHardLink(target)
             player.switchSeamless(
                 url = viaProxy(target),
                 subtitles = subtitleSpecs(target),
@@ -1266,6 +1308,10 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             switching = false
         }
     }
+
+    /** 4K, HDR or Dolby Vision: the hard streams Android plays in ExoPlayer ([VideoPlayer.hardContent]). */
+    private fun isHardLink(l: com.ziptv.sources.SourceLink): Boolean =
+        l.height >= 2160 || l.formats.any { it == "HDR10" || it == "HDR10+" || it == "HDR" || it == "HLG" || it == "Dolby Vision" }
 
     private fun isTopRung(l: com.ziptv.sources.SourceLink): Boolean =
         if (platform.screen4k) l.height >= 2160 else l.height in 1080 until 2160
