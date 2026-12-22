@@ -1,3 +1,13 @@
+## ZIPTV Pro 12.1.4
+
+**New**
+- Search has a new look. Before you type, it shows your recent searches, movie genres and what's popular. As you type, the best match comes first with its artwork, and buttons for Movies, Series, Anime and Channels show how many were found and open them all. The web player at /play has it too.
+- TV: a letter pad next to the search results, so you can search without opening the TV's keyboard.
+
+**Fixes**
+- PC and Mac: the computer no longer goes to sleep while something is playing. When you pause or stop, your own sleep settings apply again.
+- Search: going back from a title returns to your results.
+
 ## ZIPTV Pro 12.1.3
 
 **New**

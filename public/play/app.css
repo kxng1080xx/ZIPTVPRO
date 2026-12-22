@@ -312,15 +312,6 @@ body.over #main { top: 0; }
 .tline > .ic { width: 1.8rem; height: 1.8rem; align-self: center; color: rgba(156,163,175,0.6); }
 .day { padding: 1.2rem 0 0.4rem 7rem; color: var(--muted); }
 
-/* Search (VodScreens.kt SearchScreen) */
-.search { padding: 0 2rem; }
-.search .field { width: 100%; display: block; margin-bottom: 1.6rem; }
-.res { display: flex; flex-direction: column; gap: 0.6rem; padding-bottom: 2rem; }
-.sec { padding: 1.2rem 0 0.4rem; }
-.rr { display: flex; align-items: center; padding: 1rem; border-radius: 1.2rem; background: var(--surface); }
-.rr .logo { width: 4.8rem; height: 4.8rem; }
-.rr .c { padding-left: 1.4rem; min-width: 0; }
-
 /* Player (unchanged behaviour; opens like the app's: fade + scale from 0.94) */
 #player { position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: #000; z-index: 10; animation: playerIn 0.26s var(--ease) both; }
 @keyframes playerIn { from { opacity: 0; transform: scale(0.94); } }

@@ -84,6 +84,36 @@ body { height: 100dvh; touch-action: manipulation; }
 /* Portrait tablet: the TV canvas (1rem = 0.94vw) gets too small; a third bigger still fits every screen. */
 @media (orientation: portrait) { html.touch { font-size: 1.25vw; } }
 
+/* Search (SearchScreen.kt) */
+.sbox { position: relative; max-width: 76rem; margin: 0.8rem 2rem 1.2rem; }
+.sbox .field { width: 100%; display: block; padding: 1.2rem 5.6rem; border: 0; border-radius: 99rem; background: var(--high); }
+.sbox .field:focus { padding: 1.2rem 5.6rem; border: 0; box-shadow: inset 0 0 0 0.3rem var(--focus); transform: none; }
+.sbox > .ic { position: absolute; left: 1.8rem; top: 50%; margin-top: -1.2rem; color: var(--muted); z-index: 1; pointer-events: none; }
+.sx { position: absolute; right: 0.6rem; top: 50%; margin-top: -2rem; color: var(--muted); }
+.sx .ic { width: 2rem; height: 2rem; }
+.chips { display: flex; gap: 0.8rem; padding: 0.4rem 2rem 1.6rem; overflow-x: auto; scrollbar-width: none; }
+.chips:empty { display: none; }
+.chip { display: flex; align-items: center; gap: 0.8rem; flex: none; max-width: 30rem; padding: 1rem 1.6rem; border-radius: 99rem; background: var(--high); white-space: pre; }
+.chip.on { background: var(--grad); }
+.chip .ic { width: 1.6rem; height: 1.6rem; color: var(--muted); }
+.search .track.pills { gap: 0.8rem; }
+.tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1.2rem; padding: 0.4rem 2rem; }
+.tile { display: flex; align-items: flex-end; height: 6.8rem; padding: 1.2rem 1.4rem; border-radius: 1.4rem; }
+.nores { padding: 0.8rem 2rem; }
+.top { position: relative; display: flex; align-items: center; gap: 1.8rem; height: 22rem; max-width: 86rem; margin: 0 2rem; padding: 1.6rem; border-radius: 1.8rem; background: var(--high); }
+.top:focus { transform: scale(1.015); }
+.top .bg { position: absolute; left: 0; top: 0; right: 0; bottom: 0; border-radius: inherit; overflow: hidden; }
+.top .bg::after { content: ""; position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: linear-gradient(90deg, rgba(9,11,17,0.94), rgba(9,11,17,0.75), rgba(9,11,17,0.15)); }
+.top > .pimg { width: 12.5rem; padding-top: 18.8rem; flex: none; border-radius: 1rem; }
+.top .c { position: relative; min-width: 0; max-width: 46rem; }
+.top .k { color: var(--focus); font-weight: 700; }
+.top .s { padding: 0.4rem 0 0.8rem; }
+.top .o { -webkit-line-clamp: 3; }
+.chgrid > .track { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 1.8rem 1.4rem; padding: 0.8rem 2rem; }
+.chgrid .ch16 { width: auto; }
+.skrow { display: flex; gap: 1.4rem; padding: 0 2rem; overflow: hidden; }
+.skrow .pc { width: 14rem; flex: none; }
+
 /* Guide (GuideScreen.kt): channels down the left, the next 3 hours across. */
 .guidev { padding: 0 2.4rem 4rem; }
 .ghead { display: flex; align-items: center; gap: 1rem; padding-bottom: 1rem; }
@@ -121,6 +151,11 @@ body { height: 100dvh; touch-action: manipulation; }
   .cw { width: 22rem; }
   .pgrid.started { grid-template-columns: 1fr 1fr; }
   .pgrid { grid-template-columns: repeat(auto-fill, minmax(10.4rem, 1fr)); gap: 1.6rem 1rem; }
+  .tiles { grid-template-columns: 1fr 1fr; }
+  .chgrid > .track { grid-template-columns: 1fr 1fr; }
+  .top { height: 18rem; }
+  .top > .pimg { width: 9.8rem; padding-top: 14.8rem; }
+  .top .o { -webkit-line-clamp: 2; }
   /* Details: poster above the text */
   .dbody { flex-direction: column; gap: 1.6rem; padding: 1.6rem 2rem; }
   .dbody > .pimg { width: 16rem; padding-top: 24rem; }

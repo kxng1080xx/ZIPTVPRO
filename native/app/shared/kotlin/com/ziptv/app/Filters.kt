@@ -1,7 +1,5 @@
 package com.ziptv.app
 
-import androidx.compose.runtime.saveable.listSaver
-
 /** The Movies / Series filter bar. Every field is an index into its list below; 0 = off. */
 data class Filter(val show: Int = 0, val genre: Int = 0, val rating: Int = 0, val year: Int = 0, val sort: Int = 0) {
     val on get() = this != Filter()
@@ -9,10 +7,6 @@ data class Filter(val show: Int = 0, val genre: Int = 0, val rating: Int = 0, va
     val refined get() = rating != 0 || year != 0 || sort != 0
     val minRating get() = if (rating == 0) 0f else rating + 4f
     val years get() = YEARS[year].second
-
-    companion object {
-        val saver = listSaver<Filter, Int>({ listOf(it.show, it.genre, it.rating, it.year, it.sort) }, { Filter(it[0], it[1], it[2], it[3], it[4]) })
-    }
 }
 
 private val YEAR = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)

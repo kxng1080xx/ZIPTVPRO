@@ -478,7 +478,7 @@ private fun RecordingsRow(model: AppModel) {
 }
 
 @Composable
-private fun RowTitle(title: String) =
+internal fun RowTitle(title: String) =
     Text(title, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.titleLarge)
 
 @Composable
@@ -547,20 +547,21 @@ private fun ProgressCard(p: WatchProgress, model: AppModel, modifier: Modifier, 
 }
 
 @Composable
-internal fun ChannelRow(title: String, channels: List<Channel>, model: AppModel) {
+internal fun ChannelRow(title: String, channels: List<Channel>, model: AppModel, onPlay: (Channel) -> Unit = { model.playChannel(it, channels, full = true) }) {
     RowTitle(title)
     ScrollRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        items(channels, key = { it.streamId }) { ch ->
-            Column(Modifier.width(210.dp).focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
-                .clickable { model.playChannel(ch, channels, full = true) }) {
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Z.surfaceHigh),
-                    contentAlignment = Alignment.Center) {
-                    ChannelLogo(ch.logo, Modifier.fillMaxSize(0.62f), ch.altLogo)
-                    Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { LiveBadge() }
-                }
-                Text(ch.name, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+        items(channels, key = { it.streamId }) { ch -> ChannelCard(ch, Modifier.width(210.dp)) { onPlay(ch) } }
+    }
+}
+
+@Composable
+internal fun ChannelCard(ch: Channel, modifier: Modifier, onClick: () -> Unit) {
+    Column(modifier.focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Z.surfaceHigh), contentAlignment = Alignment.Center) {
+            ChannelLogo(ch.logo, Modifier.fillMaxSize(0.62f), ch.altLogo)
+            Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { LiveBadge() }
         }
+        Text(ch.name, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

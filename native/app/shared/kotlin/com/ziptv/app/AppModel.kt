@@ -267,6 +267,33 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     var pip by mutableStateOf(false)
     /** The header search box (shared by every screen); typing opens the results. */
     var searchQuery by mutableStateOf("")
+    internal var searchKind by mutableStateOf(SearchKind.All)
+    /** The Movies / Series filters: kept while a title is open; a genre tile in Search sets the first. */
+    var movieFilter by mutableStateOf(Filter())
+    var seriesFilter by mutableStateOf(Filter())
+
+    fun recentSearches(): List<String> = user?.setting("recent_searches").orEmpty().lines().filter { it.isNotBlank() }
+    /** Called when a search was good for something (a result opened, Search pressed), not on every letter. */
+    fun rememberSearch() {
+        val q = searchQuery.trim().replace('\n', ' ')
+        if (q.length >= 2) setSetting("recent_searches", (listOf(q) + recentSearches().filterNot { it.equals(q, ignoreCase = true) }).take(10).joinToString("\n"))
+    }
+    fun clearSearches() = setSetting("recent_searches", null)
+    fun browseGenre(name: String) {
+        movieFilter = Filter(genre = MOVIE_GENRES.indexOf(name) + 1)
+        openMovie = null; openList = null; openPerson = null; tab = Tab.Movies
+    }
+
+    fun show(item: Any) { when (item) { is com.ziptv.core.Movie -> openMovie = item; is com.ziptv.core.Series -> openSeries = item } }
+    /** What Search opened: closing that page goes back to the results. */
+    private var fromSearch: Any? = null
+    fun openFromSearch(item: Any, anime: Boolean = false) {
+        fromSearch = item; show(item)
+        tab = if (item is com.ziptv.core.Movie) Tab.Movies else if (anime) Tab.Anime else Tab.Series
+    }
+    fun closeMovie() { val m = openMovie; openMovie = null; backToSearch(m) }
+    fun closeSeries() { val s = openSeries; openSeries = null; backToSearch(s) }
+    private fun backToSearch(closed: Any?) { if (closed != null && closed === fromSearch) tab = Tab.Search; fromSearch = null }
     var sleepAt by mutableStateOf<Long?>(null); private set
     var dueReminder by mutableStateOf<Reminder?>(null)
     /** Set when GitHub has a newer v10 release for this platform. */

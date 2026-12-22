@@ -536,7 +536,7 @@ private fun Header(model: AppModel, wide: Boolean) {
         Spacer(Modifier.width(8.dp))
         if (joining) WatchJoinDialog(model) { joining = false }
         if (wide) {
-            HeaderSearch(model, Modifier.width(380.dp))
+            SearchField(model, Modifier.width(380.dp)) { if (model.searchQuery.isNotEmpty()) model.tab = Tab.Search }
             Spacer(Modifier.width(20.dp))
         } else {
             Icon(Icons.Rounded.Search, "Search", Modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
@@ -551,33 +551,6 @@ private fun Header(model: AppModel, wide: Boolean) {
                 color = Z.textMuted, style = MaterialTheme.typography.labelMedium)
         }
     }
-}
-
-/** v9's header search pill: always visible, top right, where people look for it. */
-@Composable
-private fun HeaderSearch(model: AppModel, modifier: Modifier) {
-    androidx.compose.foundation.text.BasicTextField(
-        value = model.searchQuery,
-        onValueChange = { model.searchQuery = it; if (it.isNotEmpty()) model.tab = Tab.Search },
-        singleLine = true,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(color = Z.text),
-        cursorBrush = androidx.compose.ui.graphics.SolidColor(Z.focus),
-        keyboardOptions = tvKeyboard(),
-        modifier = modifier.okOpensKeyboard().focusRing(RoundedCornerShape(50), lift = 1f),
-        decorationBox = { inner ->
-            Row(
-                Modifier.clip(RoundedCornerShape(50)).background(Z.surface).padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.Search, null, tint = Z.textMuted)
-                Spacer(Modifier.width(10.dp))
-                Box(Modifier.weight(1f)) {
-                    if (model.searchQuery.isEmpty()) Text("Search live, movies, series & anime…", color = Z.textMuted)
-                    inner()
-                }
-            }
-        },
-    )
 }
 
 @Composable

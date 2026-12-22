@@ -164,3 +164,7 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
 - 2026-12-22: Movies/Series filters: rating (5+ to 9+), year/decade and order next to show/genre, plus Clear; same rules as
   the app's Filters.kt (refine() in app.js). With one set, Cinemeta is read deeper (up to 40 pages; a year or decade has its
   own catalogs) and, without a genre, the whole playlist joins in. A provider rating of 0 or 10 means "none": Cinemeta's is used.
+- 2026-12-22: Search redesigned with the app's (SearchScreen.kt): recent searches (localStorage `zp.recentSearches`, 10), genre
+  tiles (they set the Movies genre filter) and popular rows until you type; then chips with counts (each a full grid), a top
+  result (nameScore, then rating; a channel goes first only when its name answers better) and a row per kind. Back: grid ->
+  all -> start page -> Home; from a title it returns to the search. No letter pad here: browsers open their own keyboard.

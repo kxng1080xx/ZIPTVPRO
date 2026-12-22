@@ -285,6 +285,11 @@ function back() {
     restore();
     return;
   }
+  if (cur.tab === 'search' && (searchKind !== 'All' || lastQuery)) { // the grid -> all results -> the start page
+    if (searchKind !== 'All') searchKind = 'All'; else lastQuery = '';
+    goTab('search'); focus($('.view:not(.leave) .sbox input', main));
+    return;
+  }
   if (cur.tab !== 'home') { goTab('home'); focus(navTab()); }
 }
 // Focus the item you left once the page it's on has loaded again.
@@ -1260,46 +1265,124 @@ function viewSettings(v) {
   restore();
 }
 
-/* ------------------------------------------------------------ Search (VodScreens.kt SearchScreen) */
-var lastQuery = '';
+/* ------------------------------------------------------------ Search (SearchScreen.kt): recent searches, genres and what's
+   popular until you type; then a top result, and a grid per kind behind the chips. */
+var lastQuery = '', searchKind = 'All', RECENT = 'zp.recentSearches';
+var TILES = [['Action', 12], ['Comedy', 40], ['Horror', 350], ['Sci-Fi', 200], ['Romance', 325], ['Thriller', 260], ['Animation', 165], ['Family', 95], ['Crime', 225], ['Documentary', 185]];
+function recentSearches() { try { return JSON.parse(store.get(RECENT)) || []; } catch (e) { return []; } }
+function rememberSearch() {
+  var q = lastQuery.trim();
+  if (q.length > 1) store.set(RECENT, JSON.stringify([q].concat(recentSearches().filter(x => x.toLowerCase() !== q.toLowerCase())).slice(0, 10)));
+}
+// How well a title answers the search: 3 the same, 2.5 starts with it (whole words), 2 starts with it, 1 has it somewhere.
+function nameScore(name, query) {
+  var f = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}+]+/gu, ' ').trim();
+  var n = f(String(name).replace(/\(\d{4}\)\s*$/, '')), q = f(query);
+  return !q ? 0 : n === q ? 3 : n.indexOf(q + ' ') === 0 ? 2.5 : n.indexOf(q) === 0 ? 2 : n.indexOf(q) > 0 ? 1 : 0;
+}
 function viewSearch(v) {
-  var t = scroller(v), box = h('<div class="search"><input class="field f nr" placeholder="Search live, movies &amp; series…"><div class="hintq muted">Type to search channels, movies and series</div><div class="res"></div></div>');
+  var t = scroller(v), box = h(`<div class="search"><div class="sbox">${ic('search')}<input class="field f nr" placeholder="Movies, series, anime, channels…" aria-label="Search" enterkeyhint="search" autocomplete="off" spellcheck="false">
+    <a class="ia f sx" tabindex="0" aria-label="Clear search">${ic('close')}</a></div><div class="chips"></div><div class="rows"></div></div>`);
   t.appendChild(box);
-  var input = $('input', box), res = $('.res', box), hint = $('.hintq', box), timer, xtimer, gen = 0;
+  var input = $('input', box), chips = $('.chips', box), res = $('.rows', box), timer, xtimer, gen = 0, found = null;
   input.value = lastQuery;
+  var set = q => { input.value = q; run(); focus(input); };
+  var pill = (text, on, fn, icon, key) => act(h(`<a class="chip ll f${on ? ' on' : ''}" tabindex="0" data-k="${esc(key)}">${icon ? ic(icon) : ''}<span class="one">${esc(text)}</span></a>`), fn);
+  var skeleton = () => { var s = h('<div class="skrow"></div>'); for (var i = 0; i < 6; i++) s.appendChild(skeletonCard()); return s; };
+  // A redraw keeps the focus on the same item.
+  var clear = () => { if (!pendingKey && box.contains(document.activeElement)) pendingKey = keyOf(document.activeElement); res.innerHTML = ''; chips.innerHTML = ''; };
   var run = () => {
-    var q = input.value, my = ++gen;
-    lastQuery = q;
-    hint.classList.toggle('hidden', !!q);
-    if (q.trim().length < 2) { res.innerHTML = ''; return; }
-    api('search?q=' + enc(q)).then(r => {
+    var q = input.value.trim(), my = ++gen;
+    if (q !== lastQuery.trim()) searchKind = 'All';
+    lastQuery = input.value;
+    clearTimeout(xtimer);
+    $('.sx', box).classList.toggle('hidden', !lastQuery);
+    if (q.length < 2) { found = null; return browse(); }
+    if (!found) { clear(); res.appendChild(skeleton()); }
+    api('search?q=' + enc(q)).catch(() => ({ channels: [], movies: [], series: [] })).then(r => {
       if (my !== gen || !alive(v)) return;
-      draw(r, { movies: [], series: [] });
-      clearTimeout(xtimer);
-      xtimer = setTimeout(() => api('search-extra?q=' + enc(q)).then(x => { if (my === gen && alive(v)) draw(r, x); }).catch(() => {}), 500);
+      var show = (x, done) => {
+        found = { Movies: r.movies.concat(x.movies || []), Series: r.series.concat(x.series || []), Anime: x.anime || [], Channels: r.channels, done: done };
+        draw(q);
+      };
+      show({}, false);
+      xtimer = setTimeout(() => api('search-extra?q=' + enc(q)).catch(() => ({})).then(x => { if (my === gen && alive(v)) show(x, true); }), 500);
     });
   };
-  var draw = (r, x) => {
-    var q = input.value;
-    res.innerHTML = '';
-    var sec = title => res.appendChild(Object.assign(h('<div class="sec tl"></div>'), { textContent: title }));
-    var row = (title, sub, image, fn, key) => {
-      var el = h(`<div class="rr f l1" tabindex="0" data-k="${esc(key)}"><div class="c"><div class="tm one"></div><div class="bm muted one"></div></div></div>`);
-      el.insertBefore(logo(image), el.firstChild);
-      $('.tm', el).textContent = title; $('.bm', el).textContent = sub;
-      res.appendChild(act(el, fn));
-    };
-    var movies = r.movies.concat(x.movies || []), series = r.series.concat(x.series || []);
-    if (r.channels.length) { sec('Channels'); r.channels.forEach((c, i) => row(c.name, 'Live', c.logo, () => playLive(r.channels, i), 'sc' + c.id)); }
-    if (movies.length) { sec('Movies'); movies.forEach(m => row(m.name, m.year || 'Movie', m.poster, () => openMovie(m), 'sm' + m.id)); }
-    if (series.length) { sec('Series'); series.forEach(s => row(s.name, s.year || 'Series', s.poster, () => openSeries(s), 'ss' + s.id)); }
-    var anime = x.anime || [];
-    if (anime.length) { sec('Anime'); anime.forEach(s => row(s.name, s.year || 'Anime', s.poster, () => openAnime(s), 'sa' + s.id)); }
-    if (q.length >= 2 && !r.channels.length && !movies.length && !series.length && !anime.length) res.appendChild(Object.assign(h('<div class="muted"></div>'), { textContent: `No results for “${q}”` }));
+  // Nothing typed yet, or nothing found.
+  var browse = none => {
+    clear();
+    var recent = recentSearches(), my = gen;
+    if (none) {
+      var no = h('<div class="nores"><div class="tl"></div><div class="bm muted">Check the spelling, or try fewer words.</div></div>');
+      $('.tl', no).textContent = `No results for “${none}”`;
+      res.appendChild(no);
+    } else {
+      if (recent.length) {
+        var rs = section('Recent searches', [act(h('<a class="seeall tm f" tabindex="0">Clear</a>'), () => { store.set(RECENT, '[]'); browse(); focus(input); })]);
+        rs._track.classList.add('pills');
+        recent.forEach(q => rs._track.appendChild(pill(q, false, () => set(q), 'history', 'rs' + q)));
+        res.appendChild(rs);
+      }
+      var gs = h('<section class="vi"><div class="rt tl">Browse movies by genre</div><div class="tiles"></div></section>');
+      TILES.forEach(x => $('.tiles', gs).appendChild(act(h(`<a class="tile tm f" tabindex="0" data-k="g${x[0]}" style="background:linear-gradient(120deg,hsl(${x[1]},45%,40%),hsl(${(x[1] + 25) % 360},48%,17%))">${x[0]}</a>`), () => {
+        filt.movies = Object.assign({}, NO_FILTER, { genre: MOVIE_GENRES.indexOf(x[0]) + 1 });
+        go('movies', VIEWS.movies, true); focus($('.fbar .dd', main));
+      })));
+      res.appendChild(gs);
+    }
+    [['Popular movies', true], ['Popular series', false]].forEach(r => {
+      var slot = res.appendChild(h('<div></div>'));
+      rowApi(r[1], ['top']).then(items => {
+        if (my !== gen || !slot.isConnected) return;
+        if (items.length) { slot.replaceWith(posterRow(r[0], items, r[1] ? openMovie : openSeries)); restore(); } else slot.remove();
+      });
+    });
+    restore();
+  };
+  var draw = q => {
+    var f = found, kinds = ['Movies', 'Series', 'Anime', 'Channels'].filter(k => f[k].length);
+    if (!kinds.length) { if (f.done) browse(q); else { clear(); res.appendChild(skeleton()); } return; }
+    clear();
+    var kind = kinds.indexOf(searchKind) < 0 ? 'All' : searchKind;
+    ['All'].concat(kinds).forEach(k => chips.appendChild(pill(k === 'All' ? k : k + '  ' + f[k].length, k === kind, () => { searchKind = k; draw(q); }, null, 'chip' + k)));
+    var opens = { Movies: openMovie, Series: openSeries, Anime: openAnime };
+    var open = k => m => { rememberSearch(); opens[k](m); };
+    var channels = () => { if (f.Channels.length) { var c = channelRow('Channels', f.Channels); c.addEventListener('click', rememberSearch, true); res.appendChild(c); } };
+    if (kind === 'Channels') { channels(); $('.vp', res).className = 'chgrid'; } else if (kind !== 'All') {
+      var g = res.appendChild(h('<div class="cat"><div class="pgrid"></div></div>'));
+      f[kind].forEach(m => $('.pgrid', g).appendChild(posterCard(m, () => open(kind)(m), 's' + kind + m.id)));
+    } else {
+      // The best title by name, the better rated of two alike; a channel only when it answers better ("cnn").
+      var top = null, best = 0, rate = m => (m.rating > 9.7 ? 0 : m.rating || 0);
+      ['Movies', 'Series', 'Anime'].forEach(k => f[k].forEach(m => { var s = nameScore(m.name, q); if (s && s * 100 + rate(m) > best) { best = s * 100 + rate(m); top = [k, m]; } }));
+      var first = Math.max.apply(null, [0].concat(f.Channels.map(c => nameScore(c.name, q)))) > (top ? nameScore(top[1].name, q) : 0);
+      if (first) channels(); else if (top) res.appendChild(topResult(top[0], top[1], () => open(top[0])(top[1])));
+      ['Movies', 'Series', 'Anime'].forEach(k => { if (f[k].length) res.appendChild(posterRow(k, f[k], open(k))); });
+      if (!first) channels();
+      if (!f.done) res.appendChild(skeleton());
+    }
     restore();
   };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 200); });
-  if (lastQuery) run();
+  input.addEventListener('keydown', e => { if (e.keyCode === 13) { rememberSearch(); if (TOUCH) input.blur(); } });
+  act($('.sx', box), () => set(''));
+  var coming = pendingKey;
+  run();
+  if (!coming && !TOUCH && !isTvBrowser) setTimeout(() => { if (alive(v)) focus(input); }, 30);
+}
+function topResult(kind, m, onOpen) {
+  var el = h(`<div class="top f" tabindex="0" data-k="top"><div class="bg"></div><div class="c"><div class="lm k">TOP RESULT</div><div class="hl two"></div><div class="bm muted s"></div><div class="bm two o"></div></div></div>`);
+  var rate = m.rating > 0 && m.rating <= 9.7 ? '★ ' + m.rating.toFixed(1) : '';
+  el.insertBefore(posterImage(m.poster), $('.c', el));
+  $('.hl', el).textContent = m.name;
+  $('.s', el).textContent = dot([{ Movies: 'Movie', Series: 'Series', Anime: 'Anime' }[kind], String(m.year || '').slice(0, 4), rate]);
+  meta(kind === 'Movies' ? 'movie' : 'series', m.name, m.year).then(x => {
+    var u = (x && x.backdrop) || m.poster;
+    if (u) $('.bg', el).appendChild(img(u));
+    $('.o', el).textContent = (x && x.overview) || '';
+  });
+  return act(el, onOpen);
 }
 
 /* ------------------------------------------------------------ player */

@@ -30,7 +30,7 @@ import java.io.File
 /** Escape-to-go-back: the topmost enabled handler wins, like Android's back stack. */
 private val backHandlers = mutableStateListOf<Pair<() -> Boolean, () -> Unit>>()
 
-private val isWindows = System.getProperty("os.name").startsWith("Windows")
+internal val isWindows = System.getProperty("os.name").startsWith("Windows")
 
 class DesktopPlatform : Platform {
     override val device = DeviceClass.Desktop
@@ -42,7 +42,7 @@ class DesktopPlatform : Platform {
     override val tunnel = CloudflaredTunnel(File(dataDir, "bin"))
     override fun logoIndexJson(): String? =
         DesktopPlatform::class.java.getResourceAsStream("/channel-logos.json")?.bufferedReader()?.use { it.readText() }
-    override fun createPlayer(): VideoPlayer = VlcjPlayer()
+    override fun createPlayer(): VideoPlayer = VlcjPlayer().also { keepAwake(it.state) }
     override fun setScreenFullscreen(on: Boolean) { wantFullscreen.value = on }
     override fun logoTransformation() = LogoContrast()
     override fun tmdbToken(): String =
