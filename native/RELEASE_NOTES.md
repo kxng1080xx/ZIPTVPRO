@@ -1,3 +1,12 @@
+## ZIPTV Pro 12.0.6
+
+**Fixes**
+- TV: websites in web tabs really are smaller now. 12.0.5 barely changed them on most TVs.
+
+**New**
+- TV: a Zoom button in the web tab toolbar steps through 100%, 75%, 60% and 50%. It starts at 60% and remembers your choice.
+- TV and phone: a Hide bars button in the web tab toolbar hides the app's tabs and the page toolbar so the site fills the screen. Back brings them back (on TV, so does Up from the top of the page).
+
 ## ZIPTV Pro 12.0.5
 
 **Fixes**
