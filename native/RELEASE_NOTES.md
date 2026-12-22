@@ -1,3 +1,8 @@
+## ZIPTV Pro 12.1.6
+
+**Fixes**
+- Android TV: the TV's own keyboard no longer opens on top of the letter pad in Search.
+
 ## ZIPTV Pro 12.1.5
 
 **New**

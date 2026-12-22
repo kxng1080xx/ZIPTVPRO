@@ -125,11 +125,27 @@ fun SearchScreen(model: AppModel) {
     }
 }
 
-/** The search pill, here and in the header of wide touch screens. */
+/** The search pill, here and in the header of wide touch screens. On TV it only shows the text: a text field there opens the TV's own keyboard over [Keypad]. */
 @Composable
 internal fun SearchField(model: AppModel, modifier: Modifier, onType: () -> Unit = {}) {
+    val pill: @Composable (@Composable () -> Unit) -> Unit = { inner ->
+        Row(Modifier.clip(RoundedCornerShape(50)).background(Z.surfaceHigh).padding(start = 18.dp, end = 8.dp).heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Search, null, tint = Z.textMuted)
+            Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                if (model.searchQuery.isEmpty()) Text("Movies, series, anime, channels…", color = Z.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                inner()
+            }
+            if (model.searchQuery.isNotEmpty() && LocalDevice.current != DeviceClass.Tv) Icon(Icons.Rounded.Close, "Clear search",
+                Modifier.clip(RoundedCornerShape(50)).clickable { model.searchQuery = "" }.padding(8.dp).size(20.dp), tint = Z.textMuted)
+        }
+    }
+    if (LocalDevice.current == DeviceClass.Tv) {
+        Box(modifier) { pill { Text(model.searchQuery, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.StartEllipsis) } }
+        return
+    }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    // Text set from outside (a recent search, the letter pad): the caret goes after it.
+    // Text set from outside (a recent search): the caret goes after it.
     var field by remember { mutableStateOf(TextFieldValue()) }
     if (field.text != model.searchQuery) field = TextFieldValue(model.searchQuery, TextRange(model.searchQuery.length))
     BasicTextField(
@@ -142,25 +158,14 @@ internal fun SearchField(model: AppModel, modifier: Modifier, onType: () -> Unit
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = Z.text),
         cursorBrush = SolidColor(Z.focus),
-        keyboardOptions = tvKeyboard(KeyboardOptions(imeAction = ImeAction.Search)),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { model.rememberSearch(); keyboard?.hide() }),
-        modifier = modifier.okOpensKeyboard().focusRing(RoundedCornerShape(50), lift = 1f),
-        decorationBox = { inner ->
-            Row(Modifier.clip(RoundedCornerShape(50)).background(Z.surfaceHigh).padding(start = 18.dp, end = 8.dp).heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Search, null, tint = Z.textMuted)
-                Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    if (model.searchQuery.isEmpty()) Text("Movies, series, anime, channels…", color = Z.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    inner()
-                }
-                if (model.searchQuery.isNotEmpty() && LocalDevice.current != DeviceClass.Tv) Icon(Icons.Rounded.Close, "Clear search",
-                    Modifier.clip(RoundedCornerShape(50)).clickable { model.searchQuery = "" }.padding(8.dp).size(20.dp), tint = Z.textMuted)
-            }
-        },
+        modifier = modifier.focusRing(RoundedCornerShape(50), lift = 1f),
+        decorationBox = { pill(it) },
     )
 }
 
-/** TV: letters beside the results, which follow every press. OK on the search box still opens the TV's own keyboard (and its voice typing). */
+/** TV: letters beside the results, which follow every press. */
 @Composable
 private fun Keypad(model: AppModel) {
     fun type(q: String) { model.searchQuery = q; model.searchKind = SearchKind.All }
