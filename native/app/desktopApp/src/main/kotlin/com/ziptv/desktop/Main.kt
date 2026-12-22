@@ -9,7 +9,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
@@ -224,11 +224,13 @@ private fun app(minimized: Boolean, pending: java.util.concurrent.CompletableFut
     val windowState = rememberWindowState(width = 1440.dp, height = 900.dp)
     // Keyboard = remote: arrow keys nobody used move focus (Android does this for the D-pad; the desktop
     // doesn't). Window level, so it also works while nothing has focus yet (then the first item gets it).
+    val icon = remember { androidx.compose.ui.graphics.painter.BitmapPainter(org.jetbrains.skia.Image.makeFromEncoded(DesktopPlatform::class.java.getResourceAsStream("/icon.png")!!.readBytes()).toComposeImageBitmap()) }
     val focus = remember { arrayOfNulls<androidx.compose.ui.focus.FocusManager>(1) }
     androidx.compose.runtime.LaunchedEffect(Unit) { if (minimized) windowState.isMinimized = true }
     Window(
         onCloseRequest = { ready?.player?.release(); exitApplication() },
         title = "ZIPTV Pro",
+        icon = icon,
         state = windowState,
         onPreviewKeyEvent = { e ->
             // Escape = Back once: act on key-down and swallow the key-up too, or a menu would handle it a second time.

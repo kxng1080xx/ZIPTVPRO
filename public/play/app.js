@@ -265,7 +265,9 @@ function setTab(t) {
 }
 function keyOf(el) { return el && el.dataset ? el.dataset.k : null; }
 // Tab content fades in and rises 1/40 of the screen (the app's TabContent); a page inside a tab just swaps.
+function booted() { var b = $('#boot'); if (b) b.remove(); } // the opening animation
 function go(tab, render, push) {
+  if (tab !== 'home') booted();
   if (push && cur.render) stack.push({ tab: cur.tab, render: cur.render, key: keyOf(document.activeElement) });
   var anim = tab !== cur.tab;
   if (anim && (inline || live)) stopPlayer();
@@ -373,6 +375,7 @@ function backdropOf(p) {
 function viewHome(v) {
   var t = scroller(v);
   Promise.all([api('home'), api('recordings').catch(() => [])]).then(r => {
+    booted();
     if (!alive(v)) return;
     var d = r[0], recs = r[1] || [];
     var rows = h('<div class="rows"></div>');
@@ -396,7 +399,7 @@ function viewHome(v) {
       rowApi(r[1], ['top']).then(items => { if (items.length && slot.isConnected) { slot.replaceWith(posterRow(r[0], items, r[1] ? openMovie : openSeries)); restore(); } else slot.remove(); });
     });
     restore();
-  }).catch(() => { if (alive(v)) v.innerHTML = '<div class="center empty">Couldn\'t load Home. Check your connection.</div>'; });
+  }).catch(() => { booted(); if (alive(v)) v.innerHTML = '<div class="center empty">Couldn\'t load Home. Check your connection.</div>'; });
 }
 
 /* Streaming-style spotlight: what you were watching + your last channel, crossfading every 5 s

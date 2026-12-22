@@ -161,6 +161,10 @@ fun App(model: AppModel) {
                     }
                 }
                 }
+                // A saved playlist loads faster than the opening animation: Home gets ready behind it.
+                AnimatedVisibility(!introDone && model.screen == Screen.Main, enter = androidx.compose.animation.EnterTransition.None, exit = fadeOut(tween(260))) {
+                    Box(Modifier.fillMaxSize().background(Z.bg)) { LoadingScreen() }
+                }
                 // Exits stay short: the video surface can only be in one place at a time.
                 AnimatedVisibility(miniPlayerVisible(model, wide),
                     Modifier.align(Alignment.BottomEnd).padding(bottom = if (wide) 0.dp else 80.dp), // portrait: above the tab bar
@@ -207,7 +211,7 @@ fun StartupScreen(device: DeviceClass) = ZipTheme(device) {
 @Composable
 private fun LoadingScreen() {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Wordmark(30)
+        LogoIntro()
         Spacer(Modifier.height(36.dp))
         androidx.compose.material3.LinearProgressIndicator(
             Modifier.widthIn(max = 420.dp).fillMaxWidth(0.8f).height(6.dp).clip(RoundedCornerShape(3.dp)),
@@ -224,7 +228,7 @@ private fun SyncingScreen(message: String) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Wordmark(30)
+        LogoIntro()
         Spacer(Modifier.height(36.dp))
         // Step-based progress: the core reports each list it downloads. Big lists get a bigger
         // share, and the bar creeps toward the step's end while one downloads (never sits still).
@@ -362,7 +366,7 @@ internal fun NavigationToolbar(desktop: Boolean, current: Tab, webTabId: String?
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
         val showBrand = desktop && maxWidth >= 760.dp // narrower: the tabs need its room
         val gutter = if (desktop) 142.dp else 56.dp // room for the icons on the right
-        if (showBrand) Box(Modifier.align(Alignment.CenterStart)) { Wordmark(18) }
+        if (showBrand) Box(Modifier.align(Alignment.CenterStart)) { Row(verticalAlignment = Alignment.CenterVertically) { LogoMark(28.dp); Spacer(Modifier.width(7.dp)); Wordmark(17) } }
         Row(Modifier.align(Alignment.Center).padding(start = if (desktop && !showBrand) 0.dp else gutter, end = gutter)
             .shadow(6.dp, capsule).clip(capsule).background(Color(0xFF20232B))
             .border(1.dp, Color.White.copy(alpha = 0.10f), capsule)
@@ -437,7 +441,7 @@ private fun SideRail(model: AppModel, tabs: List<TabItem>, short: Boolean) {
     ) {
         Box(Modifier.height(36.dp).padding(start = 6.dp), contentAlignment = Alignment.CenterStart) {
             if (open) Wordmark(15)
-            else Text("Z", color = Z.focus, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 10.dp))
+            else Box(Modifier.padding(start = 4.dp)) { LogoMark(28.dp) }
         }
         Spacer(Modifier.height(16.dp))
         // Scrolls when the screen is too short for every tab (TV, landscape tablets).
@@ -526,7 +530,7 @@ private fun Header(model: AppModel, wide: Boolean) {
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!wide) { Wordmark(17); Spacer(Modifier.width(12.dp)) }
+        if (!wide) { LogoMark(30.dp); Spacer(Modifier.width(12.dp)) }
         Text(model.active?.name ?: "", Modifier.weight(1f), color = Z.textMuted, maxLines = 1,
             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
         // v9's header icon: the guest's way into a friend's Watch Together room.

@@ -64,7 +64,7 @@ fun WelcomeScreen(model: AppModel) {
             Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Wordmark(30)
+            LogoIntro(104.dp)
             Spacer(Modifier.height(24.dp))
             if (d?.expired == true) {
                 Text("Your subscription has expired", style = MaterialTheme.typography.titleLarge, color = Z.live)

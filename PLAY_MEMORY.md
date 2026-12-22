@@ -168,3 +168,6 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
   tiles (they set the Movies genre filter) and popular rows until you type; then chips with counts (each a full grid), a top
   result (nameScore, then rating; a channel goes first only when its name answers better) and a row per kind. Back: grid ->
   all -> start page -> Home; from a title it returns to the search. No letter pad here: browsers open their own keyboard.
+- 2026-12-22: New logo (play button split by a bolt + signal waves; master build/logo.svg). play.html has it inline twice: the header
+  and `#boot`, the opening animation (same as the app's Logo.kt), removed by booted() in app.js once Home has data or another
+  page opens. Icons: /landing/logo.png (192) and logo-512.png (full bleed, for iOS and maskable).

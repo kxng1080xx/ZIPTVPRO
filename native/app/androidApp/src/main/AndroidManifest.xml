@@ -28,7 +28,7 @@
         android:icon="@drawable/ic_launcher"
         android:banner="@drawable/banner"
         android:usesCleartextTraffic="true"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@style/App"
         android:supportsRtl="true">
         <provider
             android:name="androidx.core.content.FileProvider"

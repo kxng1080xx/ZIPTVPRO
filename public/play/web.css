@@ -180,3 +180,23 @@ body { height: 100dvh; touch-action: manipulation; }
   .osd .btn.ib { width: 4.8rem; height: 4.8rem; }
   .osd .btn.ib[data-c="play"] { width: 5.8rem; height: 5.8rem; }
 }
+
+/* Logo (build/logo.svg) and its opening animation (Logo.kt), shown until the first page has something to show. */
+#nav .brand { display: flex; align-items: center; }
+#nav .brand b { margin-left: 0.5rem; }
+#nav .brand svg { width: 2.8rem; height: 2.8rem; margin-right: 0.7rem; }
+#boot { position: fixed; left: 0; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+#boot svg { width: 132px; height: 132px; overflow: visible; }
+.bw { margin-top: 10px; font-size: 30px; line-height: 38px; font-weight: 800; letter-spacing: 0.5px; animation: bw 0.35s 0.45s ease-out both; }
+.bw b { color: var(--focus); font-weight: 800; }
+.bl, .br { animation: bl 0.45s cubic-bezier(0.22, 1, 0.36, 1) both, bf 0.45s 0.3s ease-out; }
+.br { animation-name: br, bf; }
+.w1, .w2 { transform-origin: 117px 256px; animation: wv 0.35s 0.4s ease-out both, wp 1.5s 1.2s ease-in-out infinite; }
+.w2 { animation-delay: 0.52s, 1.42s; }
+@keyframes bl { from { opacity: 0; transform: translate(-260px, 150px); } }
+@keyframes br { from { opacity: 0; transform: translate(260px, -150px); } }
+@keyframes bf { from { filter: brightness(2.6) saturate(0.3); } }
+@keyframes wv { from { opacity: 0; transform: scale(0.55); } }
+@keyframes wp { 50% { opacity: 0.4; } }
+@keyframes bw { from { opacity: 0; transform: translateY(12px); } }
+@media (prefers-reduced-motion: reduce) { #boot * { animation: none; } }

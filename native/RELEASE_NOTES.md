@@ -1,3 +1,11 @@
+## ZIPTV Pro 12.1.5
+
+**New**
+- A new logo: a play button split by a lightning bolt, sending out a signal. It's on the app icon, the Android TV banner, the website and the web player at /play.
+- A short opening animation plays when the app starts. Home loads behind it.
+
+After updating, Windows or macOS may keep showing the old icon for a while.
+
 ## ZIPTV Pro 12.1.4
 
 **New**
