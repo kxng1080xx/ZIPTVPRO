@@ -2,6 +2,7 @@
 
 **Fixes**
 - TV: websites in web tabs really are smaller now. 12.0.5 barely changed them on most TVs.
+- Series: a show the provider dates by a later season no longer gets a spin-off's poster, description and episode names (NCIS showed as NCIS: Hawai'i).
 
 **New**
 - TV: a Zoom button in the web tab toolbar steps through 100%, 75%, 60% and 50%. It starts at 60% and remembers your choice.

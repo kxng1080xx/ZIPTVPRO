@@ -93,7 +93,7 @@ impl Tmdb {
             return None;
         }
         let tv = kind == ContentKind::Series;
-        let key = format!("v4:{}:{}:{}", if tv { "tv" } else { "movie" }, title.to_lowercase().trim(), year.as_deref().unwrap_or(""));
+        let key = format!("v5:{}:{}:{}", if tv { "tv" } else { "movie" }, title.to_lowercase().trim(), year.as_deref().unwrap_or(""));
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         if let Some(e) = self.cache.lock().unwrap().get(&key) {
             if now - e.at < if e.meta.is_some() { TTL_HIT } else { TTL_MISS } {
@@ -109,7 +109,17 @@ impl Tmdb {
         let ykey = if tv { "first_air_date_year" } else { "year" };
         // Network/HTTP failures are not cached as misses (so they retry next time).
         let search = self.call(&format!("/search/{seg}?query={}&{ykey}={}&include_adult=false", urlencode(&query), urlencode(&year)))?;
-        let meta = match best_match(&search, &query, tv) {
+        let mut hit = best_match(&search, &query, tv);
+        // Providers often date a show by a later season (NCIS as 2021), and the year filter then offers only
+        // that year's shows (NCIS: Hawai'i). No exact title that year: an exact title from any year wins.
+        if !year.is_empty() && !has_exact(&search, &query, tv) {
+            if let Some(all) = self.call(&format!("/search/{seg}?query={}&include_adult=false", urlencode(&query))) {
+                if has_exact(&all, &query, tv) {
+                    hit = best_match(&all, &query, tv);
+                }
+            }
+        }
+        let meta = match hit {
             Some(id) if id > 0 => {
                 let append = if tv { "credits,aggregate_credits,videos,external_ids" } else { "credits,videos,external_ids,recommendations" };
                 let d = self.call(&format!("/{seg}/{id}?append_to_response={append}"))?;
@@ -187,6 +197,14 @@ fn best_match(search: &Value, query: &str, tv: bool) -> Option<i64> {
         })
         .map(|(_, r)| r.get("id").map(as_i64).unwrap_or(0))
         .filter(|&id| id > 0)
+}
+
+/// Whether one of the top results is titled exactly `query` (case aside), as best_match ranks first.
+fn has_exact(search: &Value, query: &str, tv: bool) -> bool {
+    let q = query.to_lowercase();
+    search.get("results").and_then(|r| r.as_array()).is_some_and(|a| {
+        a.iter().take(8).any(|r| field(r, if tv { "name" } else { "title" }).to_lowercase() == q)
+    })
 }
 
 fn related(v: &Value) -> RelatedTitle {
@@ -338,6 +356,16 @@ mod tests {
         .unwrap();
         assert_eq!(best_match(&v, "X2", false), Some(3));
         assert_eq!(best_match(&serde_json::json!({"results":[]}), "X2", false), None);
+    }
+
+    #[test]
+    fn year_only_match_is_not_exact() {
+        // "NCIS" dated 2021 by the provider: TMDB's 2021 shows hold only the spin-off.
+        let y2021 = serde_json::json!({"results":[{"id":1,"name":"NCIS: Hawai'i","vote_count":300}]});
+        let all = serde_json::json!({"results":[{"id":2,"name":"NCIS","vote_count":2500},{"id":1,"name":"NCIS: Hawai'i","vote_count":300}]});
+        assert!(!has_exact(&y2021, "NCIS", true));
+        assert!(has_exact(&all, "ncis", true));
+        assert_eq!(best_match(&all, "NCIS", true), Some(2));
     }
 
     #[test]

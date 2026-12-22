@@ -260,7 +260,11 @@ object Extras {
         imdbByName[key]?.let { return it }
         val q = URLEncoder.encode(clean.title, "UTF-8").replace("+", "%20")
         val hits = items(get("catalog/${if (series) "series" else "movie"}/top/search=$q.json"))
-        val hit = hits.firstOrNull { y == null || it.year == y } ?: return null
+        // An exact title beats a year match: providers date shows by a later season, and "NCIS" dated 2021
+        // must not become NCIS: Hawai'i (2021). Year still decides between exact titles (remakes).
+        val exact = hits.filter { it.name.equals(clean.title, ignoreCase = true) }
+        val hit = exact.firstOrNull { y == null || it.year == y } ?: exact.firstOrNull()
+            ?: hits.firstOrNull { y == null || it.year == y } ?: return null
         return hit.imdb.also { imdbByName[key] = it }
     }
 
