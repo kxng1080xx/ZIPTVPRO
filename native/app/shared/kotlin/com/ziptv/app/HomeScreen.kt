@@ -28,13 +28,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -117,7 +126,7 @@ fun HomeScreen(model: AppModel) {
         // Re-checked every minute while Home is open, so the other device's viewing shows up.
         val local = value.cont
         while (true) {
-            val companion = withContext(Dispatchers.IO) { runCatching { model.cloud.companionHistory(20u) }.getOrDefault(emptyList()) }
+            val companion = withContext(Dispatchers.IO) { runCatching { model.cloud.companionHistory(100u) }.getOrDefault(emptyList()) }
             if (companion.isNotEmpty()) value = value.copy(cont = withContext(Dispatchers.IO) { model.withNextEpisodes((local + companion)
                 .groupBy { it.key }.values.map { same -> same.maxBy { it.updatedAt } }
                 .sortedByDescending { it.updatedAt }
@@ -127,6 +136,13 @@ fun HomeScreen(model: AppModel) {
             kotlinx.coroutines.delay(60_000)
         }
     }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var all by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    if (all && d.cont.isNotEmpty()) {
+        model.platform.BackHandler(enabled = !model.fullscreen) { all = false }
+        StartedScreen(d.cont, model) { all = false }
+        return
+    }
     val empty = d.cont.isEmpty() && d.recent.isEmpty() && d.favChannels.isEmpty() && d.newMovies.isEmpty() && d.newSeries.isEmpty() &&
         d.topMovies.isEmpty() && d.topSeries.isEmpty()
     if (empty) {
@@ -135,7 +151,6 @@ fun HomeScreen(model: AppModel) {
         }
         return
     }
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     // TV scrolls a focused item to ~30% down the screen, which would tuck the hero under the floating pill:
     // with focus in the hero the page scrolls to the top instead; everything else keeps the platform's scrolling.
     var heroFocused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -150,7 +165,7 @@ fun HomeScreen(model: AppModel) {
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec) {
     LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         item { Box(Modifier.onFocusChanged { heroFocused = it.hasFocus }) { Hero(model, d) } }
-        if (d.cont.isNotEmpty()) item { ProgressRow("Continue watching", d.cont, model) }
+        if (d.cont.isNotEmpty()) item { ProgressRow("Continue watching", d.cont, model) { all = true } }
         // Your playlists: tap a movie = play the list from there; Play all = from the top.
         d.lists.forEach { (name, movies) ->
             item(key = "list:$name") {
@@ -467,28 +482,67 @@ private fun RowTitle(title: String) =
     Text(title, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.titleLarge)
 
 @Composable
-private fun ProgressRow(title: String, items: List<WatchProgress>, model: AppModel) {
-    RowTitle(title)
+private fun ProgressRow(title: String, items: List<WatchProgress>, model: AppModel, onAll: () -> Unit) {
+    val seeAll = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { RowTitle(title) }
+        Text("See all", Modifier.focusRequester(seeAll).focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50)).clickable(onClick = onAll)
+            .padding(horizontal = 14.dp, vertical = 8.dp), color = Z.focus, style = MaterialTheme.typography.titleMedium)
+    }
     ScrollRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        items(items, key = { it.key }) { p ->
-            val art = rememberBackdrop(model, p)
-            Column(Modifier.animateItem().width(270.dp).focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).clickable { model.resume(p) }) {
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Z.surfaceHigh),
-                    contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Movie, null, tint = Z.textMuted)
-                    if (!art.isNullOrBlank()) AsyncImage(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    val frac = if (p.durationMs > 0) (p.positionMs.toFloat() / p.durationMs).coerceIn(0f, 1f) else 0f
-                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Z.bg.copy(alpha = 0.6f))) {
-                        Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(Z.accentGradient))
-                    }
-                }
-                Text(p.title.substringBefore(" · "), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val left = ((p.durationMs - p.positionMs) / 60_000).coerceAtLeast(1)
-                Text(listOf(p.title.substringAfter(" · ", ""), if (p.positionMs == 0L) "Next episode" else "$left min left").filter { it.isNotBlank() }.joinToString(" · "),
-                    color = Z.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        items(items, key = { it.key }) { p -> ProgressCard(p, model, Modifier.animateItem().width(270.dp), seeAll) }
+    }
+}
+
+/** "See all": everything started and not finished, newest first. */
+@Composable
+private fun StartedScreen(items: List<WatchProgress>, model: AppModel, onBack: () -> Unit) {
+    val first = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    if (LocalDevice.current == DeviceClass.Tv) androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    val wide = LocalWide.current
+    LazyVerticalGrid(GridCells.Adaptive(if (wide) 250.dp else 160.dp), Modifier.fillMaxSize().padding(top = LocalTopInset.current),
+        contentPadding = PaddingValues(if (wide) 20.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.focusRequester(first)) { IconAction(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = onBack) }
+                RowTitle("Continue watching")
             }
         }
+        items(items, key = { it.key }) { p -> ProgressCard(p, model, Modifier.animateItem()) }
+    }
+}
+
+@Composable
+private fun ProgressCard(p: WatchProgress, model: AppModel, modifier: Modifier, above: androidx.compose.ui.focus.FocusRequester? = null) {
+    val tv = LocalDevice.current == DeviceClass.Tv
+    val art = rememberBackdrop(model, p)
+    // The X sits inside the card, where the D-pad's geometric search can't find it: Up from the card goes to it.
+    val (card, x) = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester.createRefs() }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    Box(modifier) {
+        Column(Modifier.focusRequester(card).focusProperties { up = x }.focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).clickable { model.resume(p) }) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Z.surfaceHigh),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Movie, null, tint = Z.textMuted)
+                if (!art.isNullOrBlank()) AsyncImage(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                val frac = if (p.durationMs > 0) (p.positionMs.toFloat() / p.durationMs).coerceIn(0f, 1f) else 0f
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Z.bg.copy(alpha = 0.6f))) {
+                    Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(Z.accentGradient))
+                }
+            }
+            Text(p.title.substringBefore(" · "), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val left = ((p.durationMs - p.positionMs) / 60_000).coerceAtLeast(1)
+            Text(listOf(p.title.substringAfter(" · ", ""), if (p.positionMs == 0L) "Next episode" else "$left min left").filter { it.isNotBlank() }.joinToString(" · "),
+                color = Z.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.Rounded.Close, "Remove ${p.title.substringBefore(" · ")} from Continue watching", tint = Color.White,
+            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).focusRequester(x).focusProperties { down = card; if (above != null) up = above }.focusRing(RoundedCornerShape(50))
+                .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.65f)).clickable {
+                    // A remote's focus moves on before its card goes.
+                    if (tv) focus.moveFocus(FocusDirection.Right) || focus.moveFocus(FocusDirection.Left) || focus.moveFocus(FocusDirection.Up)
+                    model.removeFromContinue(p)
+                }.padding(7.dp).size(18.dp))
     }
 }
 

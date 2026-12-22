@@ -95,7 +95,9 @@ compose.desktop {
                 bundleID = "com.ziptv.pro"; dockName = "ZIPTV Pro"
                 rootProject.file("../../build/icon.icns").takeIf { it.exists() }?.let { iconFile.set(it) } // made by CI (iconutil)
                 // macOS 15+ asks before an app talks to the LAN (casting, DLNA, the Smart TV page).
-                infoPlist { extraKeysRawXml = "<key>NSLocalNetworkUsageDescription</key><string>Cast to TVs and serve the Smart TV page on your network.</string>" }
+                infoPlist { extraKeysRawXml = "<key>NSLocalNetworkUsageDescription</key><string>Cast to TVs and serve the Smart TV page on your network.</string>" +
+                    // Web tabs may be plain http sites.
+                    "<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>" }
             }
         }
     }

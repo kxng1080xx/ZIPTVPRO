@@ -131,9 +131,8 @@ class DesktopPlatform : Platform {
     @Composable
     override fun WebPage(tab: com.ziptv.core.WebTab, adblock: com.ziptv.core.AdBlock, blockAds: Boolean, controls: com.ziptv.app.WebControls,
         modifier: androidx.compose.ui.Modifier) {
-        // ponytail: Mac has no WebView2; the webview C library's WKWebView build could fill this in.
         if (isWindows) WebView2Page(dataDir, tab, adblock, blockAds, controls, modifier)
-        else androidx.compose.material3.Text("Web tabs aren't available on Mac yet", modifier)
+        else WebKitPage(tab, adblock, blockAds, controls, modifier)
     }
 
     @Composable

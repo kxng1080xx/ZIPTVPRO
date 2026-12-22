@@ -50,6 +50,7 @@ class WatchTogether(private val model: AppModel) {
     var title by mutableStateOf(""); private set
 
     private var job: Job? = null
+    private var hosting = ""           // host: the title the room is for
     private var last: WatchState? = null
     private var offsetMs = 0L          // server clock - local clock
     private var offsetSeen = false
@@ -58,19 +59,27 @@ class WatchTogether(private val model: AppModel) {
 
     val active get() = code != null
 
-    /** Host a room for the movie/episode that's playing now. */
-    fun host() {
-        val item = model.nowPlaying ?: return
+    /** Host a room for [item] (a movie/episode page's button: it opens too), or for what's playing now. */
+    fun host(item: Playable? = model.nowPlaying) {
+        if (item == null) return
         val server = model.active?.server ?: return
         if (item.kind != PlayKind.Movie && item.kind != PlayKind.Episode) return
+        if (active) leave()
+        model.play(item, full = true)
         val content = WatchContent(if (item.kind == PlayKind.Movie) "movie" else "series", item.streamId,
             item.extension ?: "", item.title, item.image ?: "")
         model.scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { model.cloud.watchCreate(server, content) } }
             r.onSuccess { c ->
-                code = c; isHost = true; state = "lobby"; guests = 0; title = item.title
-                if (model.player.state.value == PlayerState.Playing) model.player.togglePause() // wait in the lobby
+                code = c; isHost = true; hosting = item.streamId; state = "lobby"; guests = 0; title = item.title
                 loop()
+                // Wait in the lobby, paused on the first picture (from a details page nothing is playing yet).
+                model.scope.launch {
+                    while (code == c && state == "lobby") {
+                        if (model.player.state.value == PlayerState.Playing) { model.player.togglePause(); break }
+                        delay(200)
+                    }
+                }
             }.onFailure { model.error = it.message ?: "Couldn't start Watch Together" }
         }
     }
@@ -116,6 +125,8 @@ class WatchTogether(private val model: AppModel) {
             while (isActive && code != null) {
                 delay(if (state == "playing") 1000 else 2000)
                 val c = code ?: break
+                // The host closed it or went on to something else: the room was for that title.
+                if (isHost && model.nowPlaying?.streamId != hosting) { leave(); break }
                 if (isHost && state == "playing") pushHostState(c)
                 val r = withContext(Dispatchers.IO) { runCatching { model.cloud.watchPoll(c) } }
                 val s = r.getOrElse {
@@ -156,12 +167,14 @@ class WatchTogether(private val model: AppModel) {
     private fun startGuestPlayback(s: WatchState) {
         val content = s.content ?: return
         val lib = model.library ?: return
-        val url = if (content.kind == "movie") lib.movieUrl(content.streamId, content.ext.ifBlank { null })
-            else lib.episodeUrl(content.streamId, content.ext.ifBlank { null })
+        val movie = content.kind == "movie"
+        val id = content.streamId
         settleUntil = System.currentTimeMillis() + 6000 // let the stream open before policing drift
-        model.play(Playable(content.name, "Watch Together", url,
-            if (content.kind == "movie") PlayKind.Movie else PlayKind.Episode, content.streamId,
-            content.logo.ifBlank { null }, content.ext.ifBlank { null }), full = true)
+        // Opened like Continue Watching does: built-in ("ext:") titles have no provider address, only sources to look up.
+        val year = if (movie) lib.moviesByIds(listOf(id)).firstOrNull()?.year else null
+        model.resume(com.ziptv.core.WatchProgress(if (movie) "movie:$id" else "episode:$id",
+            if (movie) com.ziptv.core.ContentKind.MOVIE else com.ziptv.core.ContentKind.SERIES, content.name, year ?: "Watch Together",
+            content.logo.ifBlank { null }, id, content.ext.ifBlank { null }, Extras.imdbOf(id)?.takeIf { !movie }?.let(Extras::extId), 0, 0, 0))
     }
 
     /** Guest: match the host's pause state; hard-seek only when > 2 s off (micro-seeks judder). */
@@ -170,7 +183,7 @@ class WatchTogether(private val model: AppModel) {
         if (s.paused != paused && model.player.state.value.let { it == PlayerState.Playing || it == PlayerState.Paused }) {
             model.player.togglePause()
         }
-        if (System.currentTimeMillis() < settleUntil) return
+        if (System.currentTimeMillis() < settleUntil || model.player.state.value.let { it != PlayerState.Playing && it != PlayerState.Paused }) return
         val expected = project(s)
         val cur = model.player.positionMs() / 1000.0
         if (abs(cur - expected) > 2) {

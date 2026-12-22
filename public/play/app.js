@@ -145,7 +145,7 @@ function reveal(el) {
 }
 function slide(track, el) {
   var vp = track.parentElement, horiz = vp.classList.contains('h');
-  var item = horiz ? el : (el.closest('.vi') && track.contains(el.closest('.vi')) ? el.closest('.vi') : el);
+  var item = horiz ? el._card || el : (el.closest('.vi') && track.contains(el.closest('.vi')) ? el.closest('.vi') : el);
   var vr = vp.getBoundingClientRect(), tr = track.getBoundingClientRect(), er = item.getBoundingClientRect();
   var view = horiz ? vr.width : vr.height, full = horiz ? track.scrollWidth : track.scrollHeight;
   var rel = horiz ? er.left - tr.left : er.top - tr.top;
@@ -229,6 +229,8 @@ function move(dir) {
   if (!cur || all.indexOf(cur) < 0) return focus(scopeEl() === document ? navTab() : all[0]);
   var navMode = scopeEl() === document && inNav(cur);
   if (navMode && dir === 'down') return pageFocus();
+  if (dir === 'up' && (cur._x || cur._up)) return focus(cur._x || cur._up);
+  if (dir === 'down' && cur._card) return focus(cur._card);
   if (navMode) all = all.filter(inNav);
   var r = cur.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, best = null, bestScore = 1e9;
   all.forEach(e => {
@@ -481,16 +483,42 @@ function openDetails(p) {
   else if (p.series_id) openSeries({ id: p.series_id, name: name, poster: p.image, rating: 0 });
 }
 function progressRow(title, items) {
-  var sec = section(title);
+  var all = heroButton(null, 'See all', 'ghost seeall', () => go('home', viewStarted, true));
+  all.dataset.k = 'seeall';
+  var sec = section(title, [all]);
+  progressCards(items, sec._track, all);
+  return sec;
+}
+// "See all": everything started and not finished, newest first.
+function viewStarted(v) {
+  document.body.classList.remove('over'); // no hero here: the page starts under the bar
+  var t = scroller(v), box = t.appendChild(h('<div class="cat"><div class="rhead"></div><div class="pgrid started"></div></div>'));
+  var hd = $('.rhead', box), b = hd.appendChild(iconAction('back', 'Back', '', back));
+  hd.appendChild(h('<div class="rt tl">Continue watching</div>'));
+  if (!pendingKey) focus(b);
+  api('home').then(d => {
+    if (!alive(v)) return;
+    if (!d.continue.length) return back();
+    progressCards(d.continue, $('.started', box));
+    restore();
+  }).catch(() => {});
+}
+function progressCards(items, box, above) {
   items.forEach((p, i) => {
     var name = p.title.split(' · ')[0], sub = dot([p.title.split(' · ')[1] || '', mins(p.duration_ms - p.position_ms) + ' min left']);
     var el = h(`<div class="cw f" tabindex="0" data-k="cw${i}"><div class="a">${ic('movie', 'ph')}<div class="bar"><i style="width:${p.duration_ms ? Math.min(100, p.position_ms / p.duration_ms * 100) : 0}%"></i></div></div>
       <div class="t tm one"></div><div class="bm muted one"></div></div>`);
     backdropOf(p).then(u => { var a = $('.a', el); a.insertBefore(img(u), $('.bar', a)); });
     $('.t', el).textContent = name; $('.bm', el).textContent = sub;
-    sec._track.appendChild(act(el, () => playProgress(p)));
+    box.appendChild(act(el, () => playProgress(p)));
+    if (PLAY.removeContinue) {
+      var x = h(`<a class="cwx f" tabindex="0" aria-label="${esc('Remove ' + name + ' from Continue watching')}">${ic('close')}</a>`);
+      x._act = () => { PLAY.removeContinue(p); pendingKey = 'cw' + Math.max(0, Math.min(i, items.length - 2)); go('home', cur.render, false); };
+      x.addEventListener('click', e => { e.stopPropagation(); x._act(); });
+      x._card = el; el._x = x; x._up = above; // Up / Down between them (move)
+      $('.a', el).appendChild(x);
+    }
   });
-  return sec;
 }
 function listRow(l, v) {
   var sure = false, timer;
@@ -531,15 +559,40 @@ var ROWS = {
   movies: ['Action', 'Comedy', 'Drama', 'Thriller', 'Horror', 'Sci-Fi', 'Animation', 'Family', 'Romance', 'Crime', 'Documentary'],
   series: ['Drama', 'Comedy', 'Crime', 'Action', 'Sci-Fi', 'Animation', 'Mystery', 'Reality-TV', 'Documentary', 'Family'],
 };
-var filt = { movies: { show: 0, genre: 0 }, series: { show: 0, genre: 0 } };
+var NO_FILTER = { show: 0, genre: 0, rating: 0, year: 0, sort: 0 };
+var filt = { movies: Object.assign({}, NO_FILTER), series: Object.assign({}, NO_FILTER) };
+// Rating, year and order (Filters.kt).
+var RATINGS = ['Any rating'].concat([5, 6, 7, 8, 9].map(n => '★ ' + n + '+'));
+var YEARS = [['Any year']];
+for (var yy = YEAR; yy >= 2020; yy--) YEARS.push([String(yy), yy, yy]);
+[2010, 2000, 1990, 1980].forEach(y => YEARS.push([y + 's', y, y + 9]));
+YEARS.push(['Before 1980', 1, 1979]);
+var SORTS = ['Default order', 'Top rated', 'Newest first', 'Oldest first', 'A–Z'];
+function refine(items, f) {
+  var min = f.rating ? f.rating + 4 : 0, ys = YEARS[f.year];
+  var rate = m => (m.rating > 9.7 ? 0 : m.rating || 0); // providers fill in 10 (or 0) when they have none
+  var year = m => parseInt(String(m.year || '').slice(0, 4), 10) || +(/\((\d{4})\)/.exec(m.name) || [])[1] || 0;
+  var l = items.filter(m => rate(m) >= min && (!f.year || (year(m) >= ys[1] && year(m) <= ys[2])));
+  if (f.sort === 1) l.sort((a, b) => rate(b) - rate(a));
+  if (f.sort === 2) l.sort((a, b) => year(b) - year(a));
+  if (f.sort === 3) l.sort((a, b) => (year(a) || 9999) - (year(b) || 9999));
+  if (f.sort === 4) l.sort((a, b) => a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1);
+  return l;
+}
 // Cinemeta catalog paths for the filter, a few pages deep (Extras.discoverPaths).
-function discoverPaths(show, genre) {
-  var g = genre ? enc(genre) : null;
+function discoverPaths(show, genre, f) {
+  var g = genre ? enc(genre) : null, deep = f.rating || f.year || f.sort, ys = YEARS[f.year];
   var pages = (base, n) => { var a = []; for (var i = 0; i < n; i++) a.push(i === 0 ? base : base.indexOf('=') >= 0 ? base + '&skip=' + i * 50 : base + '/skip=' + i * 50); return a; };
-  if (show === 'New releases' && !g) return [pages('year/genre=' + YEAR, 3).concat(pages('year/genre=' + (YEAR - 1), 3)), false];
-  if (show === 'New releases') return [pages('top/genre=' + g, 8), true];
-  if (g) return [pages('top/genre=' + g, show === 'Popular' ? 3 : 6), false];
-  return [pages('top', show === 'Popular' ? 3 : 6), false];
+  if (show === 'All' && !g && ys[1] > 1) {
+    if (ys[1] === ys[2]) return [pages('year/genre=' + ys[1], 10), false];
+    var l = [[], [], []]; // a decade: every year's most popular first
+    for (var y = ys[2]; y >= ys[1]; y--) pages('year/genre=' + y, 3).forEach((p, i) => l[i].push(p));
+    return [[].concat(l[0], l[1], l[2]), false];
+  }
+  if (show === 'New releases' && !g) return [pages('year/genre=' + YEAR, deep ? 10 : 3).concat(pages('year/genre=' + (YEAR - 1), deep ? 10 : 3)), false];
+  if (show === 'New releases') return [pages('top/genre=' + g, deep ? 20 : 8), true];
+  if (g) return [pages('top/genre=' + g, deep ? 20 : show === 'Popular' ? 3 : 6), false];
+  return [pages('top', deep ? (show === 'Popular' ? 20 : 40) : show === 'Popular' ? 3 : 6), false];
 }
 function rowApi(movie, paths, recent) { return api(`row?kind=${movie ? 'movie' : 'series'}&paths=${enc(paths.join('|'))}${recent ? '&recent=1' : ''}`).catch(() => []); }
 
@@ -579,7 +632,7 @@ function viewAnime(v) {
 }
 
 function viewCatalog(v, kind) {
-  var movie = kind === 'movies', f = filt[kind], filtered = !!(f.show || f.genre);
+  var movie = kind === 'movies', f = filt[kind], filtered = Object.keys(f).some(k => f[k]);
   var genres = movie ? MOVIE_GENRES : SERIES_GENRES, open = movie ? openMovie : openSeries;
   var t = scroller(v), wrap = h('<div class="cat"><div class="pgrid"></div></div>'), grid = $('.pgrid', wrap);
   t.appendChild(wrap);
@@ -587,9 +640,19 @@ function viewCatalog(v, kind) {
   grid.appendChild(head);
   var bar = h('<div class="fbar"></div>');
   head.appendChild(bar);
-  var redo = () => go(kind, VIEWS[kind], false);
-  bar.appendChild(dropdown(SHOW, f.show, n => { f.show = n; if (SHOW[n] === 'Recently added') f.genre = 0; redo(); focus($('.fbar .dd', main)); }));
-  if (SHOW[f.show] !== 'Recently added') bar.appendChild(dropdown(['All genres'].concat(genres), f.genre, n => { f.genre = n; redo(); focus($$('.fbar .dd', main)[1]); }));
+  var pick = (key, options) => { // redraws the page, then focuses the same dropdown again
+    var at = bar.children.length;
+    bar.appendChild(dropdown(options, f[key], n => {
+      f[key] = n;
+      if (SHOW[f.show] === 'Recently added') f.genre = 0; // the provider's list has no genres
+      go(kind, VIEWS[kind], false);
+      focus($$('.fbar .dd', main)[at]);
+    }));
+  };
+  pick('show', SHOW);
+  if (SHOW[f.show] !== 'Recently added') pick('genre', ['All genres'].concat(genres));
+  pick('rating', RATINGS); pick('year', YEARS.map(y => y[0])); pick('sort', SORTS);
+  if (filtered) bar.appendChild(act(h('<a class="dd clr f" tabindex="0"><span class="tm">Clear</span></a>'), () => { Object.assign(f, NO_FILTER); go(kind, VIEWS[kind], false); focus($('.fbar .dd', main)); }));
   if (!filtered) {
     if (movie) head.appendChild(shelf());
     head.appendChild(categoryRows(movie, open));
@@ -602,8 +665,20 @@ function viewCatalog(v, kind) {
   var none = () => { if (!$('.pc.f', grid)) grid.appendChild(h('<div class="span center empty" style="position:relative;height:30rem">Nothing here yet</div>')); };
   if (filtered) {
     var p = SHOW[f.show] === 'Recently added' ? api(`${kind}?sort=added&limit=200`).then(d => d.items)
-      : (q => rowApi(movie, q[0], q[1]))(discoverPaths(SHOW[f.show], f.genre ? genres[f.genre - 1] : null));
-    p.then(items => { if (!alive(v)) return; clear(); add(items, 0); none(); restore(); }).catch(() => { clear(); none(); });
+      : (q => rowApi(movie, q[0], q[1]))(discoverPaths(SHOW[f.show], f.genre ? genres[f.genre - 1] : null, f));
+    // The playlist's own have no genres, so they join in only without one. The catalog's come first: they have ratings.
+    var own = f.show || f.genre ? [] : api(`${kind}?offset=0&limit=100000`).then(d => d.items).catch(() => []);
+    Promise.all([p, own]).then(r => {
+      if (!alive(v)) return;
+      clear();
+      var seen = {}, items = refine(r[0].concat(r[1]).filter(m => !seen[m.id] && (seen[m.id] = 1)), f);
+      var more = from => { // a screenful or two at a time
+        add(items.slice(from, from + 120), from);
+        var cards = $$('.pc.f', grid), trig = cards[cards.length - 8];
+        if (from + 120 < items.length) trig._onfocus = () => { trig._onfocus = null; more(from + 120); };
+      };
+      more(0); none(); restore();
+    }).catch(() => { clear(); none(); });
     return;
   }
   var n = 0;
@@ -720,6 +795,7 @@ function viewMovie(v, m) {
       btns.appendChild(pillButton('play', 'Resume ' + hms(p.position_ms), true, () => playVod(vod, p.position_ms)));
       btns.appendChild(pillButton('replay', 'Start over', false, () => playVod(vod, 0)));
     } else btns.appendChild(pillButton('play', 'Play', true, () => playVod(vod, 0)));
+    if (PLAY.watch && PLAY.watch.can(m.id)) btns.appendChild(pillButton('groups', 'Watch together', false, () => WATCH.host(() => playVod(vod, p && p.position_ms || 0))));
     if (!ext) {
       var star = iconAction('star_border', 'Add favorite', 'dim', () => api('favorite?kind=movie&id=' + enc(m.id)).then(r => paint(r.on)));
       var paint = on => { star.innerHTML = ic(on ? 'star' : 'star_border'); star.classList.toggle('gold', on); star.classList.toggle('dim', !on); };
@@ -897,7 +973,7 @@ function viewSeries(v, s) {
   }
   col.appendChild(tr);
   col.appendChild(Object.assign(h('<div class="meta-row" style="padding:0.4rem 1.2rem 0"></div>'), { textContent: dot([s.year, s.rating > 0 ? '★ ' + s.rating.toFixed(1) : '']) }));
-  var playBox = h('<div style="padding:1.6rem 1.2rem 0"></div>');
+  var playBox = h('<div class="btnrow" style="padding:1.6rem 1.2rem 0"></div>');
   col.appendChild(playBox);
   metaSection(col, 'series', s.name, s.year);
   var eps = h('<div style="display:flex;flex-direction:column;gap:1rem"></div>');
@@ -915,6 +991,7 @@ function viewSeries(v, s) {
     var resume = watched && target === watched && !done(watched);
     playBox.appendChild(pillButton('play', `${resume ? 'Resume' : 'Play'} S${target.season}E${target.number}`, true,
       () => playEpisode(s, list, list.indexOf(target))));
+    if (PLAY.watch && PLAY.watch.can(target.id)) playBox.appendChild(pillButton('groups', 'Watch together', false, () => WATCH.host(() => playEpisode(s, list, list.indexOf(target)))));
     var show = n => {
       seasonOf[s.id] = n;
       eps.innerHTML = '';
@@ -1612,6 +1689,7 @@ function showOsd() {
     btn('audiotrack', 'Audio', 'audio', showAudio);
     btn('subtitles', 'Subtitles', 'subs', showSubs);
     if (srcs) btn('playlist_play', 'Sources', 'sources', showSources);
+    if (srcs && PLAY.watch && PLAY.watch.can(vodItem.id)) btn('groups', 'Watch together', 'wt', () => WATCH.menu());
     b2.appendChild(fsButton());
     btn('close', 'Close', 'close', () => closePlayer());
     tick();

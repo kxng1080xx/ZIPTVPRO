@@ -55,6 +55,32 @@ body { height: 100dvh; touch-action: manipulation; }
 .touch .f:focus:not(:focus-visible)::after { opacity: 0; }
 .touch .f:active { transform: scale(0.97); }
 .touch .tab:focus:not(.on):not(:focus-visible) { background: transparent; color: #CED0D6; } /* only the open tab lights up */
+
+/* Continue watching: the X that takes a card off the row */
+.cwx { position: absolute; top: 0.6rem; right: 0.6rem; z-index: 2; padding: 0.7rem; border-radius: 50%; color: #fff; background: rgba(0,0,0,0.65); line-height: 0; }
+.cwx .ic { width: 1.8rem; height: 1.8rem; }
+.rhead .seeall { margin-left: auto; color: var(--focus); }
+.pgrid.started { grid-template-columns: repeat(auto-fill, minmax(24rem, 1fr)); padding-top: 1rem; }
+.pgrid.started .cw { width: auto; }
+.fbar { flex-wrap: wrap; }
+.dd.clr { background: none; color: var(--focus); padding-right: 1.6rem; }
+
+/* Watch together (watch.js): the room's bar, under the navigation or over the player */
+#room { position: fixed; left: 50%; top: calc(var(--nav) + 0.6rem); transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 1.2rem;
+  max-width: calc(100% - 2.4rem); padding: 1rem 1.4rem; border-radius: 1.6rem; background: rgba(9,11,17,0.94); transition: opacity 0.2s; }
+#room.hidden { display: none; }
+#room.quiet { opacity: 0; pointer-events: none; }
+#player:not(.hidden):not(.inline) ~ #room { top: 1.6rem; }
+#room > .ic { color: var(--focus); width: 2.4rem; height: 2.4rem; flex: none; }
+#room .c { min-width: 0; }
+#room b { font: 700 2.2rem/2.8rem ui-monospace, "Roboto Mono", Menlo, Consolas, monospace; letter-spacing: 0.4rem; color: var(--focus); }
+#room .bm { margin-left: 1.2rem; }
+#room .pb { padding: 0.8rem 1.4rem; border-radius: 9.9rem; }
+.field.room { text-transform: uppercase; }
+.field.room::placeholder { text-transform: none; }
+.dlg .err:empty { display: none; }
+.btnrow { flex-wrap: wrap; }
+
 /* Portrait tablet: the TV canvas (1rem = 0.94vw) gets too small; a third bigger still fits every screen. */
 @media (orientation: portrait) { html.touch { font-size: 1.25vw; } }
 
@@ -93,6 +119,7 @@ body { height: 100dvh; touch-action: manipulation; }
   .cat { padding: 0.8rem 1.6rem 2.4rem; }
   .pr { width: 11.6rem; }
   .cw { width: 22rem; }
+  .pgrid.started { grid-template-columns: 1fr 1fr; }
   .pgrid { grid-template-columns: repeat(auto-fill, minmax(10.4rem, 1fr)); gap: 1.6rem 1rem; }
   /* Details: poster above the text */
   .dbody { flex-direction: column; gap: 1.6rem; padding: 1.6rem 2rem; }
@@ -110,6 +137,8 @@ body { height: 100dvh; touch-action: manipulation; }
   .gch .logo { width: 3.2rem; height: 3.2rem; }
   .gtimes { margin-left: 14rem; }
   .gtimes span:nth-child(even) { display: none; } /* half-hour labels overlap: hourly only */
+  #room { width: max-content; }
+  #room .bm { display: block; margin-left: 0; }
   /* Player controls: smaller round buttons so a row holds more */
   .osd { padding: 4rem 1.6rem calc(1.6rem + env(safe-area-inset-bottom)); }
   .osd .btns { gap: 0.8rem; }

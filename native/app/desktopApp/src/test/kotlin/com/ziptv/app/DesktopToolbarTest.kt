@@ -16,7 +16,7 @@ class DesktopToolbarTest {
             val scene = ImageComposeScene(width, 120) {
                 ZipTheme(DeviceClass.Desktop) {
                     NavigationToolbar(true, Tab.Home, null, listOf(WebTab("video", "YouTube", "", "")),
-                        Tab.entries, { hits += it.name }, { hits += it }, {})
+                        Tab.entries, { hits += it.name }, { hits += it }, {}, 3, { hits += "Bell" })
                 }
             }
             try {
@@ -27,7 +27,7 @@ class DesktopToolbarTest {
                     scene.sendPointerEvent(PointerEventType.Release, point)
                     scene.render().close()
                 }
-                assertEquals(listOf("Home", "Live", "Movies", "Series", "Anime", "video", "Search", "Settings"), hits.distinct())
+                assertEquals(listOf("Home", "Live", "Movies", "Series", "Anime", "video", "Search", "Bell", "Settings"), hits.distinct())
             } finally {
                 scene.close()
             }

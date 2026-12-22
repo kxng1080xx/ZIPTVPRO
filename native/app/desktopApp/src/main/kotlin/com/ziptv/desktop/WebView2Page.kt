@@ -74,7 +74,7 @@ private object WebView2 {
 }
 
 /** Reports title/address/history to the toolbar, keeps new-window links in the tab, applies ad-slot CSS. */
-private const val INIT_JS = """
+internal const val INIT_JS = """
 (function(){
   window.open = function(u){ if (u) location.href = u; return null; };
   function rep(){ try { window.__zipState(document.title, location.href, history.length); } catch (e) {} }
@@ -86,6 +86,7 @@ private const val INIT_JS = """
       if (c) { var s = document.createElement('style'); s.textContent = c; document.documentElement.appendChild(s); }
     });
   });
+  addEventListener('pageshow', rep); // Back to a page the browser kept
   addEventListener('popstate', rep); addEventListener('hashchange', rep);
   document.addEventListener('fullscreenchange', function(){ try { window.__zipFull(document.fullscreenElement ? 1 : 0); } catch (e) {} });
 })();
@@ -184,7 +185,7 @@ fun WebView2Page(dataDir: String, tab: WebTab, adblock: AdBlock, blockAds: Boole
 }
 
 /** The bound functions' arguments: a flat JSON array of strings and numbers. */
-private fun jsonArgs(json: String): List<String> {
+internal fun jsonArgs(json: String): List<String> {
     val out = mutableListOf<String>()
     var i = json.indexOf('[') + 1
     while (i in 1 until json.length) {
@@ -213,7 +214,7 @@ private fun jsonArgs(json: String): List<String> {
     return out
 }
 
-private fun jsonString(s: String): String = buildString {
+internal fun jsonString(s: String): String = buildString {
     append('"')
     for (c in s) when {
         c == '"' -> append("\\\"")

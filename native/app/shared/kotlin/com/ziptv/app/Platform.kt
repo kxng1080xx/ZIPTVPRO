@@ -175,7 +175,7 @@ interface Platform {
     @Composable
     fun BackHandler(enabled: Boolean, onBack: () -> Unit)
 
-    /** A web tab's page (Android WebView, PC Edge WebView2). Fills [controls]; [blockAds] = Settings switch. */
+    /** A web tab's page (Android WebView, Windows Edge WebView2, Mac WebKit). Fills [controls]; [blockAds] = Settings switch. */
     @Composable
     fun WebPage(tab: com.ziptv.core.WebTab, adblock: com.ziptv.core.AdBlock, blockAds: Boolean, controls: WebControls, modifier: Modifier) {
         androidx.compose.material3.Text("Web tabs aren't available on this device", modifier)

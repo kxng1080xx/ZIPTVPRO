@@ -33,6 +33,7 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
 | `functions/api/config.js` | Returns `{ tmdbToken }` from the Pages env `TMDB_TOKEN` |
 | `functions/api/device.js` | (shared with the apps) accepts platform `web` |
 | `public/play/titles.js` | Ports of `clean_title` (tmdb.rs), `match_key`/`fold` (lib.rs), `clean_channel_name` (names.rs) |
+| `public/play/watch.js` | Watch Together: the app's rooms (`/api/watch`, same protocol as WatchTogether.kt). Loaded after app.js; the join button in the bar is added here |
 | `public/play/web.css` | /play-only styles: sign-in card, Settings, Guide, touch, and the phone layout |
 
 ## Keeping it 1:1 with the app
@@ -150,3 +151,16 @@ Goal: **1:1 with the app** (same screens, routes, JSON shapes, source list), min
 
 ## Todo / ideas
 - Check on the live site which scrapers return links (the sandbox can't reach the sites).
+- 2026-12-22: Watch Together (owner: "also make watch together available from the /play screen"). watch.js hosts and joins the
+  app's rooms: only room state goes through Cloudflare, each side's video still comes from its own host. Hooks in app.js:
+  `PLAY.watch.can(id)` + `WATCH.host/menu` on the movie page, the series page and the player. backend.js keeps the
+  provider address as written (`server`), because the app hashes it with its port and `u.origin` drops ":80". Not offered for
+  an M3U's own titles (their ids exist only in this browser). Checked with two headless Chromes on a mock provider and the
+  real functions/api/watch.js: join, start, seek, pause, wrong code/provider, host closing. Not tried against the live app.
+- 2026-12-22: Continue watching: an X on every card and "See all" (viewStarted), like the app. The X only hides the card
+  (`PLAY.removeContinue`, localStorage `cwRemoved`: id -> when); the position stays and watching it again brings it back.
+  This browser only: a paired app keeps its own list. The PC's /tv page has no `PLAY.removeContinue`, so no X there.
+  Remote: Up from a card = its X, Up again = See all (`_x`, `_card`, `_up` in move()).
+- 2026-12-22: Movies/Series filters: rating (5+ to 9+), year/decade and order next to show/genre, plus Clear; same rules as
+  the app's Filters.kt (refine() in app.js). With one set, Cinemeta is read deeper (up to 40 pages; a year or decade has its
+  own catalogs) and, without a genre, the whole playlist joins in. A provider rating of 0 or 10 means "none": Cinemeta's is used.

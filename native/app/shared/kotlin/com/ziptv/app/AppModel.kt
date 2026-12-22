@@ -249,6 +249,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     /** Actor page (Movies tab): their movies on this playlist. */
     var openPerson by mutableStateOf<com.ziptv.core.CastMember?>(null)
     var openSeries by mutableStateOf<com.ziptv.core.Series?>(null)
+    val newEpisodes = NewEpisodes(this)
     var showGuide by mutableStateOf(false)
     /** Live TV's selected category; the full guide opens on the same one. */
     private var liveCategoryState = mutableStateOf(CAT_ALL)
@@ -445,6 +446,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             }
         }
         scope.launch { while (isActive) { tick(); delay(15_000) } }
+        scope.launch { newEpisodes.watch() }
         // Update check: 20 s after start, then every 30 min, so an app left open (PC, TV) still hears about
         // a release. "Later" silences that version until the next launch. 2 calls/hour: GitHub allows 60.
         scope.launch {
@@ -1772,7 +1774,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     /** Continue Watching: a show whose newest episode was watched to the end gets its next episode instead, at 0:00
      *  (the row says "Next episode"); the last episode leaves the row. Blocking: reads episode lists. */
-    fun withNextEpisodes(cont: List<WatchProgress>): List<WatchProgress> = cont.mapNotNull { p ->
+    fun withNextEpisodes(cont: List<WatchProgress>): List<WatchProgress> = notRemoved(cont, removedCards()).mapNotNull { p ->
         if (p.durationMs <= 0 || p.positionMs * 100 < p.durationMs * 95) return@mapNotNull p
         val lib = library ?: return@mapNotNull null
         val sid = p.seriesId ?: return@mapNotNull null
@@ -1782,6 +1784,17 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             ?: return@mapNotNull null
         p.copy(key = "episode:${e.id}", title = "$show · S${e.season}E${e.number}", subtitle = e.title.ifBlank { "Episode ${e.number}" },
             image = e.image ?: p.image, streamId = e.id, extension = e.extension, positionMs = 0, durationMs = e.durationSecs.toLong() * 1000)
+    }
+
+    /** What the row's X took off, and when (unix s), by [cardId]. */
+    private fun removedCards(): Map<String, Long> = runCatching {
+        org.json.JSONObject(user?.setting("continue_removed") ?: "{}").let { j -> j.keys().asSequence().associateWith { j.optLong(it) } }
+    }.getOrDefault(emptyMap())
+
+    /** The X on a Continue Watching card. Only the card goes: the position and Watched marks stay, and watching it again brings it back. */
+    fun removeFromContinue(p: WatchProgress) {
+        val all = removedCards() + (cardId(p) to System.currentTimeMillis() / 1000)
+        setSetting("continue_removed", org.json.JSONObject(all.entries.sortedByDescending { it.value }.take(300).associate { it.key to it.value }).toString())
     }
 
     fun resume(p: WatchProgress) {
@@ -2073,6 +2086,13 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         if (due.isNotEmpty()) { dueReminder = due.first(); userVersion++ }
     }
 }
+
+/** A show is one Continue Watching card, whichever episode it's on. */
+internal fun cardId(p: WatchProgress): String = p.seriesId?.let { "series:$it" } ?: p.key
+
+/** Without the cards taken off since they were last watched, on this device or the paired one. */
+internal fun notRemoved(cont: List<WatchProgress>, removed: Map<String, Long>): List<WatchProgress> =
+    cont.filter { it.updatedAt > (removed[cardId(it)] ?: -1) }
 
 /** "http://host:8080/get.php?username=U&password=P&type=m3u_plus" -> (host, U, P). */
 fun parseM3uUrl(url: String): Triple<String, String, String>? {

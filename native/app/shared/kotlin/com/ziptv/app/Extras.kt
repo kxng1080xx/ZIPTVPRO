@@ -120,7 +120,8 @@ object Extras {
         val own = lib.moviesByIds(have.filterNotNull()).associateBy { it.streamId }
         items.mapIndexedNotNull { i, it ->
             val m = have.getOrNull(i)?.let(own::get) ?: return@mapIndexedNotNull it.movie()
-            if (hidden(m.categoryId)) null else m.copy(name = it.name, poster = it.poster ?: m.poster, year = it.year ?: m.year)
+            if (hidden(m.categoryId)) null else m.copy(name = it.name, poster = it.poster ?: m.poster, year = it.year ?: m.year,
+                rating = knownRating(m.rating).takeIf { r -> r > 0 } ?: it.rating)
         }.distinctBy { it.streamId }
     }
 
@@ -132,7 +133,8 @@ object Extras {
         val own = lib.seriesByIds(have.filterNotNull()).associateBy { it.seriesId }
         return items.mapIndexedNotNull { i, it ->
             val s = have.getOrNull(i)?.let(own::get) ?: return@mapIndexedNotNull it.series()
-            if (hidden(s.categoryId)) null else s.copy(name = it.name, cover = it.poster ?: s.cover, year = it.year ?: s.year)
+            if (hidden(s.categoryId)) null else s.copy(name = it.name, cover = it.poster ?: s.cover, year = it.year ?: s.year,
+                rating = knownRating(s.rating).takeIf { r -> r > 0 } ?: it.rating)
         }.distinctBy { it.seriesId }
     }
 
@@ -178,30 +180,35 @@ object Extras {
 
     private val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
 
-    /** Cinemeta catalog paths for a filter, a few pages deep (50 a page). New releases with a genre = that genre, this year and last. */
-    private fun discoverPaths(show: String, genre: String?): Pair<List<String>, Boolean> {
+    /** Cinemeta catalog paths for a filter, a few pages deep (50 a page). New releases with a genre = that genre, this year and last.
+     *  A rating, year or order [f] goes deeper, as most of a page is dropped; a year or decade has its own catalogs. */
+    private fun discoverPaths(show: String, genre: String?, f: Filter): Pair<List<String>, Boolean> {
         val g = genre?.let { URLEncoder.encode(it, "UTF-8") }
         fun pages(base: String, n: Int) = (0 until n).map { if (it == 0) base else if (base.contains('=')) "$base&skip=${it * 50}" else "$base/skip=${it * 50}" }
+        val deep = f.refined
+        val years = f.years?.takeIf { show == "All" && g == null && it.first > 1 }
         return when {
-            show == "New releases" && g == null -> (pages("year/genre=$year", 3) + pages("year/genre=${year - 1}", 3)) to false
-            show == "New releases" -> pages("top/genre=$g", 8) to true // keep this year's and last year's
-            g != null -> pages("top/genre=$g", if (show == "Popular") 3 else 6) to false
-            else -> pages("top", if (show == "Popular") 3 else 6) to false
+            years != null -> (if (years.first == years.last) pages("year/genre=${years.first}", 10)
+                else years.reversed().map { pages("year/genre=$it", 3) }.let { ys -> (0..2).flatMap { p -> ys.map { it[p] } } }) to false // a decade: every year's most popular first
+            show == "New releases" && g == null -> (if (deep) 10 else 3).let { pages("year/genre=$year", it) + pages("year/genre=${year - 1}", it) } to false
+            show == "New releases" -> pages("top/genre=$g", if (deep) 20 else 8) to true // keep this year's and last year's
+            g != null -> pages("top/genre=$g", if (deep) 20 else if (show == "Popular") 3 else 6) to false
+            else -> pages("top", if (deep) (if (show == "Popular") 20 else 40) else if (show == "Popular") 3 else 6) to false
         }
     }
 
     private fun recentOnly(y: String?) = (y?.take(4)?.toIntOrNull() ?: 0) >= year - 1
 
     /** Movies for the filter (popularity order), merged with the playlist like the rows. "Recently added" = the provider's newest. */
-    suspend fun discoverMovies(lib: Provider, show: String, genre: String?, hidden: (String) -> Boolean): List<Movie> {
+    suspend fun discoverMovies(lib: Provider, show: String, genre: String?, f: Filter, hidden: (String) -> Boolean): List<Movie> {
         if (show == "Recently added") return withContext(Dispatchers.IO) { lib.recentlyAddedMovies(200u).filter { !hidden(it.categoryId) } }
-        val (paths, recent) = discoverPaths(show, genre)
+        val (paths, recent) = discoverPaths(show, genre, f)
         return movieRow(lib, paths, hidden).let { l -> if (recent) l.filter { recentOnly(it.year) } else l }
     }
 
-    suspend fun discoverSeries(lib: Provider, show: String, genre: String?, hidden: (String) -> Boolean): List<Series> {
+    suspend fun discoverSeries(lib: Provider, show: String, genre: String?, f: Filter, hidden: (String) -> Boolean): List<Series> {
         if (show == "Recently added") return withContext(Dispatchers.IO) { lib.recentlyAddedSeries(200u).filter { !hidden(it.categoryId) } }
-        val (paths, recent) = discoverPaths(show, genre)
+        val (paths, recent) = discoverPaths(show, genre, f)
         return seriesRow(lib, paths, hidden).let { l -> if (recent) l.filter { recentOnly(it.year) } else l }
     }
 
@@ -216,6 +223,9 @@ object Extras {
     private val metas = ConcurrentHashMap<String, JSONObject>()
     private fun meta(imdb: String, series: Boolean): JSONObject? = metas["$series:$imdb"]
         ?: get("meta/${if (series) "series" else "movie"}/$imdb.json")?.optJSONObject("meta")?.also { metas["$series:$imdb"] = it }
+
+    /** So a long-running app asks again (get() still answers from disk for 12 h). */
+    fun forgetEpisodes() = metas.clear()
 
     /** An extra series' episodes (aired ones; specials left out). */
     fun episodes(seriesId: String): List<Episode> {

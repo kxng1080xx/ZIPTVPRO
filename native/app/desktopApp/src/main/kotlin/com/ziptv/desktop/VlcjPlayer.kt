@@ -85,6 +85,22 @@ class VlcjPlayer : VideoPlayer {
          * drawn ([drawing]), this slot's newest. So 4: one is always free.
          */
         private var ring = emptyList<YuvFrame>()
+        /** Playing without the Mac's GPU decoder ([drawableSubtitles]). */
+        @Volatile var soft = false
+        /** Frames come from the Mac's GPU decoder: VLC can't draw subtitles on those. */
+        @Volatile var gpuFrames = false
+        @Volatile var url = ""
+        /** Subtitle files added to [url]. Worker thread only, like the next two. */
+        val subtitleFiles = ArrayList<String>()
+        /** After a reload: files to add again, then the track to turn back on, once it plays (VLC drops earlier ones). */
+        var filesToAdd = emptyList<Pair<String, Boolean>>()
+        var trackToSelect = -1
+        private var lastCheck = 0L
+
+        fun opened(url: String, soft: Boolean) {
+            this.url = url; this.soft = soft; gpuFrames = false
+            subtitleFiles.clear(); filesToAdd = emptyList(); trackToSelect = -1
+        }
         private var turn = 0
         private var writing: YuvFrame? = null
 
@@ -95,7 +111,9 @@ class VlcjPlayer : VideoPlayer {
             mp.videoSurface().set(object : VideoSurface(null) {
                 val setup = libvlc_video_format_cb { _, chroma, width, height, pitches, lines ->
                     runCatching {
-                        val tenBit = YuvFrame.isTenBit(String(chroma.pointer.getByteArray(0, 4), Charsets.ISO_8859_1))
+                        val source = String(chroma.pointer.getByteArray(0, 4), Charsets.ISO_8859_1)
+                        val tenBit = YuvFrame.isTenBit(source)
+                        gpuFrames = source.startsWith("CVP")
                         // Old frames aren't closed: the screen may still hold one; the GC frees them.
                         ring = List(4) { YuvFrame(width.value, height.value, tenBit) }
                         slotFront = null
@@ -137,6 +155,8 @@ class VlcjPlayer : VideoPlayer {
                     position = newTime.coerceAtLeast(0)
                     val at = fixAudioAt
                     if (isActive && at >= 0 && newTime in at + 500..at + 5_000) { fixAudioAt = -1; runCatching { worker.execute { reapplyAudio() } } }
+                    val now = System.currentTimeMillis()
+                    if (isActive && (gpuFrames || soft) && now - lastCheck >= 700) { lastCheck = now; runCatching { worker.execute { drawableSubtitles(this@Slot) } } }
                 }
                 override fun lengthChanged(mediaPlayer: MediaPlayer, newLength: Long) { if (newLength > 0) duration = newLength }
                 override fun buffering(mediaPlayer: MediaPlayer, newCache: Float) {
@@ -222,7 +242,38 @@ class VlcjPlayer : VideoPlayer {
         a.setVolume(volume)
     }
 
-    private fun mediaOpts(startMs: Long): Array<String> = buildList {
+    /**
+     * VLC can't draw subtitles on frames from the Mac's GPU decoder ("blending YUVA to CVPN failed"): they were on, but
+     * nothing showed. So once one is on, however it got there (menu, download, the file's own default), reload in place
+     * with CPU decoding, for this video only: it takes about 3 threads for 10-bit 4K. Worker thread, every second or so.
+     */
+    private fun drawableSubtitles(slot: Slot) {
+        if (slot !== active || slot.closed) return
+        val mp = slot.mp
+        if (slot.soft) { // reloaded: put its subtitles back
+            slot.filesToAdd.forEach { (file, on) -> mp.media().addSlave(MediaSlaveType.SUBTITLE, file, on) }
+            slot.filesToAdd = emptyList()
+            val id = slot.trackToSelect
+            if (id >= 0 && mp.subpictures().trackDescriptions().any { it.id() == id }) { mp.subpictures().setTrack(id); slot.trackToSelect = -1 }
+            return
+        }
+        val subtitle = mp.subpictures().track()
+        if (!slot.gpuFrames || subtitle < 0 || standby != null) return // a quality switch is on its way: after that
+        com.ziptv.app.DebugLog.add("  subtitles on: reloading with CPU decoding")
+        val files = slot.subtitleFiles.toList()
+        val at = if (slot.duration > 0) slot.position else 0L // live has no position to go back to
+        // On from the start, or the line being spoken is lost: the file's own tracks by id; added files come last in the list.
+        val added = mp.subpictures().trackDescriptions().map { it.id() }.filter { it >= 0 }.takeLast(files.size)
+        val opts = mediaOpts(at, soft = true) + ":audio-track-id=${mp.audio().track()}" + ":sub-track-id=$subtitle"
+        val url = slot.url
+        open(slot, url, at, opts, soft = true)
+        slot.subtitleFiles += files
+        slot.filesToAdd = files.mapIndexed { i, file -> file to (added.getOrNull(i) == subtitle) }
+        slot.trackToSelect = subtitle
+    }
+
+    private fun mediaOpts(startMs: Long, soft: Boolean = false): Array<String> = buildList {
+        if (soft) add(":no-videotoolbox")
         if (startMs > 0) add(":start-time=${"%.2f".format(Locale.US, startMs / 1000.0)}")
         // 4K remuxes run 40-80 Mbps: 3 s of cache (the factory default) runs dry at the first network dip.
         if (hardContent) add(":network-caching=10000")
@@ -240,18 +291,23 @@ class VlcjPlayer : VideoPlayer {
         _state.value = PlayerState.Buffering(0)
         val opts = mediaOpts(startMs)
         worker.execute {
-            val cur = active
-            cur.mp.controls().stop()
-            cur.position = startMs
-            cur.duration = 0L
-            cur.slotFront = null
-            cur.slotState = PlayerState.Buffering(0)
-            _state.value = PlayerState.Buffering(0)
-            if (!cur.mp.media().play(url, *opts)) {
-                val f = PlayerState.Failed("The source could not be opened.")
-                cur.slotState = f
-                _state.value = f
-            }
+            open(active, url, startMs, opts, soft = false)
+        }
+    }
+
+    /** Worker thread only. */
+    private fun open(cur: Slot, url: String, startMs: Long, opts: Array<String>, soft: Boolean) {
+        cur.mp.controls().stop()
+        cur.opened(url, soft)
+        cur.position = startMs
+        cur.duration = 0L
+        cur.slotFront = null
+        cur.slotState = PlayerState.Buffering(0)
+        _state.value = PlayerState.Buffering(0)
+        if (!cur.mp.media().play(url, *opts)) {
+            val f = PlayerState.Failed("The source could not be opened.")
+            cur.slotState = f
+            _state.value = f
         }
     }
 
@@ -268,8 +324,10 @@ class VlcjPlayer : VideoPlayer {
             if (switchGen.get() != gen) return@execute
             val leadMs = if (urgent) 0L else 4_200L
             val targetMs = (active.position.coerceAtLeast(0L) + leadMs)
-            val opts = mediaOpts(targetMs)
+            val soft = active.soft || (active.gpuFrames && subtitles.any { it.second }) // see drawableSubtitles
+            val opts = mediaOpts(targetMs, soft)
             val sb = Slot(false)
+            sb.opened(url, soft)
             standby = sb
             worker.execute {
                 if (switchGen.get() != gen) { sb.close(); return@execute }
@@ -310,7 +368,7 @@ class VlcjPlayer : VideoPlayer {
             if (subtitles.isNotEmpty()) {
                 worker.execute {
                     if (switchGen.get() == gen) {
-                        subtitles.forEach { (u, sel) -> sb.mp.media().addSlave(MediaSlaveType.SUBTITLE, u, sel) }
+                        subtitles.forEach { (u, sel) -> sb.subtitleFiles += u; sb.mp.media().addSlave(MediaSlaveType.SUBTITLE, u, sel) }
                     }
                 }
             }
@@ -364,7 +422,7 @@ class VlcjPlayer : VideoPlayer {
     override fun audioTrack(): Int = runCatching { active.mp.audio().track() }.getOrDefault(-1)
     override fun subtitleTrack(): Int = runCatching { active.mp.subpictures().track() }.getOrDefault(-1)
     override fun addSubtitle(url: String, select: Boolean) =
-        worker.execute { active.mp.media().addSlave(MediaSlaveType.SUBTITLE, url, select) }
+        worker.execute { active.subtitleFiles += url; active.mp.media().addSlave(MediaSlaveType.SUBTITLE, url, select) }
     override fun subtitleTracks(): List<Track> = active.mp.subpictures().trackDescriptions().map { Track(it.id(), it.description()) }
     override fun selectAudio(id: Int) = worker.execute { active.mp.audio().setTrack(id) }
     override fun selectSubtitle(id: Int) = worker.execute { active.mp.subpictures().setTrack(id) }
@@ -383,6 +441,7 @@ class VlcjPlayer : VideoPlayer {
     }
 
     override fun release() {
+        if (worker.isShutdown) return // the window's close button pressed twice
         cancelStandby()
         switchExec.shutdownNow()
         worker.execute {

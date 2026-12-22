@@ -137,6 +137,9 @@ function blocked() {
 }
 
 /* ------------------------------------------------------------ this browser's user data (user.rs) */
+// Cards taken off Continue watching (the app's removeFromContinue): id -> when (s). Watching it again brings it back.
+const cardId = p => (p.series_id ? 'series:' + p.series_id : p.key);
+const removed = () => LS.get('cwRemoved', {});
 const favs = kind => LS.get('fav.' + kind, []);
 const recent = () => LS.get('recent', []);
 const progress = () => LS.get('progress', []);
@@ -173,7 +176,8 @@ async function cineRow(series, items, onlyMissing) {
   const own = new Map(all.map(x => [x.id, x]));
   return uniq(items.map(c => {
     const id = match(c.name, c.year), mine = id && own.get(id);
-    if (mine) return onlyMissing ? null : { ...out(mine), name: c.name, ...(c.poster ? { poster: c.poster } : {}), ...(c.year ? { year: c.year } : {}) };
+    if (mine) return onlyMissing ? null : { ...out(mine), name: c.name, ...(c.poster ? { poster: c.poster } : {}), ...(c.year ? { year: c.year } : {}),
+      rating: mine.rating > 0 && mine.rating <= 9.7 ? mine.rating : c.rating }; // 0 or 10 = the provider has none
     return { id: 'ext:' + c.imdb, name: c.name, poster: c.poster, year: c.year, rating: c.rating };
   }).filter(Boolean));
 }
@@ -325,7 +329,7 @@ const historyApi = body => fetch('/api/history', { method: 'POST', headers: { 'C
 // Only when paired; never holds Home up more than 4 s.
 function companion() {
   if (!LS.get('paired', null)) return Promise.resolve([]);
-  const list = historyApi({ action: 'companion-list', limit: 20 }).then(j => arr(j && j.entries).map(e => {
+  const list = historyApi({ action: 'companion-list', limit: 100 }).then(j => arr(j && j.entries).map(e => {
     const kind = e.type === 'movie' ? 'Movie' : e.type === 'series' || e.type === 'episode' ? 'Series' : null, key = e.item_id;
     if (!kind || !key) return null;
     return { key, kind, title: e.name || '', subtitle: e.series_name || '', image: e.logo || null, stream_id: key.split(':')[1] || '',
@@ -358,10 +362,10 @@ const R = {
     const all = [...progress(), ...other.map(p => (p.kind === 'Movie' && ext.get(p.stream_id) ? { ...p, extension: ext.get(p.stream_id) } : p))];
     const newest = new Map();
     for (const p of all) { const t = secs(p.updated_at); if (!newest.has(p.key) || secs(newest.get(p.key).updated_at) < t) newest.set(p.key, { ...p, updated_at: t }); }
-    const shows = new Set(); // one card per show: its newest episode
+    const gone = removed(), shows = new Set(); // one card per show: its newest episode
     return {
       continue: [...newest.values()].filter(p => p.kind !== 'Live').sort((a, b) => b.updated_at - a.updated_at)
-        .filter(p => !p.series_id || (!shows.has(p.series_id) && shows.add(p.series_id))).filter(p => !done(p)),
+        .filter(p => !p.series_id || (!shows.has(p.series_id) && shows.add(p.series_id))).filter(p => !done(p) && p.updated_at > (gone[cardId(p)] || -1)),
       favorites: byIds(L.items, favs('live')), recent: byIds(L.items, recent()),
       movies: recentlyAdded(M.items, 30), series: recentlyAdded(S.items, 30),
       favMovies: byIds(M.items, favs('movie')), favSeries: byIds(S.items, favs('series')),
@@ -481,7 +485,7 @@ const R = {
   },
 };
 async function page(q, series) {
-  const off = +q.get('offset') || 0, lim = Math.min(+q.get('limit') || 48, 200);
+  const off = +q.get('offset') || 0, lim = +q.get('limit') || 48; // the filters ask for the whole list
   const all = q.get('sort') === 'added' ? recentlyAdded((await load(series ? 'series' : 'movie')).items, 200) : await grid(series);
   return { total: all.length, items: all.slice(off, off + lim) };
 }
@@ -520,8 +524,23 @@ window.PLAY = {
     if (!(await ask('cors'))) return 'Your provider doesn\'t allow web players to read its live streams (no CORS), so live TV only plays in the app';
     return 'This channel didn\'t start: it may be offline. Try another channel';
   },
+  // Only the card goes: the position stays.
+  removeContinue: p => LS.set('cwRemoved', Object.fromEntries([...Object.entries({ ...removed(), [cardId(p)]: Math.floor(Date.now() / 1000) })].sort((a, b) => b[1] - a[1]).slice(0, 300))),
   vod: (kind, id, ext) => path(kind === 'movie' ? 'movie' : 'series', id, ext || 'mp4'),
+  // Watch Together rooms (watch.js). Both sides must be on the same provider: its address, hashed like the app's sub_hash.
+  watch: {
+    can: id => creds.type !== 'm3u' || /^ext:/.test(id), // an M3U's ids are only this browser's
+    async call(action, body) {
+      const server = String(creds.url || creds.server || creds.host || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
+      const sum = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(server));
+      return watchPost({ action, ...body, sub_hash: [...new Uint8Array(sum)].map(b => b.toString(16).padStart(2, '0')).join('') });
+    },
+    end: code => watchPost({ action: 'end', code }),
+  },
 };
+// keepalive: "end" still goes out while the tab closes.
+const watchPost = body => fetch('/api/watch', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ device_id: deviceCode(), ...body }) }).then(r => r.json());
 
 /* ------------------------------------------------------------ sign in / out, playlists */
 // Accepts "http://host:port" + user + pass, or a whole M3U / player_api link with username= and password=.
@@ -533,7 +552,8 @@ function parseLogin(host, user, pass) {
     user = String(user || '').trim() || u.searchParams.get('username') || '';
     pass = pass || u.searchParams.get('password') || '';
     if (!user) return u.pathname.length > 1 || u.search ? { type: 'm3u', url: u.href } : null; // no username: an M3U link
-    return { host: u.origin, user, pass };
+    // server: as written. The app hashes it with its port, and u.origin drops a ":80".
+    return { host: u.origin, user, pass, server: host.replace(/^(https?:\/\/[^/?#]+).*$/i, '$1') };
   } catch (e) { return null; }
 }
 /* Device activation, like the app's Welcome screen (core/src/cloud.rs): a 6-character code the provider adds a
@@ -680,8 +700,10 @@ function recheck() {
   }).catch(() => {});
 }
 function start() {
-  const s = document.createElement('script');
-  s.src = '/play/app.js';
-  document.body.appendChild(s);
+  for (const src of ['/play/app.js', '/play/watch.js']) {
+    const s = document.createElement('script');
+    s.src = src; s.async = false; // in this order
+    document.body.appendChild(s);
+  }
 }
 if (creds) { start(); recheck(); } else loginScreen();

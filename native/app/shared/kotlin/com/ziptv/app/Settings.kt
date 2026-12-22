@@ -73,6 +73,8 @@ import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Minimize
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Public
@@ -108,6 +110,7 @@ private enum class Section(val title: String, val icon: ImageVector) {
     Playback("Playback", Icons.Rounded.PlayCircle),
     Network("Network", Icons.Rounded.Wifi),
     Application("Application", Icons.Rounded.Apps),
+    About("About", Icons.Rounded.Info),
 }
 
 /** v9 layout: sections on the left, cards on the right. Phones: section list, tap to open. TV: [TvSettings]. */
@@ -226,6 +229,7 @@ private fun SectionPage(model: AppModel, s: Section, back: (() -> Unit)?, tv: Bo
             Section.Playback -> PlaybackSection(model)
             Section.Network -> NetworkSection(model)
             Section.Application -> ApplicationSection(model)
+            Section.About -> AboutSection(model)
         }
     }
 }
@@ -269,7 +273,7 @@ private fun AccountSection(model: AppModel) {
     }
     CompanionGroup(model)
     Group("Watch Together") {
-        SettingRow(Icons.Rounded.Devices, "Join a friend's room", "Same provider · start one from ⋯ while watching a movie")
+        SettingRow(Icons.Rounded.Devices, "Join a friend's room", "Same provider · start one with Watch together on a movie or series")
         WatchJoinField(model)
     }
     if (model.playlists.isNotEmpty()) Group(null) {
@@ -465,8 +469,6 @@ private fun AwayFromHome(model: AppModel, t: ShareTunnel) {
 
 @Composable
 private fun ApplicationSection(model: AppModel) {
-    var checking by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     Group("Categories") {
         val az = model.userVersion.let { model.user?.setting("cat_sort") == "az" }
         SettingRow(Icons.Rounded.SortByAlpha, "Category order", if (az) "A – Z" else "Provider order") {
@@ -494,7 +496,38 @@ private fun ApplicationSection(model: AppModel) {
             }
         }
     }
-    Group("About") {
+}
+
+/** v9's About: version, platform, interface, device code (what support looks an install up by) and who to contact. */
+@Composable
+private fun AboutSection(model: AppModel) {
+    var checking by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val device = LocalDevice.current
+    Group("ZIPTV Pro") {
+        val os = System.getProperty("os.name").orEmpty()
+        listOf(
+            "Version" to model.platform.appVersion,
+            "Platform" to when { model.platform.cloudPlatform == "apk" -> "Android"; os.startsWith("Mac") -> "macOS (Desktop)"; else -> "Windows (Desktop)" },
+            "Interface" to when (device) { DeviceClass.Tv -> "TV (10-foot)"; DeviceClass.Touch -> "Mobile"; DeviceClass.Desktop -> "Desktop" },
+            "Device code" to remember { model.cloud.deviceCode() },
+        ).forEach { (k, v) ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp)) {
+                Text(k, Modifier.weight(1f), color = Z.textMuted)
+                Text(v, fontWeight = FontWeight.SemiBold, fontFamily = if (k == "Device code") FontFamily.Monospace else null)
+            }
+        }
+    }
+    Group("Developer & support") {
+        // A TV has no mail or phone app: there it's only to read.
+        fun open(url: String): (() -> Unit)? = if (device == DeviceClass.Tv) null else ({ if (!model.platform.openUrl(url)) model.error = "No app here opens that" })
+        SettingRow(Icons.Rounded.Person, "Leon Goulbourne", "Developer")
+        Divider()
+        SettingRow(Icons.Rounded.Email, "legoulbourne@gmail.com", "Email", onClick = open("mailto:legoulbourne@gmail.com"))
+        Divider()
+        SettingRow(Icons.Rounded.Phone, "876 467 9006", "Phone", onClick = open("tel:8764679006"))
+    }
+    Group("Updates") {
         SettingRow(Icons.Rounded.SystemUpdate, if (checking) "Checking…" else "Check for updates",
             model.update?.let { "Version ${it.version} is available" } ?: "You're on ${model.platform.appVersion}",
             onClick = {
@@ -510,8 +543,6 @@ private fun ApplicationSection(model: AppModel) {
                     }
                 }
             })
-        Divider()
-        SettingRow(Icons.Rounded.Info, "ZIPTV Pro ${model.platform.appVersion}", "${model.platform.device.name} layout")
         var crash by remember { mutableStateOf(CrashLog.read()) }
         crash?.let { report ->
             val clip = androidx.compose.ui.platform.LocalClipboardManager.current

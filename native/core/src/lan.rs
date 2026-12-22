@@ -668,7 +668,7 @@ impl LanServer {
             // The app's "All movies"/"All series" grid: one entry per title, plus Cinemeta's top titles the
             // playlist lacks, newest year first. sort=added = "Recently added" (the provider's newest 200).
             "movies" | "series" => {
-                let (off, lim) = (num("offset", 0), num("limit", 48).min(200));
+                let (off, lim) = (num("offset", 0), num("limit", 48)); // the filters ask for the whole list
                 let is_series = route == "series";
                 let all: Arc<Vec<Value>> = if arg("sort") == "added" {
                     Arc::new(if is_series { p.recently_added_series(200).iter().map(series).collect() } else { p.recently_added_movies(200).iter().map(movie).collect() })
@@ -851,6 +851,8 @@ fn cine_row(p: &Provider, is_series: bool, items: Vec<Cine>, only_missing: bool)
                 v["name"] = json!(c.name);
                 if c.poster.is_some() { v["poster"] = json!(c.poster); }
                 if c.year.is_some() { v["year"] = json!(c.year); }
+                // Providers fill in 0 or 10 when they have no rating.
+                if c.rating > 0.0 && !v["rating"].as_f64().is_some_and(|r| r > 0.0 && r <= 9.7) { v["rating"] = json!(c.rating); }
                 v
             }
             None => json!({ "id": format!("ext:{}", c.imdb), "name": c.name, "poster": c.poster, "year": c.year, "rating": c.rating }),

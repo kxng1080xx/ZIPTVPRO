@@ -149,7 +149,7 @@ fun App(model: AppModel) {
                 // The pages stay composed under the fullscreen player. Keep the D-pad out of them while it's up:
                 // otherwise focus can slip behind the video onto e.g. the header's search box (keyboard pops up).
                 Box(Modifier.fillMaxSize()
-                    .focusProperties { onEnter = { if ((model.fullscreen && model.nowPlaying != null) || model.update != null) cancelFocusChange() } }
+                    .focusProperties { onEnter = { if ((model.fullscreen && model.nowPlaying != null) || model.update != null || model.newEpisodes.open) cancelFocusChange() } }
                     .focusGroup()) {
                 AnimatedContent(model.screen, contentKey = { it::class }, // sync progress text doesn't re-animate
                     transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) }) { s ->
@@ -180,6 +180,7 @@ fun App(model: AppModel) {
                     LaunchedEffect(msg) { delay(5000); model.error = null }
                     Snackbar(Modifier.align(Alignment.BottomCenter).padding(24.dp).widthIn(max = 560.dp)) { Text(msg) }
                 }
+                AlertsPanel(model)
                 UpdateBanner(model, Modifier) // a centred dialog over everything (topmost)
             }
         }
@@ -342,22 +343,27 @@ private fun MainScaffold(model: AppModel, wide: Boolean) {
 }
 
 @Composable
+private fun unreadAlerts(model: AppModel) = remember(model.userVersion, model.user) { model.newEpisodes.unread() }
+
+@Composable
 private fun FloatingNavigation(model: AppModel) {
     var joining by remember { mutableStateOf(false) }
     NavigationToolbar(model.platform.device == DeviceClass.Desktop, model.tab, model.webTabId, model.webTabs,
-        allTabs.map { it.tab }.filterNot(model::isHiddenTab), { model.tab = it }, model::openWebTab, { joining = true })
+        allTabs.map { it.tab }.filterNot(model::isHiddenTab), { model.tab = it }, model::openWebTab, { joining = true },
+        unreadAlerts(model), model.newEpisodes::show)
     if (joining) WatchJoinDialog(model) { joining = false }
 }
 
 @Composable
 internal fun NavigationToolbar(desktop: Boolean, current: Tab, webTabId: String?, webTabs: List<com.ziptv.core.WebTab>,
-                               visible: List<Tab>, onTab: (Tab) -> Unit, onWebTab: (String) -> Unit, onJoin: () -> Unit) {
+                               visible: List<Tab>, onTab: (Tab) -> Unit, onWebTab: (String) -> Unit, onJoin: () -> Unit,
+                               unread: Int = 0, onBell: () -> Unit = {}) {
     val capsule = RoundedCornerShape(50)
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
-        val showBrand = desktop && maxWidth >= 640.dp
-        val gutter = if (showBrand) 116.dp else if (desktop) 92.dp else 0.dp
+        val showBrand = desktop && maxWidth >= 760.dp // narrower: the tabs need its room
+        val gutter = if (desktop) 142.dp else 56.dp // room for the icons on the right
         if (showBrand) Box(Modifier.align(Alignment.CenterStart)) { Wordmark(18) }
-        Row(Modifier.align(Alignment.Center).padding(horizontal = gutter)
+        Row(Modifier.align(Alignment.Center).padding(start = if (desktop && !showBrand) 0.dp else gutter, end = gutter)
             .shadow(6.dp, capsule).clip(capsule).background(Color(0xFF20232B))
             .border(1.dp, Color.White.copy(alpha = 0.10f), capsule)
             // Up from the page lands back on the tab you came from, not whichever pill is nearest.
@@ -375,10 +381,11 @@ internal fun NavigationToolbar(desktop: Boolean, current: Tab, webTabId: String?
                     modifier = Modifier.focusRing(capsule).clip(capsule).clickable(onClick = onJoin).padding(9.dp))
             }
         }
-        if (desktop) Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (Tab.Search in visible) IconAction(Icons.Rounded.Search, "Search",
+        Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (desktop && Tab.Search in visible) IconAction(Icons.Rounded.Search, "Search",
                 tint = if (current == Tab.Search) Z.focus else Z.textMuted) { onTab(Tab.Search) }
-            if (Tab.Settings in visible) IconAction(Icons.Rounded.Settings, "Settings",
+            BellButton(unread, onClick = onBell)
+            if (desktop && Tab.Settings in visible) IconAction(Icons.Rounded.Settings, "Settings",
                 tint = if (current == Tab.Settings) Z.focus else Z.textMuted) { onTab(Tab.Settings) }
         }
     }
@@ -456,6 +463,7 @@ private fun ShortRail(model: AppModel, tabs: List<TabItem>) {
             tabs.filter { it.tab != Tab.Settings }.forEach { RailItem(model, it, open = false) }
             model.webTabs.forEach { WebRailItem(model, it, open = false) }
         }
+        BellButton(unreadAlerts(model), onClick = model.newEpisodes::show)
         Icon(Icons.Rounded.Groups, "Watch Together", tint = Z.textMuted,
             modifier = Modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50)).clickable { joining = true }.padding(12.dp))
         tabs.firstOrNull { it.tab == Tab.Settings }?.let { RailItem(model, it, open = false) }
@@ -468,7 +476,7 @@ private fun WatchJoinDialog(model: AppModel, onDismiss: () -> Unit) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Column(Modifier.widthIn(max = 420.dp).clip(RoundedCornerShape(16.dp)).background(Z.surface)) {
             Text("Watch Together", Modifier.padding(start = 16.dp, top = 16.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Text("Enter your friend's room code. To start a room, open ⋯ while watching a movie.", color = Z.textMuted,
+            Text("Enter your friend's room code. To start a room, press Watch together on a movie or series.", color = Z.textMuted,
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp))
             WatchJoinField(model, onDismiss)
         }
@@ -535,6 +543,8 @@ private fun Header(model: AppModel, wide: Boolean) {
                 .clickable { model.tab = Tab.Search }.padding(8.dp))
             Spacer(Modifier.width(8.dp))
         }
+        BellButton(unreadAlerts(model), Z.text, model.newEpisodes::show)
+        Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End) {
             Text(SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(now)), fontWeight = FontWeight.Bold)
             if (wide) Text(SimpleDateFormat("MMMM d, yyyy", Locale.getDefault()).format(Date(now)),

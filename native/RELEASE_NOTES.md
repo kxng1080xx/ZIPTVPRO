@@ -1,3 +1,18 @@
+## ZIPTV Pro 12.1.3
+
+**New**
+- Continue Watching: an X on every card takes it off the row. Your place is kept, and the title comes back if you watch it again.
+- Continue Watching: "See all" opens everything you've started and not finished.
+- Movies and Series: filter by star rating (5+ to 9+) and by year or decade, and sort by top rated, newest, oldest or A–Z. Your filters stay set when you open a title and go back.
+- New episode alerts: tick "Notify me of new episodes" on a series page, and the bell at the top right shows when new ones are out. The app checks while it's open.
+- Watch Together: start a room from a movie's or series' details page. It also works in the web player at /play.
+- Mac: web tabs now work, with the ad blocker (blocking ad servers needs macOS 14 or newer).
+- Settings has an About section: version, device code and support contacts.
+
+**Fixes**
+- Mac: subtitles show again.
+- PC and Mac: closing the window twice in a row no longer logs a crash.
+
 ## ZIPTV Pro 12.1.2
 
 **Fixes**

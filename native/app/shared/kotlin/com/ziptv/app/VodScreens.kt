@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
@@ -90,6 +91,7 @@ private data class Poster(val id: String, val title: String, val image: String?,
 @Composable
 fun MoviesScreen(model: AppModel) {
     var category by rememberSaveable(model.active?.id) { mutableStateOf(CAT_ALL) }
+    var f by rememberSaveable(stateSaver = Filter.saver) { mutableStateOf(Filter()) } // above the details page: Back finds it as it was
     model.openMovie?.let { m ->
         model.platform.BackHandler(enabled = !model.fullscreen) { model.openMovie = null }
         androidx.compose.runtime.key(m.streamId) { MovieDetail(model, m) { model.openMovie = null } } // new movie = back to the top
@@ -105,14 +107,16 @@ fun MoviesScreen(model: AppModel) {
         MovieListScreen(model, name) { model.openList = null }
         return
     }
-    var show by rememberSaveable { mutableStateOf(0) }  // index into SHOW
-    var genre by rememberSaveable { mutableStateOf(0) } // 0 = all genres, else MOVIE_GENRES[genre - 1]
-    val filtered = show != 0 || genre != 0
-    CatalogScreen(model, ContentKind.MOVIE, category, { category = it }, key = show to genre, newestFirst = !filtered,
+    CatalogScreen(model, ContentKind.MOVIE, category, { category = it }, key = f, newestFirst = !f.on,
         load = { cat ->
             val lib = model.library ?: return@CatalogScreen emptyList()
-            if (filtered && cat == CAT_ALL) return@CatalogScreen Extras.discoverMovies(lib, SHOW[show], MOVIE_GENRES.getOrNull(genre - 1), model::isHiddenCategory)
-                .map { Poster(it.streamId, it.name, it.poster, it.rating, it.year, it) }
+            if (f.on && cat == CAT_ALL) {
+                val found = Extras.discoverMovies(lib, SHOW[f.show], MOVIE_GENRES.getOrNull(f.genre - 1), f, model::isHiddenCategory)
+                // The playlist's own have no genres, so they join in only without one. The catalog's come first: they have ratings.
+                val whole = f.show == 0 && f.genre == 0
+                return@CatalogScreen (if (whole) lib.distinctMovies(found + lib.movies(null).filter { !model.isHiddenCategory(it.categoryId) }) else found)
+                    .map { Poster(it.streamId, it.name, it.poster, it.rating, it.year, it) }.refine(f, { it.title }, { it.rating }, { it.year })
+            }
             val list = when (cat) {
                 CAT_FAV -> lib.moviesByIds(model.user?.favorites(ContentKind.MOVIE) ?: emptyList())
                 CAT_ALL -> lib.distinctMovies(lib.movies(null).filter { !model.isHiddenCategory(it.categoryId) })
@@ -120,12 +124,12 @@ fun MoviesScreen(model: AppModel) {
             }
             list.map { Poster(it.streamId, it.name, it.poster, it.rating, it.year, it) }
         },
-        extra = { if (filtered) emptyList() else model.library?.let { lib -> Extras.movies(lib).map { Poster(it.streamId, it.name, it.poster, it.rating, it.year, it) } }.orEmpty() },
+        extra = { if (f.on) emptyList() else model.library?.let { lib -> Extras.movies(lib).map { Poster(it.streamId, it.name, it.poster, it.rating, it.year, it) } }.orEmpty() },
         onOpen = { model.openMovie = it.item as Movie },
         header = {
             Column {
-                FilterBar(show, genre, MOVIE_GENRES, { show = it; if (SHOW[it] == "Recently added") genre = 0 }, { genre = it })
-                if (!filtered) { MovieListsShelf(model); CategoryRows(model, ContentKind.MOVIE); AllTitle("All movies") }
+                FilterBar(f, MOVIE_GENRES) { f = it }
+                if (!f.on) { MovieListsShelf(model); CategoryRows(model, ContentKind.MOVIE); AllTitle("All movies") }
             }
         })
 }
@@ -133,19 +137,22 @@ fun MoviesScreen(model: AppModel) {
 @Composable
 fun SeriesScreen(model: AppModel) {
     var category by rememberSaveable(model.active?.id) { mutableStateOf(CAT_ALL) }
+    var f by rememberSaveable(stateSaver = Filter.saver) { mutableStateOf(Filter()) } // above the details page: Back finds it as it was
     model.openSeries?.let { s ->
         model.platform.BackHandler(enabled = !model.fullscreen) { model.openSeries = null }
-        EpisodesScreen(model, s) { model.openSeries = null }
+        key(s.seriesId) { EpisodesScreen(model, s) { model.openSeries = null } } // an alert can swap one show for another
         return
     }
-    var show by rememberSaveable { mutableStateOf(0) }
-    var genre by rememberSaveable { mutableStateOf(0) }
-    val filtered = show != 0 || genre != 0
-    CatalogScreen(model, ContentKind.SERIES, category, { category = it }, key = show to genre, newestFirst = !filtered,
+    CatalogScreen(model, ContentKind.SERIES, category, { category = it }, key = f, newestFirst = !f.on,
         load = { cat ->
             val lib = model.library ?: return@CatalogScreen emptyList()
-            if (filtered && cat == CAT_ALL) return@CatalogScreen Extras.discoverSeries(lib, SHOW[show], SERIES_GENRES.getOrNull(genre - 1), model::isHiddenCategory)
-                .map { Poster(it.seriesId, it.name, it.cover, it.rating, it.year, it) }
+            if (f.on && cat == CAT_ALL) {
+                val found = Extras.discoverSeries(lib, SHOW[f.show], SERIES_GENRES.getOrNull(f.genre - 1), f, model::isHiddenCategory)
+                // The playlist's own have no genres, so they join in only without one. The catalog's come first: they have ratings.
+                val whole = f.show == 0 && f.genre == 0
+                return@CatalogScreen (if (whole) lib.distinctSeries(found + lib.series(null).filter { !model.isHiddenCategory(it.categoryId) }) else found)
+                    .map { Poster(it.seriesId, it.name, it.cover, it.rating, it.year, it) }.refine(f, { it.title }, { it.rating }, { it.year })
+            }
             val list = when (cat) {
                 CAT_FAV -> lib.seriesByIds(model.user?.favorites(ContentKind.SERIES) ?: emptyList())
                 CAT_ALL -> lib.distinctSeries(lib.series(null).filter { !model.isHiddenCategory(it.categoryId) })
@@ -153,12 +160,12 @@ fun SeriesScreen(model: AppModel) {
             }
             list.map { Poster(it.seriesId, it.name, it.cover, it.rating, it.year, it) }
         },
-        extra = { if (filtered) emptyList() else model.library?.let { lib -> Extras.series(lib).map { Poster(it.seriesId, it.name, it.cover, it.rating, it.year, it) } }.orEmpty() },
+        extra = { if (f.on) emptyList() else model.library?.let { lib -> Extras.series(lib).map { Poster(it.seriesId, it.name, it.cover, it.rating, it.year, it) } }.orEmpty() },
         onOpen = { model.openSeries = it.item as Series },
         header = {
             Column {
-                FilterBar(show, genre, SERIES_GENRES, { show = it; if (SHOW[it] == "Recently added") genre = 0 }, { genre = it })
-                if (!filtered) { CategoryRows(model, ContentKind.SERIES); AllTitle("All series") }
+                FilterBar(f, SERIES_GENRES) { f = it }
+                if (!f.on) { CategoryRows(model, ContentKind.SERIES); AllTitle("All series") }
             }
         })
 }
@@ -170,7 +177,7 @@ private fun Series.poster() = Poster(seriesId, name, cover, rating, year, this)
 fun AnimeScreen(model: AppModel) {
     model.openSeries?.let { s ->
         model.platform.BackHandler(enabled = !model.fullscreen) { model.openSeries = null }
-        EpisodesScreen(model, s) { model.openSeries = null }
+        key(s.seriesId) { EpisodesScreen(model, s) { model.openSeries = null } } // an alert can swap one show for another
         return
     }
     var genre by rememberSaveable { mutableStateOf(0) } // 0 = all, else ANIME_GENRES[genre - 1]
@@ -221,28 +228,36 @@ private fun AnimeRows(model: AppModel) {
 
 private val YEAR = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
 
-/** The Movies / Series filter: what to show, then a genre (Cinemeta's genre names). */
+/** The Movies / Series filter: what to show, a genre (Cinemeta's genre names), then rating, year and order (Filters.kt). */
 private val SHOW = listOf("All", "Popular", "New releases", "Recently added")
 private val MOVIE_GENRES = listOf("Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy",
     "History", "Horror", "Music", "Mystery", "Romance", "Sci-Fi", "Sport", "Thriller", "War", "Western")
 private val SERIES_GENRES = listOf("Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy",
     "History", "Horror", "Mystery", "Reality-TV", "Romance", "Sci-Fi", "Talk-Show", "Thriller", "War", "Western")
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FilterBar(show: Int, genre: Int, genres: List<String>, onShow: (Int) -> Unit, onGenre: (Int) -> Unit) {
-    Row(Modifier.padding(start = 8.dp, top = 4.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FilterDropdown(SHOW, show, onShow)
-        if (SHOW[show] != "Recently added") FilterDropdown(listOf("All genres") + genres, genre, onGenre) // the provider's list has no genres
+private fun FilterBar(f: Filter, genres: List<String>, onChange: (Filter) -> Unit) {
+    val first = remember { FocusRequester() }
+    FlowRow(Modifier.padding(start = 8.dp, top = 4.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        FilterDropdown(SHOW, f.show, Modifier.focusRequester(first)) { onChange(f.copy(show = it, genre = if (SHOW[it] == "Recently added") 0 else f.genre)) }
+        if (SHOW[f.show] != "Recently added") FilterDropdown(listOf("All genres") + genres, f.genre) { onChange(f.copy(genre = it)) } // the provider's list has no genres
+        FilterDropdown(RATINGS, f.rating) { onChange(f.copy(rating = it)) }
+        FilterDropdown(YEARS.map { it.first }, f.year) { onChange(f.copy(year = it)) }
+        FilterDropdown(SORTS, f.sort) { onChange(f.copy(sort = it)) }
+        if (f.on) Text("Clear", Modifier.focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
+            .clickable { runCatching { first.requestFocus() }; onChange(Filter()) }.padding(horizontal = 16.dp, vertical = 10.dp),
+            color = Z.focus, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     }
 }
 
 /** A pill with a menu, like the season picker (D-pad: OK opens, arrows move, Back closes). */
 @Composable
-private fun FilterDropdown(options: List<String>, selected: Int, onPick: (Int) -> Unit) {
+private fun FilterDropdown(options: List<String>, selected: Int, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         Row(
-            Modifier.focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(Z.surfaceHigh)
+            modifier.focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(Z.surfaceHigh)
                 .clickable { open = true }.padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -486,6 +501,8 @@ private fun PosterGridLoaded(items: List<Poster>?, min: androidx.compose.ui.unit
                 Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(shine))
                 Box(Modifier.padding(top = 10.dp).fillMaxWidth(0.8f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(shine))
             }
+        } else if (items.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+            Text("Nothing matches", Modifier.padding(start = 12.dp, top = 40.dp), color = Z.textMuted)
         } else items(items, key = { it.id }) { p -> PosterCard(p.title, p.image, p.rating, p.year) { onOpen(p) } }
     }
 }
@@ -564,6 +581,7 @@ private fun DetailMetaRow(year: String?, rating: Float, badges: List<String>, mo
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MovieDetail(model: AppModel, m: Movie, onBack: () -> Unit) {
     val lib = model.library ?: return
@@ -603,13 +621,14 @@ private fun MovieDetail(model: AppModel, m: Movie, onBack: () -> Unit) {
             // Remote / keyboard: the page opens on Play (the poster that opened it is gone, so focus would fall back to the nav).
             val playFocus = remember { FocusRequester() }
             if (LocalDevice.current != DeviceClass.Touch) LaunchedEffect(Unit) { runCatching { playFocus.requestFocus() } }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 if (resume != null) {
                     PillButton(Icons.Rounded.PlayArrow, "Resume ${hms(resume.positionMs)}", true, Modifier.focusRequester(playFocus)) { play(false) }
                     PillButton(Icons.Rounded.Replay, "Start over", false) { play(true) }
                 } else {
                     PillButton(Icons.Rounded.PlayArrow, "Play", true, Modifier.focusRequester(playFocus)) { play(false) }
                 }
+                PillButton(Icons.Rounded.Groups, "Watch together", false) { model.watch.host(model.moviePlayable(lib, pick, versions)) }
                 if (!ext) { // favorites and movie playlists hold the playlist's own movies
                     IconAction(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (fav) "Remove favorite" else "Add favorite",
                         if (fav) Z.gold else Z.textMuted) { model.toggleFavorite(ContentKind.MOVIE, m.streamId) }
@@ -857,6 +876,7 @@ private fun EpisodeSkeleton() {
 }
 
 /** Resume the last episode watched (the next one once it's finished), else play the first. Opens focused on TV/PC. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SeriesPlayButton(model: AppModel, series: Series, eps: List<Episode>) {
     val lib = model.library ?: return
@@ -873,11 +893,15 @@ private fun SeriesPlayButton(model: AppModel, series: Series, eps: List<Episode>
     }
     val focus = remember { FocusRequester() }
     if (LocalDevice.current != DeviceClass.Touch) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    Box(Modifier.padding(start = 12.dp, top = 16.dp)) {
+    val playable = { model.episodePlayable(lib, series.name, series.seriesId, series.year, series.cover, e, episodeTitle(e.title, series.name, e.number.toInt())) }
+    val follows = remember(model.userVersion, series.seriesId) { model.newEpisodes.follows(series.seriesId) }
+    FlowRow(Modifier.padding(start = 12.dp, top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         PillButton(Icons.Rounded.PlayArrow, "${if (resume) "Resume" else "Play"} S${e.season}E${e.number}", true, Modifier.focusRequester(focus)) {
-            model.play(model.episodePlayable(lib, series.name, series.seriesId, series.year, series.cover, e,
-                episodeTitle(e.title, series.name, e.number.toInt())), full = true)
+            model.play(playable(), full = true)
         }
+        PillButton(Icons.Rounded.Groups, "Watch together", false) { model.watch.host(playable()) }
+        FollowCheckbox(follows) { model.newEpisodes.follow(series, eps, it) }
     }
 }
 
