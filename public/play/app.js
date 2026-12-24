@@ -1398,6 +1398,7 @@ function loadScript(src, cb) {
   document.head.appendChild(s);
 }
 function teardown() {
+  bufAt = 0; // a buffering spell ends with its stream
   if (engine) { try { engine.destroy(); } catch (e) {} engine = null; }
   video.removeAttribute('src'); try { video.load(); } catch (e) {}
 }
@@ -1457,35 +1458,50 @@ video.addEventListener('playing', () => { $('#loading').classList.add('out'); })
 
 function startHls(url) {
   // Safari's own HLS player first (needs no CORS, plays HEVC/Dolby audio); hls.js elsewhere.
-  if (video.canPlayType('application/vnd.apple.mpegurl') && (!window.MediaSource || /Apple/.test(navigator.vendor || ''))) { video.src = url; var p0 = video.play(); if (p0 && p0.catch) p0.catch(() => {}); return; }
+  if (video.canPlayType('application/vnd.apple.mpegurl') && (!window.MediaSource || /Apple/.test(navigator.vendor || ''))) { slog('  player: browser HLS'); video.src = url; var p0 = video.play(); if (p0 && p0.catch) p0.catch(() => {}); return; }
   loadScript(PLAY.base + 'hls.js', err => {
-    if (err || !window.Hls || !Hls.isSupported()) { video.src = url; video.play(); return; }
+    if (err || !window.Hls || !Hls.isSupported()) { slog('  player: browser (no hls.js)'); video.src = url; video.play(); return; }
+    slog('  player: hls.js');
     engine = new Hls({ maxBufferLength: 12, backBufferLength: 10 });
-    engine.on(Hls.Events.ERROR, (e, d) => { if (!d.fatal) return; if (vodItem) return vodFailed(); var c = live && live.list[live.i]; teardown(); if (c) PLAY.liveError(c.id).then(toast); });
+    engine.on(Hls.Events.ERROR, (e, d) => {
+      if (!d.fatal) return;
+      slog('  hls.js fatal: ' + d.type + ' / ' + d.details + (d.response && d.response.code ? ' (HTTP ' + d.response.code + ')' : ''));
+      if (vodItem) return vodFailed(); var c = live && live.list[live.i];
+      if (c && liveReopen(c, 'hls.js ' + d.details)) return;
+      teardown(); if (c) liveCause(c);
+    });
     engine.loadSource(url); engine.attachMedia(video); video.play();
   });
 }
 // Live: MPEG-TS through the PC (first frame in ~1-2 s, survives provider session cuts); HLS if this TV can't run mpegts.js.
 function startLive(c, retries) {
   teardown();
+  if (!retries && !(stat && stat.c === c && stat.reopening)) { liveEnd('changed channel'); stat = { c: c, t0: Date.now(), reopens: 0, buffers: 0, bufMs: 0 }; slog('Live ▶ ' + c.name + ' (#' + c.id + ')'); }
+  if (stat) { stat.open = Date.now(); stat.reopening = false; }
   var id = enc(c.id), ts = PLAY.live(c.id, 'ts'), m3u8 = PLAY.live(c.id, 'm3u8'); // straight from the provider
   if (!retries) api('watched?id=' + id);
   watchLive(c, retries || 0);
   // web: a provider that blocks web players never errors, it just never starts. Say so after 20 s.
   clearTimeout(startLive.timer);
-  startLive.timer = setTimeout(() => { if (live && live.list[live.i] === c && video.readyState < 3) { teardown(); PLAY.liveError(c.id).then(toast); } }, 20000);
+  startLive.timer = setTimeout(() => { if (live && live.list[live.i] === c && video.readyState < 3) { slog('  no picture in 20 s'); teardown(); liveCause(c); } }, 20000);
   // A browser with its own HLS player plays the provider's stream without CORS, so it goes first (web).
   // If that player fails (it can't read this stream), mpegts.js / hls.js get their turn.
   var mse = () => loadScript(PLAY.base + 'mpegts.js', err => {
     if (err || !window.mpegts || !mpegts.isSupported()) return startHls(m3u8);
+    slog('  player: mpegts.js');
     engine = mpegts.createPlayer({ type: 'mpegts', isLive: true, url: ts },
       { enableStashBuffer: false, enableWorker: true, lazyLoad: false, liveBufferLatencyChasing: true, liveBufferLatencyMaxLatency: 4, liveBufferLatencyMinRemain: 1, autoCleanupSourceBuffer: true });
-    engine.on(mpegts.Events.ERROR, () => { teardown(); startHls(m3u8); });
+    engine.on(mpegts.Events.ERROR, (type, detail, info) => {
+      var what = 'mpegts.js error: ' + type + ' / ' + detail + (info && (info.code || info.msg) ? ' (' + [info.code, info.msg].filter(Boolean).join(' ') + ')' : '');
+      if (liveReopen(c, what)) return; // it was playing: a session cut, not a stream TS can't play
+      slog('  ' + what + ', trying HLS'); teardown(); startHls(m3u8);
+    });
     engine.attachMediaElement(video); engine.load();
     var p = video.play(); if (p && p.catch) p.catch(() => {});
   });
   var native = video.canPlayType('application/vnd.apple.mpegurl');
   if (window.MediaSource && !native) return mse();
+  slog('  player: browser ' + (native ? 'HLS' : 'TS'));
   video.src = native ? m3u8 : ts;
   var p = video.play();
   if (p && p.catch) p.catch(() => { if (window.MediaSource && live && live.list[live.i] === c && !engine) { teardown(); mse(); } });
@@ -1496,18 +1512,59 @@ function startLive(c, retries) {
 // ponytail: 2 s is the floor before ordinary buffering hiccups start costing a reopen; seamless needs a relay (the PC's /tv).
 function watchLive(c, retries) {
   clearInterval(watchLive.timer);
-  var last = video.currentTime, since = Date.now(), played = 0;
+  var w = watchLive.cur = { c: c, retries: retries, played: 0 }, last = video.currentTime, since = Date.now();
   watchLive.timer = setInterval(() => {
     if (!live || live.list[live.i] !== c) return clearInterval(watchLive.timer);
     var t = video.currentTime, now = Date.now();
-    if ((video.paused && !video.ended) || t !== last) { if (t > last && t - last < 5) played += t - last; last = t; since = now; return; }
-    if (!played || now - since < 2000) return; // not started yet (the 20 s start timer covers that) or a short hiccup
-    clearInterval(watchLive.timer);
-    var n = played >= 1 ? 0 : retries + 1;
-    if (n >= 5) { teardown(); return toast('This channel keeps stopping. Try another channel'); }
-    startLive(c, n);
+    if ((video.paused && !video.ended && !video.error) || t !== last) { if (t > last && t - last < 5) w.played += t - last; last = t; since = now; return; }
+    if (!w.played || now - since < 2000) return; // not started yet (the 20 s start timer covers that) or a short hiccup
+    liveReopen(c, video.error ? 'video error ' + video.error.code : 'no new video for 2 s');
   }, 500);
 }
+// A channel that showed a picture and then stopped (a freeze, or the provider cutting the session so the player
+// errors): open it again from the start, on the same player order (TS first), like leaving and coming back.
+// False when it never showed a picture: the caller's own fallback (TS -> HLS, the start timer) handles that.
+function liveReopen(c, why) {
+  var w = watchLive.cur;
+  if (!w || w.c !== c || !w.played || !live || live.list[live.i] !== c) return false;
+  clearInterval(watchLive.timer); watchLive.cur = null;
+  var n = w.played >= 1 ? 0 : w.retries + 1;
+  if (stat && stat.c === c) stat.reopens++;
+  slog('  stopped after ' + w.played.toFixed(1) + ' s of picture (' + why + (navigator.onLine === false ? ', network offline' : '') + '), reopening' + (n ? ' (' + n + ' in a row with under 1 s of picture)' : ''));
+  if (n >= 5) { slog('  gave up: keeps stopping'); teardown(); liveEnd('gave up: keeps stopping'); toast('This channel keeps stopping. Try another channel'); return true; }
+  if (stat) stat.reopening = true;
+  startLive(c, n);
+  return true;
+}
+/* Stream log (backend.js dlog -> this browser, /connect, R2): every live channel's start, which player, time to
+   picture, buffering, freezes/reopens, errors with their cause, and a summary when it ends. */
+var slog = m => { if (PLAY.log) PLAY.log(m); };
+var stat = null; // the live channel being watched: { c, t0, open, reopens, buffers, bufMs, waitAt, reopening }
+var dur = ms => { var s = Math.round(ms / 1000); return (s >= 3600 ? Math.floor(s / 3600) + 'h' : '') + (s >= 60 ? Math.floor(s / 60) % 60 + 'm' : '') + s % 60 + 's'; };
+function liveEnd(why) {
+  if (!stat) return;
+  var t = stat; stat = null;
+  slog('Live ■ ' + t.c.name + ': watched ' + dur(Date.now() - t.t0) + ', ' + t.reopens + ' freeze' + (t.reopens === 1 ? '' : 's') +
+    ' (reopened), ' + t.buffers + ' buffering (' + dur(t.bufMs) + ')' + (t.open ? ', never showed a picture' : '') + ', ended: ' + why);
+}
+// Why it didn't start, tested (http blocked / no CORS / offline), into the log and on screen.
+function liveCause(c) { PLAY.liveError(c.id).then(m => { slog('  cause: ' + m); toast(m); }); }
+var bufAt = 0;
+video.addEventListener('waiting', () => { if (!bufAt && video.getAttribute('src') !== null && !(stat && stat.open)) bufAt = Date.now(); });
+video.addEventListener('playing', () => {
+  if (stat && stat.open) { slog('  picture after ' + ((Date.now() - stat.open) / 1000).toFixed(1) + ' s'); stat.open = 0; }
+  if (bufAt) {
+    var ms = Date.now() - bufAt; bufAt = 0;
+    if (ms >= 1000 && stat) { stat.buffers++; stat.bufMs += ms; } // blips under 1 s aren't counted
+    if (ms >= 1000) slog('  buffering ' + (ms / 1000).toFixed(1) + ' s' + (vodItem ? ' [' + vodItem.title + ']' : ''));
+  }
+});
+video.addEventListener('error', () => {
+  if (!video.getAttribute('src') || !video.error) return; // our own teardown
+  slog('  video error ' + video.error.code + ' (' + (['', 'aborted', 'network', 'decode', 'format not supported'][video.error.code] || '?') + ')' + (video.error.message ? ': ' + video.error.message : ''));
+});
+addEventListener('offline', () => slog('Network offline'));
+addEventListener('online', () => slog('Network back online'));
 function playLive(list, i, preview) {
   vodItem = null; nextOf = null; srcs = null;
   live = { list: list, i: i };
@@ -1535,6 +1592,7 @@ function sourcesFor(q) {
     `&season=${q.season || 0}&episode=${q.episode || 0}&id=${enc(q.id || '')}&caps=${enc(CAPS)}`).then(l => Array.isArray(l) ? l : []).catch(() => []);
 }
 function playVod(item, fromMs, next) {
+  liveEnd('started a movie/episode');
   live = null; vodItem = item; nextOf = next || null;
   open(item.title, sized(item.image, 'w780'));
   var s = srcs = { item: item, list: null, at: -1, from: fromMs || 0, playing: 0, auto: true, ext: isExt(item.id) };
@@ -1715,6 +1773,7 @@ video.addEventListener('ended', () => {
 // The copy won't play here (container/codec the TV browser lacks, dead link): Auto moves on. No src = our own teardown.
 video.addEventListener('error', () => { if (vodItem && !engine && video.getAttribute('src')) vodFailed(); });
 function stopPlayer() {
+  liveEnd('closed');
   saveProgress(); clearInterval(saveTimer); clearTimeout(stallTimer); attempt++; srcs = null; teardown();
   player.classList.add('hidden'); player.classList.remove('inline'); player.removeAttribute('style'); hideOsd();
   live = null; vodItem = null; inline = false;

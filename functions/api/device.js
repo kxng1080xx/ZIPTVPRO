@@ -30,13 +30,25 @@ export async function onRequestPost({ request, env }) {
     if (b.action === 'remove_playlist') return await removeManagedPlaylist(env, deviceId, b.playlist_id);
     if (b.action === 'update_playlist') return await updateManagedPlaylist(env, deviceId, b);
     if (b.action === 'log') {
-      // The app's debug log (newest at the end), replaced on each upload; /connect downloads it.
-      await sb(env, '/device_logs?on_conflict=device_id', {
-        method: 'POST',
-        prefer: 'resolution=merge-duplicates,return=minimal',
-        body: { device_id: deviceId, log: String(b.log || '').slice(-300000), updated_at: new Date().toISOString() }
-      });
-      return json({ ok: true });
+      // b.lines: only the lines added since the last upload (/play). Kept forever-ish in R2 (binding LOGS), one
+      // object per upload, so nothing is overwritten: play/<device>/<UTC day>/<UTC time>-<rand>.log.
+      // r2: true tells the sender it may forget those lines; without the binding they wait in the browser.
+      let r2 = false;
+      if (b.lines && env.LOGS) {
+        const now = new Date().toISOString();
+        await env.LOGS.put(`play/${deviceId}/${now.slice(0, 10)}/${now}-${crypto.randomUUID().slice(0, 8)}.log`,
+          String(b.lines).slice(-300000), { httpMetadata: { contentType: 'text/plain; charset=utf-8' } });
+        r2 = true;
+      }
+      // The whole recent log (newest at the end), replaced on each upload; /connect's "Download log".
+      if (b.log) {
+        await sb(env, '/device_logs?on_conflict=device_id', {
+          method: 'POST',
+          prefer: 'resolution=merge-duplicates,return=minimal',
+          body: { device_id: deviceId, log: String(b.log).slice(-300000), updated_at: new Date().toISOString() }
+        }).catch(() => {}); // R2 is the record that matters; this copy is a convenience
+      }
+      return json({ ok: true, r2 });
     }
     if (b.action === 'remove_all_playlists') {
       // Scoped to this device_id only — same trust boundary as remove_playlist.

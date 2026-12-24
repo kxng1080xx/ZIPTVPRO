@@ -224,16 +224,34 @@ function epg(id) {
   return p;
 }
 
-/* A running log of why things did or didn't play, like the apps': kept in this browser and sent to the device code's
-   cloud record a few seconds after it changes (/connect downloads it). */
-let logText = LS.get('debug_log', ''), logTimer = 0;
+/* A running log of why things did or didn't play (sources, live channels, buffering, errors), like the apps':
+   kept in this browser and sent to the device code's cloud record. logText = the recent log (/connect "Download log");
+   logNew = lines not yet stored in R2 (/connect "Stream log"), kept here until the server says they're stored. */
+let logText = LS.get('debug_log', ''), logNew = LS.get('debug_new', ''), logTimer = 0;
 function dlog(line) {
   const d = new Date(), p = n => String(n).padStart(2, '0');
-  logText = (logText + `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} ${line}\n`).slice(-100000);
-  LS.set('debug_log', logText);
-  clearTimeout(logTimer);
-  logTimer = setTimeout(() => cloud({ action: 'log', log: `ZIPTV Pro web · ${navigator.userAgent}\n${logText}` }).catch(() => {}), 5000);
+  const row = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} ${line}\n`;
+  logText = (logText + row).slice(-100000);
+  logNew = (logNew + row).slice(-200000); // ponytail: 200 KB waits here while R2 is unreachable; older unsent lines drop
+  LS.set('debug_log', logText); LS.set('debug_new', logNew);
+  if (!logTimer) logTimer = setTimeout(sendLog, 20000); // at most every 20 s, even while lines keep coming
 }
+function sendLog(leaving) {
+  clearTimeout(logTimer); logTimer = 0;
+  const lines = logNew;
+  if (!lines) return;
+  const tz = -new Date().getTimezoneOffset() / 60;
+  // Leaving the page: keepalive lets the request finish after the tab closes (browsers cap such a body at 64 KB).
+  fetch('/api/device', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: !!leaving && lines.length < 60000,
+    body: JSON.stringify({ device_id: deviceCode(), platform: 'web', app_version: 'web', action: 'log',
+      log: leaving ? '' : `ZIPTV Pro web · ${navigator.userAgent}\n${logText}`,
+      lines: `# ${new Date().toISOString()} · UTC${tz >= 0 ? '+' : ''}${tz} · ${navigator.userAgent}\n${lines}` }) })
+    .then(r => r.json()).then(r => {
+      if (r && r.r2 && logNew.startsWith(lines)) { logNew = logNew.slice(lines.length); LS.set('debug_new', logNew); }
+    }).catch(() => {});
+}
+addEventListener('pagehide', () => sendLog(true));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') sendLog(true); });
 
 /* ------------------------------------------------------------ built-in sources (scrapers.js, in this browser) */
 async function sources(q) {

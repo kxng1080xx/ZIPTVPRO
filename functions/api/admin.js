@@ -175,6 +175,28 @@ async function handle({ request, env }) {
       return json((rows && rows[0]) || { log: '', updated_at: null });
     }
 
+    // ---- A device's stream log from R2 (every upload kept), newest days ------
+    // GET ?action=stream-log&device_id=X[&days=7] -> text/plain, oldest first.
+    if (action === 'stream-log' && request.method === 'GET') {
+      if (!env.LOGS) return json({ error: 'R2 bucket not bound: add an R2 binding named LOGS to the Pages project.' }, 500);
+      const id = (url.searchParams.get('device_id') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const days = Math.min(Math.max(parseInt(url.searchParams.get('days'), 10) || 7, 1), 90);
+      const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+      const keys = [];
+      let cursor;
+      do {
+        const page = await env.LOGS.list({ prefix: `play/${id}/`, cursor });
+        for (const o of page.objects) if (o.key.split('/')[2] >= since) keys.push(o.key);
+        cursor = page.truncated ? page.cursor : undefined;
+      } while (cursor);
+      keys.sort();
+      // ponytail: newest 300 uploads per download (Worker request limits); older ones stay in R2 for rclone/dashboard.
+      const take = keys.slice(-300);
+      const parts = await Promise.all(take.map(async (k) => { const o = await env.LOGS.get(k); return o ? o.text() : ''; }));
+      const head = keys.length > take.length ? `# ${keys.length - take.length} older uploads not included: in R2 under play/${id}/\n` : '';
+      return new Response(head + parts.join(''), { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
+
     // ---- Delete a device (and its playlists via cascade) -------------------
     if (action === 'delete-device' && request.method === 'POST') {
       const b = await readJson(request);
