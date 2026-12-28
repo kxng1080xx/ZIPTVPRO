@@ -66,6 +66,23 @@ s2.ts
     @Test fun picksUpTo1080() {
         fun l(h: Int, state: Int = 0) = SourceLink("u$h$state", emptyMap(), h, "x", probeState = state)
         assertEquals(listOf(1080, 720, 1440, 2160), Downloads.choose(listOf(l(2160), l(1080), l(1440), l(1080, -1), l(720))).map { it.height })
+        // Settings > Download quality 720p: 720 first, then the smallest of the bigger ones
+        assertEquals(listOf(720, 1080, 1440, 2160), Downloads.choose(listOf(l(2160), l(1080), l(1440), l(720)), 720).map { it.height })
+    }
+
+    @Test fun hlsVariantFollowsTheQualitySetting() {
+        val master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nhi.m3u8\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\nmid.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=854x480\nlo.m3u8\n"
+        fun picked(max: Int): String {
+            val asked = mutableListOf<String>()
+            val media = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\ns.ts\n#EXT-X-ENDLIST\n"
+            runBlocking { Hls(createTempDirectory().toFile(), URL("http://h/m.m3u8"), { u -> asked += u; if (u.endsWith(".m3u8")) media.toByteArray() else ByteArray(4) }, max = max).save(master) }
+            return asked.first { it.endsWith(".m3u8") }.substringAfterLast('/')
+        }
+        assertEquals("hi.m3u8", picked(1080))
+        assertEquals("mid.m3u8", picked(720))
+        assertEquals("lo.m3u8", picked(480))
+        assertEquals("lo.m3u8", picked(360)) // none that small: the smallest
     }
 
     @Test fun seenEpisodeGoesOnceTheNextIsHere() {

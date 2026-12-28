@@ -93,6 +93,10 @@ class Downloads(private val model: AppModel, private val dir: File?) {
     private val smartOff = dir?.let { File(it, "smart_off") }
     /** Finishing a downloaded episode fetches the next one; the seen one goes once that's here. */
     var smart by mutableStateOf(smartOff?.exists() != true); private set
+    private val qualityFile = dir?.let { File(it, "quality") }
+    /** Settings > Download quality: the tallest picture a download picks (1080 / 720 / 480). Lower = smaller files. */
+    var maxHeight by mutableStateOf(qualityFile?.takeIf { it.exists() }?.let { runCatching { it.readText().trim().toInt() }.getOrNull() } ?: 1080); private set
+    fun setQuality(h: Int) { maxHeight = h; runCatching { qualityFile?.writeText(h.toString()) } } // applies to downloads that start next
     private var job: Job? = null
     private var running: Job? = null
 
@@ -161,6 +165,9 @@ class Downloads(private val model: AppModel, private val dir: File?) {
         stopping?.cancel()
         model.scope.launch(Dispatchers.IO) { stopping?.join(); File(dir!!, d.folder).deleteRecursively() }
     }
+
+    /** Settings > Downloads: clear every download, or only episodes seen to the end (smart downloads marks those). */
+    fun removeAll(watchedOnly: Boolean) = list.filter { !watchedOnly || it.watched }.forEach(::remove)
 
     fun toggleMobileData() {
         onMobileData = !onMobileData
@@ -240,7 +247,7 @@ class Downloads(private val model: AppModel, private val dir: File?) {
         try {
             // Where the last attempt stopped first; its link may have expired since, then a fresh search starts it over.
             if (d.link != null && fetch(d.folder, folder, d.link)) return
-            for (l in choose(model.lineupFor(d.item, 60_000)).filter { it.url != d.link?.url }.take(6)) {
+            for (l in choose(model.lineupFor(d.item, 60_000), maxHeight).filter { it.url != d.link?.url }.take(6)) {
                 folder.listFiles()?.forEach { it.deleteRecursively() }
                 if (fetch(d.folder, folder, l)) return
             }
@@ -305,7 +312,7 @@ class Downloads(private val model: AppModel, private val dir: File?) {
             if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode}")
             if (c.contentType.orEmpty().contains("mpegurl", ignoreCase = true)) {
                 file.delete()
-                return Hls(folder, URL(url), ::get, ::room, progress).save(c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
+                return Hls(folder, URL(url), ::get, ::room, progress, maxHeight).save(c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
             }
             val from = if (c.responseCode == 206) file.length() else 0L
             val left = c.contentLengthLong
@@ -340,15 +347,16 @@ class Downloads(private val model: AppModel, private val dir: File?) {
             d.watched && !d.next.isNullOrEmpty() && all.any { it.login == d.login && it.item.progressKey == d.next && it.state == Download.State.Done }
         }
 
-        /** A phone screen gains nothing from 4K, which is 4-10 times the size: the best up to 1080p, else whatever there is. */
-        fun choose(ranked: List<SourceLink>): List<SourceLink> =
-            ranked.filter { it.probeState >= 0 }.let { ok -> ok.filter { it.height <= 1080 } + ok.filter { it.height > 1080 }.sortedBy { it.height } }
+        /** A phone screen gains nothing from 4K, which is 4-10 times the size: the best up to [max]p (Settings, 1080 by
+         *  default), then the smallest of the rest. */
+        fun choose(ranked: List<SourceLink>, max: Int = 1080): List<SourceLink> =
+            ranked.filter { it.probeState >= 0 }.let { ok -> ok.filter { it.height <= max } + ok.filter { it.height > max }.sortedBy { it.height } }
     }
 }
 
-/** An HLS stream saved as files: the best variant up to 1080p, its audio playlists, every segment (decrypted), and playlists that name them. */
+/** An HLS stream saved as files: the best variant up to [max]p, its audio playlists, every segment (decrypted), and playlists that name them. */
 internal class Hls(private val folder: File, private val base: URL, private val get: (String) -> ByteArray,
-                   private val room: (Long) -> Unit = {}, private val progress: (Long, Float) -> Unit = { _, _ -> }) {
+                   private val room: (Long) -> Unit = {}, private val progress: (Long, Float) -> Unit = { _, _ -> }, private val max: Int = 1080) {
     private val done = AtomicInteger(); private val total = AtomicInteger(); private val bytes = AtomicLong()
 
     suspend fun save(text: String): String {
@@ -358,8 +366,10 @@ internal class Hls(private val folder: File, private val base: URL, private val 
             .mapNotNull { i -> lines.drop(i + 1).firstOrNull { it.isNotEmpty() && !it.startsWith("#") }?.let { lines[i] to it } }
         fun height(inf: String) = Regex("""RESOLUTION=\d+x(\d+)""").find(inf)?.groupValues?.get(1)?.toInt() ?: 0
         fun rate(inf: String) = Regex("""[:,]BANDWIDTH=(\d+)""").find(inf)?.groupValues?.get(1)?.toLong() ?: 0
-        val fit = variants.filter { height(it.first) <= 1080 }.ifEmpty { variants }
-        val (inf, uri) = fit.maxWithOrNull(compareBy({ height(it.first) }, { rate(it.first) })) ?: throw IOException("empty playlist")
+        val fit = variants.filter { height(it.first) <= max }
+        // Nothing that small: the smallest there is.
+        val (inf, uri) = (if (fit.isNotEmpty()) fit.maxWithOrNull(compareBy({ height(it.first) }, { rate(it.first) }))
+            else variants.minWithOrNull(compareBy({ height(it.first) }, { rate(it.first) }))) ?: throw IOException("empty playlist")
         val group = attr(inf, "AUDIO")
         val audio = lines.filter { it.startsWith("#EXT-X-MEDIA") && "TYPE=AUDIO" in it && group != null && attr(it, "GROUP-ID") == group }
         val out = StringBuilder("#EXTM3U\n")
@@ -453,8 +463,16 @@ internal fun DownloadButton(model: AppModel, key: String, item: () -> Playable) 
     asking?.let { RemoveDownload(model, it) { asking = null } }
 }
 
+/** One line on where a download stands (Home row, Settings). */
+internal fun status(d: Download) = when (d.state) {
+    Download.State.Done -> gb(d.bytes) + if (d.watched) " · watched" else ""
+    Download.State.Failed -> "${d.note ?: "Failed"}. Tap to try again"
+    Download.State.Queued -> d.note ?: "Queued"
+    Download.State.Running -> if (d.fraction > 0f) "${(d.fraction * 100).toInt()}% · ${gb(d.bytes)}" else "Finding a source…"
+}
+
 @Composable
-private fun RemoveDownload(model: AppModel, d: Download, onDismiss: () -> Unit) {
+internal fun RemoveDownload(model: AppModel, d: Download, onDismiss: () -> Unit) {
     val done = d.state == Download.State.Done
     androidx.compose.material3.AlertDialog(onDismissRequest = onDismiss, containerColor = Z.surfaceHigh,
         title = { Text(if (done) "Remove download?" else "Cancel download?", style = MaterialTheme.typography.titleLarge) },
@@ -485,12 +503,7 @@ internal fun DownloadsRow(model: AppModel) {
                             }
                     }) {
                         Text(d.item.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(when (d.state) {
-                            Download.State.Done -> gb(d.bytes)
-                            Download.State.Failed -> "${d.note ?: "Failed"}. Tap to try again"
-                            Download.State.Queued -> d.note ?: "Queued"
-                            Download.State.Running -> if (d.fraction > 0f) "${(d.fraction * 100).toInt()}% · ${gb(d.bytes)}" else "Finding a source…"
-                        }, color = if (d.state == Download.State.Failed) Z.live else Z.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(status(d), color = if (d.state == Download.State.Failed) Z.live else Z.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     Box(Modifier.align(Alignment.TopEnd).size(48.dp).clip(RoundedCornerShape(50)).clickable { asking = d }, contentAlignment = Alignment.Center) {
                         Icon(if (d.state == Download.State.Done) Icons.Rounded.Delete else Icons.Rounded.Close, if (d.state == Download.State.Done) "Remove ${d.item.title}" else "Cancel ${d.item.title}",

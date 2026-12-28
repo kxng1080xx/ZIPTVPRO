@@ -43,6 +43,11 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Info
@@ -482,6 +487,46 @@ private fun NetworkSection(model: AppModel) {
         SettingRow(Icons.Rounded.SignalCellularAlt, "Download on mobile data", null, onClick = { model.downloads.toggleMobileData() }) {
             Switch(checked = model.downloads.onMobileData, onCheckedChange = null,
                 colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
+        }
+        Divider()
+        SettingRow(Icons.Rounded.HighQuality, "Download quality", "Lower saves space; applies to downloads that start next") {
+            listOf(1080 to "Best", 720 to "720p", 480 to "480p").forEach { (h, label) -> Chip(label, model.downloads.maxHeight == h) { model.downloads.setQuality(h) } }
+        }
+        // Every download on this phone (all playlists), newest first: tap to play (or retry), the X removes or cancels it.
+        val dl = model.downloads
+        var asking by remember { mutableStateOf<Download?>(null) }
+        var clearing by remember { mutableStateOf<Boolean?>(null) } // true = watched only, false = all
+        if (dl.list.isEmpty()) {
+            Divider()
+            SettingRow(Icons.Rounded.Download, "No downloads", "Download a movie or episode from its page")
+        }
+        dl.list.asReversed().forEach { d ->
+            Divider()
+            val failed = d.state == Download.State.Failed
+            SettingRow(when (d.state) { Download.State.Done -> Icons.Rounded.PlayArrow; Download.State.Failed -> Icons.Rounded.ErrorOutline; else -> Icons.Rounded.Download },
+                d.item.title + (d.item.subtitle?.takeIf { d.item.kind == PlayKind.Episode && it.isNotBlank() }?.let { " · $it" } ?: ""),
+                status(d), tint = if (failed) Z.live else Z.focus,
+                onClick = when (d.state) { Download.State.Done -> ({ dl.play(d) }); Download.State.Failed -> ({ dl.retry(d) }); else -> null }) {
+                Box(Modifier.size(44.dp).clip(RoundedCornerShape(50)).clickable(onClickLabel = if (d.state == Download.State.Done) "Remove" else "Cancel") { asking = d },
+                    contentAlignment = Alignment.Center) {
+                    Icon(if (d.state == Download.State.Done) Icons.Rounded.Delete else Icons.Rounded.Close, null, tint = Z.textMuted)
+                }
+            }
+        }
+        if (dl.list.isNotEmpty()) {
+            Divider()
+            SettingRow(Icons.Rounded.Storage, "${dl.list.size} download${if (dl.list.size == 1) "" else "s"} · ${gb(dl.list.sumOf { it.bytes })}", null) {
+                if (dl.list.any { it.watched }) Chip("Remove watched", false) { clearing = true }
+                Chip("Remove all", false) { clearing = false }
+            }
+        }
+        asking?.let { RemoveDownload(model, it) { asking = null } }
+        clearing?.let { watchedOnly ->
+            androidx.compose.material3.AlertDialog(onDismissRequest = { clearing = null }, containerColor = Z.surfaceHigh,
+                title = { Text(if (watchedOnly) "Remove watched downloads?" else "Remove all downloads?", style = MaterialTheme.typography.titleLarge) },
+                text = { Text("${dl.list.count { !watchedOnly || it.watched }} will be deleted from this phone. Ones still downloading are cancelled.", color = Z.textMuted) },
+                confirmButton = { androidx.compose.material3.TextButton({ dl.removeAll(watchedOnly); clearing = null }) { Text("Remove", color = Z.live) } },
+                dismissButton = { androidx.compose.material3.TextButton({ clearing = null }) { Text("Keep", color = Z.text) } })
         }
     }
     // v9's Smart TV Access: any TV browser on this Wi-Fi (Samsung, LG...) opens the app served from here.
