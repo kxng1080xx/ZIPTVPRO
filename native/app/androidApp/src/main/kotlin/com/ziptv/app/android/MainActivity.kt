@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,7 +44,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        // Cast discovery (SSDP) needs multicast replies; held while the app runs.
+        // Cast discovery (SSDP) and the phone remote's "which TVs are here" need multicast/broadcast; held while the app runs.
         (applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
             .createMulticastLock("ziptv-cast").apply { setReferenceCounted(false); runCatching { acquire() } }
         // Full-screen app: draw edge to edge (incl. the camera cut-out area; the UI pads for it)
@@ -138,7 +139,22 @@ class MainActivity : ComponentActivity() {
         if (isInPictureInPictureMode) model.fullscreen = true
     }
 
+    override fun onStart() {
+        super.onStart()
+        model.remoteHost?.start()
+    }
+
+    /** Connected to a TV: the phone's volume buttons are the TV's. */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val by = when (event.keyCode) { android.view.KeyEvent.KEYCODE_VOLUME_UP -> 5; android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> -5; else -> 0 }
+        val now = model.remote.now
+        if (by == 0 || !model.remote.on || now == null || now.state !in setOf("playing", "paused") || model.nowPlaying != null) return super.dispatchKeyEvent(event)
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) model.remote.volume(now.volume + by)
+        return true
+    }
+
     override fun onStop() {
+        model.remoteHost?.stop()
         // Leaving the app with a TV used in the last 15 min: keep serving it in the background.
         if (!isChangingConfigurations) TvAccessService.startIfTvActive(this, 15uL * 60uL)
         super.onStop()
@@ -160,8 +176,10 @@ fun detectDevice(ctx: Context): DeviceClass {
     val ui = ctx.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
     val pm = ctx.packageManager
     // Testing the TV layout on a touch device (WSA, a phone): adb shell am start ... --ez ziptv_tv true
-    val forced = (ctx as? android.app.Activity)?.intent?.getBooleanExtra("ziptv_tv", false) == true
-    val tv = forced || ui.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+    // (or --ez ziptv_tv false: the phone layout on a TV emulator)
+    val asked = (ctx as? android.app.Activity)?.intent
+    if (asked?.hasExtra("ziptv_tv") == true) return if (asked.getBooleanExtra("ziptv_tv", false)) DeviceClass.Tv else DeviceClass.Touch
+    val tv = ui.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
         pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
         !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
     return if (tv) DeviceClass.Tv else DeviceClass.Touch
@@ -326,6 +344,55 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
     }.isSuccess
 
     override val dataDir: String = activity.filesDir.path
+
+    override val deviceName: String = runCatching { android.provider.Settings.Global.getString(activity.contentResolver, "device_name") }.getOrNull()
+        ?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
+
+    /** Straight to the app window in front (a dialog has its own): Android doesn't let an app inject system key presses. */
+    override fun pressKey(k: com.ziptv.app.RemoteKey) = activity.runOnUiThread {
+        val root = appWindows().lastOrNull { it.hasWindowFocus() } ?: return@runOnUiThread
+        if (k == com.ziptv.app.RemoteKey.Back) {
+            // On the first screen nothing takes it: it would close the app, and with it the phone's connection.
+            root.findViewTreeOnBackPressedDispatcherOwner()?.onBackPressedDispatcher?.let { if (it.hasEnabledCallbacks()) it.onBackPressed(); return@runOnUiThread }
+        }
+        val (code, direction) = when (k) {
+            com.ziptv.app.RemoteKey.Up -> android.view.KeyEvent.KEYCODE_DPAD_UP to android.view.View.FOCUS_UP
+            com.ziptv.app.RemoteKey.Down -> android.view.KeyEvent.KEYCODE_DPAD_DOWN to android.view.View.FOCUS_DOWN
+            com.ziptv.app.RemoteKey.Left -> android.view.KeyEvent.KEYCODE_DPAD_LEFT to android.view.View.FOCUS_LEFT
+            com.ziptv.app.RemoteKey.Right -> android.view.KeyEvent.KEYCODE_DPAD_RIGHT to android.view.View.FOCUS_RIGHT
+            com.ziptv.app.RemoteKey.Ok -> android.view.KeyEvent.KEYCODE_DPAD_CENTER to 0
+            com.ziptv.app.RemoteKey.Back -> android.view.KeyEvent.KEYCODE_BACK to 0
+        }
+        val t = android.os.SystemClock.uptimeMillis()
+        fun send(action: Int) = root.dispatchKeyEvent(android.view.KeyEvent(t, t, action, code, 0))
+        // Nothing focused yet: the system would give the first arrow press to the page, so do that here.
+        if (!send(android.view.KeyEvent.ACTION_DOWN) && direction != 0 && root.findFocus() == null) root.requestFocus(direction)
+        send(android.view.KeyEvent.ACTION_UP)
+    }
+
+    private fun appWindows(): List<android.view.View> =
+        if (android.os.Build.VERSION.SDK_INT >= 29) android.view.inspector.WindowInspector.getGlobalWindowViews()
+        else runCatching { // the same list, before it had a public name
+            val c = Class.forName("android.view.WindowManagerGlobal")
+            @Suppress("UNCHECKED_CAST")
+            c.getDeclaredField("mViews").apply { isAccessible = true }.get(c.getMethod("getInstance").invoke(null)) as List<android.view.View>
+        }.getOrElse { listOf(activity.window.decorView) }
+
+    override val downloadsDir: String? = if (device == DeviceClass.Touch) java.io.File(activity.noBackupFilesDir, "downloads").path else null
+    @Suppress("DEPRECATION")
+    override fun metered(): Boolean? {
+        val cm = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        return if (cm.activeNetworkInfo?.isConnected != true) null else cm.isActiveNetworkMetered
+    }
+    private var askedNotifications = false
+    override fun downloading(title: String?, progress: Float) {
+        if (title != null && !askedNotifications && android.os.Build.VERSION.SDK_INT >= 33) {
+            askedNotifications = true
+            if (activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                activity.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 34)
+        }
+        DownloadService.show(activity.applicationContext, title, progress)
+    }
     override fun logoIndexJson(): String? =
         runCatching { activity.assets.open("channel-logos.json").bufferedReader().use { it.readText() } }.getOrNull()
     override fun createPlayer(): VideoPlayer = HybridPlayer(activity)

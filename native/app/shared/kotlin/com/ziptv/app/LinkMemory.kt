@@ -74,7 +74,7 @@ internal class LinkMemory(dir: String) {
                 ?: pool.firstOrNull { it.family == prev.family && it.height == prev.height && it.audio == prev.audio }
         }
 
-        private fun SourceLink.toJson() = JSONObject()
+        internal fun SourceLink.toJson() = JSONObject()
             .put("url", url).put("headers", JSONObject(headers)).put("height", height).put("source", source)
             .putOpt("audio", audio).putOpt("fileSize", fileSize).putOpt("release", release)
             .put("langs", JSONArray(langs.toList())).put("formats", JSONArray(formats))
@@ -87,7 +87,7 @@ internal class LinkMemory(dir: String) {
         private fun JSONObject.map(name: String) = optJSONObject(name)?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } }.orEmpty()
         private fun JSONObject.str(name: String) = if (has(name) && !isNull(name)) getString(name) else null
 
-        private fun JSONObject.toLink() = SourceLink(
+        internal fun JSONObject.toLink() = SourceLink(
             url = getString("url"), headers = map("headers"), height = optInt("height"), source = getString("source"),
             audio = str("audio"), fileSize = str("fileSize"), release = str("release"),
             langs = strings("langs").toSet(), formats = strings("formats"),

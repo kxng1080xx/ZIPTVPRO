@@ -125,7 +125,7 @@ fun HomeScreen(model: AppModel) {
         // Paired: one Continue Watching for both devices; the same title keeps whichever was watched last.
         // Re-checked every minute while Home is open, so the other device's viewing shows up.
         val local = value.cont
-        while (true) {
+        while (model.profiles.main) {
             val companion = withContext(Dispatchers.IO) { runCatching { model.cloud.companionHistory(100u) }.getOrDefault(emptyList()) }
             if (companion.isNotEmpty()) value = value.copy(cont = withContext(Dispatchers.IO) { model.withNextEpisodes((local + companion)
                 .groupBy { it.key }.values.map { same -> same.maxBy { it.updatedAt } }
@@ -143,8 +143,18 @@ fun HomeScreen(model: AppModel) {
         StartedScreen(d.cont, model) { all = false }
         return
     }
+    val sports = model.sports
+    androidx.compose.runtime.LaunchedEffect(lib, sports.on, model.catalogVersion) { while (sports.on) { runCatching { sports.refresh() }; kotlinx.coroutines.delay(45_000) } }
+    val gameDay = sports.on && sports.games.isNotEmpty()
+    var allGames by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    if (allGames && gameDay) {
+        model.platform.BackHandler(enabled = !model.fullscreen) { allGames = false }
+        GameDayScreen(model) { allGames = false }
+        return
+    }
+    val recordings = androidx.compose.runtime.remember(model.recordingsVersion) { model.recorder.list().isNotEmpty() }
     val empty = d.cont.isEmpty() && d.recent.isEmpty() && d.favChannels.isEmpty() && d.newMovies.isEmpty() && d.newSeries.isEmpty() &&
-        d.topMovies.isEmpty() && d.topSeries.isEmpty()
+        d.topMovies.isEmpty() && d.topSeries.isEmpty() && model.downloads.list.isEmpty() && !gameDay
     if (empty) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Start watching and your channels and shows will show up here", color = Z.textMuted)
@@ -164,8 +174,11 @@ fun HomeScreen(model: AppModel) {
     }
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec) {
     LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        item { Box(Modifier.onFocusChanged { heroFocused = it.hasFocus }) { Hero(model, d) } }
-        if (d.cont.isNotEmpty()) item { ProgressRow("Continue watching", d.cont, model) { all = true } }
+        // Keys: a row that comes in later must not take the focus from the ones under it.
+        item(key = "hero") { Box(Modifier.onFocusChanged { heroFocused = it.hasFocus }) { Hero(model, d) } }
+        if (d.cont.isNotEmpty()) item(key = "continue") { ProgressRow("Continue watching", d.cont, model) { all = true } }
+        if (gameDay) item(key = "gameday") { GameDayRow(model) { allGames = true } }
+        if (model.downloads.list.isNotEmpty()) item(key = "downloads") { DownloadsRow(model) }
         // Your playlists: tap a movie = play the list from there; Play all = from the top.
         d.lists.forEach { (name, movies) ->
             item(key = "list:$name") {
@@ -181,35 +194,35 @@ fun HomeScreen(model: AppModel) {
                     }) { i -> model.playList(name, i as Int) }
             }
         }
-        item { RecordingsRow(model) }
-        if (d.recent.isNotEmpty()) item { ChannelRow("Recently watched channels", d.recent, model) }
-        if (d.favChannels.isNotEmpty()) item { ChannelRow("Favorite channels", d.favChannels, model) }
-        if (d.favMovies.isNotEmpty()) item {
+        if (recordings) item(key = "recordings") { RecordingsRow(model) } // an empty item would still take the row spacing
+        if (d.recent.isNotEmpty()) item(key = "recent") { ChannelRow("Recently watched channels", d.recent, model) }
+        if (d.favChannels.isNotEmpty()) item(key = "favorites") { ChannelRow("Favorite channels", d.favChannels, model) }
+        if (d.favMovies.isNotEmpty()) item(key = "favMovies") {
             PosterRow("My list · Movies", d.favMovies.map { Triple(it.name, it.poster, it) }, ratings = d.favMovies.map { it.rating }) { m ->
                 model.tab = Tab.Movies; model.openMovie = m as Movie
             }
         }
-        if (d.favSeries.isNotEmpty()) item {
+        if (d.favSeries.isNotEmpty()) item(key = "favSeries") {
             PosterRow("My list · Series", d.favSeries.map { Triple(it.name, it.cover, it) }, ratings = d.favSeries.map { it.rating }) { s ->
                 model.tab = Tab.Series; model.openSeries = s as Series
             }
         }
-        if (d.newMovies.isNotEmpty()) item {
+        if (d.newMovies.isNotEmpty()) item(key = "newMovies") {
             PosterRow("Recently added · Movies", d.newMovies.map { Triple(it.name, it.poster, it) }, ratings = d.newMovies.map { it.rating }) { m ->
                 model.tab = Tab.Movies; model.openMovie = m as Movie
             }
         }
-        if (d.newSeries.isNotEmpty()) item {
+        if (d.newSeries.isNotEmpty()) item(key = "newSeries") {
             PosterRow("Recently added · Series", d.newSeries.map { Triple(it.name, it.cover, it) }, ratings = d.newSeries.map { it.rating }) { s ->
                 model.tab = Tab.Series; model.openSeries = s as Series
             }
         }
-        if (d.topMovies.isNotEmpty()) item {
+        if (d.topMovies.isNotEmpty()) item(key = "topMovies") {
             PosterRow(if (model.active?.noProvider == true) "Popular · Movies" else "Top rated · Movies", d.topMovies.map { Triple(it.name, it.poster, it) }, ratings = d.topMovies.map { it.rating }) { m ->
                 model.tab = Tab.Movies; model.openMovie = m as Movie
             }
         }
-        if (d.topSeries.isNotEmpty()) item {
+        if (d.topSeries.isNotEmpty()) item(key = "topSeries") {
             PosterRow(if (model.active?.noProvider == true) "Popular · Series" else "Top rated · Series", d.topSeries.map { Triple(it.name, it.cover, it) }, ratings = d.topSeries.map { it.rating }) { s ->
                 model.tab = Tab.Series; model.openSeries = s as Series
             }
@@ -279,12 +292,13 @@ private fun Hero(model: AppModel, d: HomeData) {
             (androidx.compose.animation.fadeIn(ease) + androidx.compose.animation.slideInHorizontally(move) { it / 12 }) togetherWith
                 (androidx.compose.animation.fadeOut(ease) + androidx.compose.animation.slideOutHorizontally(move) { -it / 12 })
         }) { k ->
-            when (val s = slides[k]) {
+            when (val s = slides.getOrNull(k)) {
                 is Slide.Vod -> VodSlide(model, s.p, arts[k])
                 is Slide.Live -> LiveSlide(model, s.ch, d.recent)
+                null -> {} // the slide fading out, when the new list is shorter (profile switched, title removed)
             }
         }
-        if (slides.size > 1) Row(Modifier.align(Alignment.BottomEnd).padding(end = if (wide) 32.dp else 20.dp, bottom = if (wide) 34.dp else 20.dp),
+        if (slides.size > 1) Row(Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = if (wide) 34.dp else 20.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             slides.indices.forEach { k ->
                 val w by androidx.compose.animation.core.animateDpAsState(if (k == i) 22.dp else 8.dp, tween(300), label = "dot")
@@ -306,7 +320,7 @@ private fun HeroScrims() {
 private fun HeroText(content: @Composable () -> Unit) {
     val wide = LocalWide.current
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.align(Alignment.BottomStart).padding(start = if (wide) 32.dp else 20.dp, end = if (wide) 120.dp else 20.dp,
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 20.dp, end = if (wide) 120.dp else 20.dp,
             bottom = if (wide) 28.dp else 40.dp).widthIn(max = 620.dp)) { content() }
     }
 }
@@ -520,16 +534,14 @@ private fun ProgressCard(p: WatchProgress, model: AppModel, modifier: Modifier, 
     val (card, x) = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester.createRefs() }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     Box(modifier) {
-        Column(Modifier.focusRequester(card).focusProperties { up = x }.focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).clickable { model.resume(p) }) {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Z.surfaceHigh),
-                contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Movie, null, tint = Z.textMuted)
-                if (!art.isNullOrBlank()) AsyncImage(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                val frac = if (p.durationMs > 0) (p.positionMs.toFloat() / p.durationMs).coerceIn(0f, 1f) else 0f
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Z.bg.copy(alpha = 0.6f))) {
-                    Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(Z.accentGradient))
-                }
+        ArtCard(Modifier.focusRequester(card).focusProperties { up = x }, 16f / 9f, onClick = { model.resume(p) }, art = {
+            Icon(Icons.Rounded.Movie, null, tint = Z.textMuted)
+            if (!art.isNullOrBlank()) AsyncImage(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            val frac = if (p.durationMs > 0) (p.positionMs.toFloat() / p.durationMs).coerceIn(0f, 1f) else 0f
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Z.bg.copy(alpha = 0.6f))) {
+                Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(Z.accentGradient))
             }
+        }) {
             Text(p.title.substringBefore(" · "), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             val left = ((p.durationMs - p.positionMs) / 60_000).coerceAtLeast(1)
@@ -556,11 +568,10 @@ internal fun ChannelRow(title: String, channels: List<Channel>, model: AppModel,
 
 @Composable
 internal fun ChannelCard(ch: Channel, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Z.surfaceHigh), contentAlignment = Alignment.Center) {
-            ChannelLogo(ch.logo, Modifier.fillMaxSize(0.62f), ch.altLogo)
-            Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { LiveBadge() }
-        }
+    ArtCard(modifier, 16f / 9f, onClick = onClick, art = {
+        ChannelLogo(ch.logo, Modifier.fillMaxSize(0.62f), ch.altLogo)
+        Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { LiveBadge() }
+    }) {
         Text(ch.name, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -576,11 +587,10 @@ internal fun PosterRow(title: String, items: List<Triple<String, String?, Any>>,
     ScrollRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         items(items.size) { i ->
             val (name, image, item) = items[i]
-            Column(Modifier.width(width).focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).clickable { onOpen(item) }) {
-                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Z.surfaceHigh), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Movie, null, tint = Z.textMuted)
-                    if (!image.isNullOrBlank()) AsyncImage(image, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                }
+            ArtCard(Modifier.width(width), onClick = { onOpen(item) }, art = {
+                Icon(Icons.Rounded.Movie, null, tint = Z.textMuted)
+                if (!image.isNullOrBlank()) AsyncImage(image, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }) {
                 Text(name, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
                 if (ratings[i] > 0f) Text("★ %.1f".format(ratings[i]), color = Z.textMuted, style = MaterialTheme.typography.labelMedium)

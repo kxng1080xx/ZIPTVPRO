@@ -135,8 +135,8 @@ class VlcPlayer(context: Context) : VideoPlayer {
     override var audioLanguage = "en"
     private var lastVolume = 100
     override var volume: Int
-        get() = mp.volume.coerceIn(0, 100)
-        set(v) { mp.volume = v.coerceIn(0, 100); if (v > 0) lastVolume = v }
+        get() = lastVolume // not VLC's own: that reads 0 until its audio starts
+        set(v) { lastVolume = v.coerceIn(0, 100); if (!muted) mp.volume = lastVolume }
     private val mutedState = androidx.compose.runtime.mutableStateOf(false) // state, so the volume icon follows it
     override var muted: Boolean
         get() = mutedState.value
@@ -162,6 +162,7 @@ class VlcPlayer(context: Context) : VideoPlayer {
     override fun play(url: String, startMs: Long) {
         switchGen.incrementAndGet()
         currentUrl = url
+        if (muted || lastVolume < 100) fixAudioAt = startMs.coerceAtLeast(0) // the level chosen before, on the new audio output
         awaitingOpen = true // a stream that never opens is still caught by the app's load timeout
         recordState(PlayerState.Buffering(0), newSource = true)
         worker.execute {

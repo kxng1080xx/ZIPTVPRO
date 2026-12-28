@@ -162,6 +162,16 @@ interface Platform {
     val caps: com.ziptv.sources.DeviceCaps get() = com.ziptv.sources.DeviceCaps(screen4k = screen4k)
     /** Model, OS, screen modes, HDR, hardware decoders, audio passthrough: the uploaded log's header, to diagnose. */
     val deviceInfo: String get() = ""
+    /** What other devices call this one ("Living room TV"). */
+    val deviceName: String get() = "ZIPTV Pro"
+    /** TV: a button pressed on the phone remote, as if on the TV's own. */
+    fun pressKey(k: RemoteKey) {}
+    /** Private folder for downloads (phones); null = no downloads here. */
+    val downloadsDir: String? get() = null
+    /** The connection costs data (mobile). null = offline. */
+    fun metered(): Boolean? = false
+    /** A download is running ([progress] 0..1, 0 = not known yet): keeps the app awake for it. null = none any more. */
+    fun downloading(title: String?, progress: Float) {}
     /** Picture-in-picture where the OS supports it; false = not available. */
     fun enterPip(): Boolean = false
     /** PC: model.pip opens a floating always-on-top window instead of the in-app mini player. */

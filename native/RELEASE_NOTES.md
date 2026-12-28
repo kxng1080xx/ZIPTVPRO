@@ -1,3 +1,16 @@
+## ZIPTV Pro 12.2.0
+
+**New**
+- Game Day: Home shows today's games with live scores and which of your channels has each one. Pick a game to see its channels and start watching. Covers cricket, football, American football, basketball, ice hockey and more. Follow a team to be told when its game starts, or set a reminder for a single game. You can turn it off in Settings > Application.
+- Phone remote: pair your Android phone with your Android TV or Fire TV using a 4-digit code, then pick something on the phone and it plays on the TV. Both need to be on the same Wi-Fi.
+- Profiles: everyone at home gets their own Continue Watching, favorites, lists and reminders.
+- Downloads on Android phones: save movies and episodes to watch offline in the app.
+- Smart downloads: when you finish a downloaded episode, the next one downloads and then replaces it. It's on by default. You can turn it off in Settings.
+
+**Changes**
+- Android TV and Fire TV no longer show the cast button. Casting from a phone still works.
+- Small layout fixes throughout the app.
+
 ## ZIPTV Pro 12.1.6
 
 **Fixes**

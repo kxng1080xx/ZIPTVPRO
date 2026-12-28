@@ -138,6 +138,9 @@ data class Playable(
     val durationSecs: Int = 0,
     /** All copies the IPTV provider has of this title/episode: `(streamUrl, rawTitle)`. */
     val providerCopies: List<Pair<String, String>> = emptyList(),
+    /** Downloaded: its file (file URI) and the subtitle saved with it. Plays from here, no source needed. */
+    val file: String? = null,
+    val fileSubtitle: String? = null,
 ) {
     val live get() = kind == PlayKind.Live
     val seekable get() = kind != PlayKind.Live
@@ -174,6 +177,14 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     var recordingsVersion by mutableStateOf(0); private set
     val tmdb by lazy { com.ziptv.core.Tmdb(platform.tmdbToken(), File(platform.dataDir, "tmdb.json").path) }
     val cloud: Cloud = Cloud(File(platform.dataDir, "device_code").path, platform.cloudPlatform, platform.appVersion)
+
+    val profiles = Profiles(File(platform.dataDir))
+    val downloads = Downloads(this, platform.downloadsDir?.let(::File))
+    /** Phone: the TV this phone is driving. */
+    val remote = RemoteControl(File(platform.dataDir), platform.deviceName, scope, ::onTvNow) { error = it }
+    /** TV: lets phones drive this app. */
+    val remoteHost = if (platform.device == DeviceClass.Tv)
+        RemoteHost(File(platform.dataDir), platform.deviceName, scope, { remoteStatus() }, { remoteCommand(it) }) else null
 
     var playlists by mutableStateOf(store.load()); private set
     var active by mutableStateOf<Playlist?>(null); private set
@@ -250,6 +261,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     var openPerson by mutableStateOf<com.ziptv.core.CastMember?>(null)
     var openSeries by mutableStateOf<com.ziptv.core.Series?>(null)
     val newEpisodes = NewEpisodes(this)
+    val sports = Sports(this)
     var showGuide by mutableStateOf(false)
     /** Live TV's selected category; the full guide opens on the same one. */
     private var liveCategoryState = mutableStateOf(CAT_ALL)
@@ -367,6 +379,16 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         return episodePlayable(lib, item.title.substringBefore(" · "), sid, item.source?.year, item.image, e, e.title.ifBlank { "Episode ${e.number}" })
     }
 
+    /** The first episode after [item] whose key isn't in [have]; null = none left. Blocking, throws when the list doesn't load. */
+    fun episodeAfter(item: Playable, have: Set<String>): Playable? {
+        val lib = library ?: error("no playlist")
+        val show = item.title.substringBefore(" · ")
+        val eps = episodes(lib, item.seriesId ?: return null, show, item.source?.year)
+        val at = eps.indexOfFirst { it.id == item.streamId }.also { if (it < 0) error("not listed") }
+        val e = eps.drop(at + 1).firstOrNull { "episode:${it.id}" !in have } ?: return null
+        return episodePlayable(lib, show, item.seriesId, item.source?.year, item.image, e, e.title.ifBlank { "Episode ${e.number}" })
+    }
+
     /** A series' episodes, labelled as on IMDb/TMDB: the provider's (relabelled, gaps filled from Cinemeta), or Cinemeta's for an extra series. */
     fun episodes(lib: Provider, seriesId: String, name: String, year: String?): List<com.ziptv.core.Episode> {
         if (Extras.isExt(seriesId)) return Extras.episodes(seriesId)
@@ -462,6 +484,13 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         lan.setTmdb(tmdb)         // TV page details: backdrop, plot, cast
         lan.setSourceFinder(TvSources(this)) // TV page Auto: other copies when the provider's won't play there
         playlists.firstOrNull()?.let { open(it) }
+        // Connected to a TV while something plays here: it carries on there.
+        if (platform.device == DeviceClass.Touch) scope.launch {
+            androidx.compose.runtime.snapshotFlow { remote.on }.collect { on ->
+                val item = nowPlaying
+                if (on && item != null && item.kind != PlayKind.Recording && !watch.active) { stop(); play(item, full = true) }
+            }
+        }
         // Cloud check-in. Every 3 s while there is no playlist yet or Settings is open (someone is adding one
         // on /connect and expects it now), else once a minute. ponytail: polling; a push channel if the
         // check-in volume ever matters (Pages free tier: 100k requests/day across all devices).
@@ -474,6 +503,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         }
         scope.launch { while (isActive) { tick(); delay(15_000) } }
         scope.launch { newEpisodes.watch() }
+        scope.launch { sports.watch() }
         // Update check: 20 s after start, then every 30 min, so an app left open (PC, TV) still hears about
         // a release. "Later" silences that version until the next launch. 2 calls/hour: GitHub allows 60.
         scope.launch {
@@ -571,20 +601,14 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         active = p
         val lib = Provider(p.server, p.username, p.password)
         library = lib
-        user = UserStore(fileFor(p, "user"))
+        openUser(p)
         if (p.noProvider) {
             // Nothing to download: Movies/Series/Home show the built-in catalog, played from the sources.
             if (tab == Tab.Live) tab = Tab.Home
-            catalogVersion++; userVersion++
+            catalogVersion++
             screen = Screen.Main
             return
         }
-        player.deinterlace = user?.setting("deinterlace") == "1"
-        applyPicture()
-        player.pictureSize = PictureSize.entries.firstOrNull { it.name == user?.setting("picture") } ?: PictureSize.Fit
-        player.audioLanguage = audioLanguage
-        liveCategoryState.value = user?.setting("live_cat") ?: CAT_ALL
-        userVersion++
         // Read the saved catalog right away on IO: queued on the UI thread it waited for the window to
         // finish drawing (~1 s at launch) before starting.
         val reading = scope.async(Dispatchers.IO) {
@@ -601,6 +625,36 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 sync(background = false)
             }
         }
+    }
+
+    /** The active profile's data for [p], and the player set the way it says. */
+    private fun openUser(p: Playlist) {
+        val path = fileFor(p, profiles.prefix())
+        val new = !profiles.main && !File(path).exists()
+        user = UserStore(path).also { u ->
+            if (new) { val from = UserStore(fileFor(p, "user")); Profiles.DEVICE_SETTINGS.forEach { k -> from.setting(k)?.let { u.setSetting(k, it) } } }
+        }
+        player.deinterlace = user?.setting("deinterlace") == "1"
+        applyPicture()
+        player.pictureSize = PictureSize.entries.firstOrNull { it.name == user?.setting("picture") } ?: PictureSize.Fit
+        player.audioLanguage = audioLanguage
+        liveCategoryState.value = user?.setting("live_cat") ?: CAT_ALL
+        userVersion++
+        downloads.start()
+    }
+
+    fun switchProfile(id: String) {
+        profiles.picking = false
+        if (id == profiles.active) return
+        stop()
+        profiles.activate(id)
+        openMovie = null; openSeries = null; openList = null; openPerson = null; searchQuery = ""; showGuide = false; sports.openId = null; tab = Tab.Home
+        active?.let(::openUser)
+    }
+
+    fun removeProfile(id: String) {
+        if (id == profiles.active) switchProfile("")
+        profiles.remove(id)
     }
 
     /** Step 1 of adding: checks the login and lists the provider's categories to choose from.
@@ -730,7 +784,9 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 catalogVersion++
                 screen = Screen.Main
                 if (summary.skipped.isNotEmpty()) {
-                    error = "Some lists could not be downloaded (${summary.skipped.joinToString()}). Kept the previous copy."
+                    val what = listOf("live" to "channels", "vod" to "movies", "series" to "series")
+                        .filter { (key, _) -> summary.skipped.any { key in it } }.joinToString { it.second }
+                    error = "Couldn't refresh $what. Showing the last copy."
                 }
             } catch (e: CoreException) {
                 error = e.message
@@ -784,9 +840,34 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         playChannel(next, zapList, full = fullscreen)
     }
 
-    fun play(item: Playable, full: Boolean) {
+    /** What this phone sent to the TV, and whose Continue watching its place goes in. */
+    private var onTv: Pair<Playable, UserStore?>? = null
+    private var tvSavedAt = 0L
+
+    private fun playOnTv(item: Playable, restart: Boolean) {
+        val p = item.progressKey?.let { user?.progress(it) }?.takeIf { it.durationMs <= 0 || it.positionMs * 100 < it.durationMs * 95 }
+        onTv = item to user
+        remote.send("play", "playlist" to active?.id, "item" to item.toJson(), "pos" to p?.positionMs, "dur" to p?.durationMs, "at" to p?.updatedAt, "restart" to restart)
+        if (!item.live) remote.open = true
+    }
+
+    /** The TV's place in what this phone put on (or the next episodes of it), kept here too. */
+    private fun onTvNow(now: RemoteNow) {
+        val (sent, store) = onTv ?: return
+        val item = now.item ?: return
+        val same = item.progressKey != null && (item.progressKey == sent.progressKey || (item.seriesId != null && item.seriesId == sent.seriesId))
+        val t = System.currentTimeMillis()
+        if (!same || now.state != "playing" || now.positionMs < 5_000 || now.durationMs <= 0 || t - tvSavedAt < 10_000) return
+        tvSavedAt = t
+        store?.setProgress(item.progressAt(now.positionMs, now.durationMs, t / 1000)); userVersion++
+    }
+
+    /** [restart]: from the beginning (on a TV the phone drives; here the caller has cleared the place already). */
+    fun play(wanted: Playable, full: Boolean, restart: Boolean = false) {
         if (!keepQueue) queue = emptyList() // anything picked by hand ends a playlist run
         keepQueue = false
+        if (remote.on && wanted.kind != PlayKind.Recording) return playOnTv(wanted, restart)
+        val item = downloads.local(wanted)
         // Same stream already running (preview -> fullscreen): just resize, never reconnect —
         // a restart costs a provider connection and is often refused on busy accounts.
         if (nowPlaying?.url == item.url && player.state.value !is PlayerState.Failed && playError == null) { fullscreen = full; return }
@@ -805,7 +886,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         applyPicture()
         loadSegments(item)
         checkFiller(item)
-        val session = if (item.source != null) prepareLineup(item) else null
+        val session = if (item.source != null && item.file == null) prepareLineup(item) else null
         playbackLineup = session
         previousLineup?.let { releaseUnusedLineup(it) }
         if (session == null) startStream(item) // live, catch-up, local recording: open immediately
@@ -918,9 +999,9 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     private val incompatibleUpgradeUrls = ConcurrentHashMap.newKeySet<String>()
 
     private fun startStream(item: Playable, resumeMs: Long? = null) {
-        val url = link?.let { viaProxy(it) } ?: item.url.takeUnless { Extras.isExt(it) }?.let { liveViaProxy(item, it) } ?: return
+        val url = item.file ?: link?.let { viaProxy(it) } ?: item.url.takeUnless { Extras.isExt(it) }?.let { liveViaProxy(item, it) } ?: return
         streamOf = item
-        DebugLog.add("Play ${item.title} ${item.subtitle}: ${link?.let { "${it.source} ${it.height}p ${it.url.take(90)}" } ?: "provider"}")
+        DebugLog.add("Play ${item.title} ${item.subtitle}: ${link?.let { "${it.source} ${it.height}p ${it.url.take(90)}" } ?: if (item.file != null) "downloaded" else "provider"}")
         player.hardContent = link?.let(::isHardLink) == true
         // A watched episode (kept so it shows as Watched) starts over, not at its end.
         player.play(url, resumeMs ?: item.progressKey?.let { user?.progress(it) }
@@ -930,7 +1011,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     /** Subtitle specs `(url, selectNow)` for [l]: its own, and the online one picked for this title (that one on). */
     private fun subtitleSpecs(l: com.ziptv.sources.SourceLink?): List<Pair<String, Boolean>> {
-        val own = l?.let(::sourceSubtitleSpecs).orEmpty()
+        val own = l?.let(::sourceSubtitleSpecs) ?: nowPlaying?.fileSubtitle?.let { listOf(it to true) }.orEmpty()
         val online = onlineSubFile?.takeIf { it.first === nowPlaying && onlineSubOn != null }?.second ?: return own
         return own.map { it.first to false } + (online to true)
     }
@@ -1103,7 +1184,18 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     @Volatile private var cachedMaxCons: Int = -1
     @Volatile private var cachedMaxConsFor: String? = null
 
-    private suspend fun isSingleConnectionPlan(): Boolean {
+    // For downloads: the same links, proxy and subtitles playback uses.
+    /** [item]'s links, best first, once the search is over (or [maxMs] passed). */
+    internal suspend fun lineupFor(item: Playable, maxMs: Long): List<com.ziptv.sources.SourceLink> {
+        val s = prepareLineup(item)
+        s.detailObservers++
+        return try { withTimeoutOrNull(maxMs) { s.finished.first { it } }; s.ranked.value }
+            finally { s.detailObservers--; releaseUnusedLineup(s) }
+    }
+    internal fun proxied(l: com.ziptv.sources.SourceLink) = viaProxy(l)
+    internal fun chosenSubtitle(l: com.ziptv.sources.SourceLink) = sourceSubtitleSpecs(l).firstOrNull { it.second }?.first
+
+    internal suspend fun isSingleConnectionPlan(): Boolean {
         val pid = active?.id ?: return false
         if (cachedMaxConsFor == pid && cachedMaxCons >= 0) return cachedMaxCons == 1
         val lib = library ?: return false
@@ -1258,6 +1350,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     fun findSources() {
         val item = nowPlaying ?: return
         if (item.source == null) return
+        if (item.file != null) { sourceOptions = emptyList(); return }
         val session = prepareLineup(item)
         sourceOptions = session.ranked.value
         searchingSources = !session.finished.value
@@ -1268,7 +1361,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         val item = nowPlaying ?: return
         autoQuality = true
         throttledUntil.clear()
-        val session = if (item.source != null) prepareLineup(item) else return
+        val session = if (item.source != null && item.file == null) prepareLineup(item) else return
         val top = bestPlayable(session.ranked.value)
         val cur = link
         if (top != null && cur != null && top.url != cur.url && top.height > cur.height) {
@@ -1750,7 +1843,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         retry = 0; playError = null; link = null
         deadUrls.clear(); throttledUntil.clear()
         lineups[lineupKey(item)]?.takeIf { it.finished.value }?.let { lineups.remove(lineupKey(item)) }
-        val session = item.source?.let { prepareLineup(item) }
+        val session = item.source?.takeIf { item.file == null }?.let { prepareLineup(item) }
         if (session == null) startStream(item)
         watchPlayback(item, session)
     }
@@ -1787,13 +1880,14 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         // ponytail: once "Up next" showed, seeking back still counts as watched; clears on the next play.
         val pos = if (key == watchedKey) dur else player.positionMs()
         if (pos < 5_000 || dur <= 0) return
+        if (pos * 100 >= dur * 95) downloads.watched(item)
         val kind = if (item.kind == PlayKind.Movie) ContentKind.MOVIE else ContentKind.SERIES
         val p = WatchProgress(key, kind, item.title, item.subtitle, item.image, item.streamId, item.extension, item.seriesId,
             pos, dur, System.currentTimeMillis() / 1000)
         user?.setProgress(p); userVersion++
         val now = System.currentTimeMillis()
         val pid = active?.remoteId ?: active?.id ?: ""
-        if (now - lastCloudBackup > 30_000) { // companion hand-off mirror, throttled (built-in titles too: ext ids play anywhere)
+        if (profiles.main && now - lastCloudBackup > 30_000) { // companion hand-off mirror, throttled (built-in titles too: ext ids play anywhere)
             lastCloudBackup = now
             scope.launch(Dispatchers.IO) { cloud.recordHistory(pid, p) }
         }

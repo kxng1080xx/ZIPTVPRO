@@ -62,6 +62,7 @@ class WatchTogether(private val model: AppModel) {
     /** Host a room for [item] (a movie/episode page's button: it opens too), or for what's playing now. */
     fun host(item: Playable? = model.nowPlaying) {
         if (item == null) return
+        if (model.remote.on) { model.error = "Disconnect from the TV first"; return }
         val server = model.active?.server ?: return
         if (item.kind != PlayKind.Movie && item.kind != PlayKind.Episode) return
         if (active) leave()
@@ -87,6 +88,7 @@ class WatchTogether(private val model: AppModel) {
     /** Join with a 4-letter code. */
     fun join(input: String, onDone: (String?) -> Unit) {
         val server = model.active?.server ?: return onDone("Add a playlist first")
+        if (model.remote.on) return onDone("Disconnect from the TV first")
         model.scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { model.cloud.watchJoin(server, input) } }
             r.onSuccess { s ->

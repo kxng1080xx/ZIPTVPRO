@@ -181,8 +181,8 @@ private fun ChannelList(model: AppModel, channels: List<Channel>, selected: Chan
                         if (ch.archiveDays > 0u) Icon(Icons.Rounded.History, "Catch-up", tint = Z.textMuted,
                             modifier = Modifier.padding(start = 6.dp).size(14.dp))
                     }
-                    Text(now?.title ?: " ", color = Z.textMuted, style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    now?.let { Text(it.title, color = Z.textMuted, style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 if (fav) Icon(Icons.Rounded.Star, "Favorite", tint = Z.gold, modifier = Modifier.size(18.dp))
             }
@@ -247,7 +247,10 @@ private fun LivePanel(
                 val q = fold(query.trim())
                 val shown = remember(channels, q) { if (q.isEmpty()) channels else channels.filter { fold(it.name).contains(q) } }
                 if (shown.isEmpty()) Text("No channels match", Modifier.padding(20.dp), color = Z.textMuted)
-                ChannelList(model, shown, current, Modifier.weight(1f).padding(horizontal = 6.dp), choose)
+                // The remote lands on the channels, once they've loaded, not on the back arrow above them.
+                val list = remember { androidx.compose.ui.focus.FocusRequester() }
+                if (model.platform.device == DeviceClass.Tv) LaunchedEffect(channels.isNotEmpty()) { if (channels.isNotEmpty()) runCatching { list.requestFocus() } }
+                ChannelList(model, shown, current, Modifier.weight(1f).padding(horizontal = 6.dp).focusRequester(list).focusGroup(), choose)
             } else {
                 Text("Categories", Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp),
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

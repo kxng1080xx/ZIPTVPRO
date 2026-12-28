@@ -2,11 +2,22 @@ package com.ziptv.app
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -14,8 +25,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -25,10 +38,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -103,6 +118,29 @@ fun Modifier.focusRing(shape: Shape = RoundedCornerShape(12.dp), lift: Float = 1
         .border(if (focused) 3.dp else 0.dp, if (focused) Z.focus else Color.Transparent, shape)
 }
 
+/** Artwork with its title underneath. Ring, rounding and press effect belong to the art only, so corners never cut into the text. */
+@Composable
+fun ArtCard(modifier: Modifier = Modifier, ratio: Float = 2f / 3f, enabled: Boolean = true, onClick: () -> Unit,
+            art: @Composable BoxScope.() -> Unit, text: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    val press = remember { MutableInteractionSource() }
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (focused) 1.04f else 1f, tween(140), label = "focusScale")
+    Column(modifier.onFocusChanged { focused = it.hasFocus }.graphicsLayer { scaleX = scale; scaleY = scale }
+        .clickable(press, indication = null, enabled = enabled, onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(ratio).border(if (focused) 3.dp else 0.dp, if (focused) Z.focus else Color.Transparent, shape)
+            .clip(shape).background(Z.surfaceHigh).indication(press, ripple()), contentAlignment = Alignment.Center, content = art)
+        text()
+    }
+}
+
+/** Runs a full-width block past its container's side padding, out to the screen edges. */
+fun Modifier.bleed(side: Dp): Modifier = layout { m, c ->
+    val e = side.roundToPx()
+    val w = c.maxWidth + 2 * e
+    val p = m.measure(c.copy(minWidth = w, maxWidth = w))
+    layout(c.maxWidth, p.height) { p.place(-e, 0) }
+}
 
 /** TV: the D-pad landing on a text field must not pop the on-screen keyboard; it opens when you press OK (see [okOpensKeyboard]). */
 @Composable

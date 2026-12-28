@@ -303,9 +303,7 @@ private fun TopResult(model: AppModel, p: Poster, anime: Boolean, onOpen: () -> 
         (meta?.backdrop ?: p.image)?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Z.bg.copy(alpha = 0.94f), Z.bg.copy(alpha = 0.75f), Z.bg.copy(alpha = 0.15f)))))
         Row(Modifier.fillMaxHeight().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.fillMaxHeight().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Z.surface)) {
-                p.image?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-            }
+            PosterImage(p.image?.takeIf { it.isNotBlank() } ?: meta?.poster, p.title, 0f, Modifier.fillMaxHeight())
             Column(Modifier.padding(start = 18.dp).widthIn(max = 460.dp)) {
                 Text("TOP RESULT", color = Z.focus, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 Text(p.title, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)

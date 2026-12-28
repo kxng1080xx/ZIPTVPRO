@@ -53,6 +53,8 @@ import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.AutoMode
+import androidx.compose.material.icons.rounded.SportsBasketball
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -74,7 +76,10 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Minimize
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Public
@@ -267,13 +272,14 @@ private fun AccountSection(model: AppModel) {
             Box(Modifier.padding(16.dp)) { PlaylistForm(model) { adding = false } }
         }
     }
+    ProfilesGroup(model)
     Group("Sync & cache") {
         SettingRow(Icons.Rounded.Refresh, "Refresh all lists", "Download channels, movies and series again",
             onClick = { model.sync(background = false) })
     }
     CompanionGroup(model)
     Group("Watch Together") {
-        SettingRow(Icons.Rounded.Devices, "Join a friend's room", "Same provider · start one with Watch together on a movie or series")
+        SettingRow(Icons.Rounded.Groups, "Join a friend's room", "To start one, press Watch together on a movie or series")
         WatchJoinField(model)
     }
     if (model.playlists.isNotEmpty()) Group(null) {
@@ -292,6 +298,51 @@ private fun AccountSection(model: AppModel) {
                         }.padding(horizontal = 16.dp, vertical = 10.dp))
             }
         }
+    }
+}
+
+/** Everyone in the household has their own Continue watching, favorites and lists. */
+@Composable
+private fun ProfilesGroup(model: AppModel) {
+    val p = model.profiles
+    var editing by remember { mutableStateOf<String?>(null) } // a profile's id, NEW = adding
+    var removing by remember { mutableStateOf<String?>(null) }
+    Group("Profiles") {
+        p.list.forEachIndexed { i, who ->
+            if (i > 0) Divider()
+            SettingRow(Icons.Rounded.Person, who.name, if (who.id == p.active && p.several) "Watching now" else null, tint = PROFILE_TINTS[who.color.mod(PROFILE_TINTS.size)],
+                onClick = if (p.several) ({ model.switchProfile(who.id) }) else null) {
+                IconAction(Icons.Rounded.Edit, "Rename ${who.name}", Z.textMuted) { removing = null; editing = if (editing == who.id) null else who.id }
+                if (who.id.isNotEmpty()) IconAction(Icons.Rounded.Delete, "Delete ${who.name}", Z.textMuted) { editing = null; removing = if (removing == who.id) null else who.id }
+            }
+            if (editing == who.id) ProfileName(who.name, "Save") { p.rename(who.id, it); editing = null }
+            if (removing == who.id) Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Their history and favorites go too.", Modifier.weight(1f), color = Z.textMuted)
+                Chip("Cancel", false) { removing = null }
+                Chip("Delete", true) { removing = null; model.removeProfile(who.id) }
+            }
+        }
+        if (p.list.size < Profiles.MAX) {
+            Divider()
+            SettingRow(Icons.Rounded.Add, if (editing == NEW) "Cancel" else "Add profile", null, onClick = { removing = null; editing = if (editing == NEW) null else NEW })
+            if (editing == NEW) ProfileName("", "Add") { if (p.add(it)) editing = null else model.error = "That name is taken" }
+        }
+    }
+}
+
+private const val NEW = "+"
+/** [PROFILE_COLORS], light enough for an icon on the dark cards. */
+private val PROFILE_TINTS = PROFILE_COLORS.map { androidx.compose.ui.graphics.lerp(it, Color.White, 0.4f) }
+
+@Composable
+private fun ProfileName(initial: String, action: String, onDone: (String) -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(name, { name = it.take(20) }, singleLine = true, label = { Text("Name") }, keyboardOptions = tvKeyboard(),
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Z.focus, unfocusedBorderColor = Z.surfaceHigh),
+            modifier = Modifier.weight(1f).okOpensKeyboard())
+        Spacer(Modifier.width(10.dp))
+        Chip(action, name.isNotBlank()) { if (name.isNotBlank()) onDone(name) }
     }
 }
 
@@ -414,6 +465,25 @@ private fun NetworkSection(model: AppModel) {
     }
     Text("Enter this code on the ZIPTV Pro website to send playlists to this device.", color = Z.textMuted,
         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
+    model.remoteHost?.let { host ->
+        Group("Phone remote") {
+            SettingRow(Icons.Rounded.Smartphone, if (host.paired == 0) "No phones connected" else if (host.paired == 1) "1 phone can connect" else "${host.paired} phones can connect",
+                "In ZIPTV Pro on your phone, tap the remote icon") {
+                if (host.paired > 0) Chip("Forget", false) { host.forgetPhones() }
+            }
+        }
+    }
+    if (model.downloads.supported) Group("Downloads") {
+        SettingRow(Icons.Rounded.AutoMode, "Smart downloads", "Swaps an episode you've finished for the next one", onClick = { model.downloads.toggleSmart() }) {
+            Switch(checked = model.downloads.smart, onCheckedChange = null,
+                colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
+        }
+        Divider()
+        SettingRow(Icons.Rounded.SignalCellularAlt, "Download on mobile data", null, onClick = { model.downloads.toggleMobileData() }) {
+            Switch(checked = model.downloads.onMobileData, onCheckedChange = null,
+                colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
+        }
+    }
     // v9's Smart TV Access: any TV browser on this Wi-Fi (Samsung, LG...) opens the app served from here.
     // PC and phones/tablets; not on a TV box (it is the TV).
     if (model.platform.device != DeviceClass.Tv) {
@@ -479,6 +549,12 @@ private fun ApplicationSection(model: AppModel) {
     }
     Text("Long-press a category to pin it, a channel to favorite it, a show in the guide to record it.",
         color = Z.textMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
+    if (!model.isHiddenTab(Tab.Live)) Group("Home") {
+        SettingRow(Icons.Rounded.SportsBasketball, "Game Day", "Today's games and the channels showing them", onClick = { model.setSetting("game_day", if (model.sports.on) "0" else null) }) {
+            Switch(checked = model.sports.on, onCheckedChange = null,
+                colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
+        }
+    }
     model.platform.autostart()?.let { initial ->
         var auto by remember { mutableStateOf(initial) }
         fun set(on: Boolean, min: Boolean) { model.platform.setAutostart(on, min); auto = model.platform.autostart() ?: auto }
@@ -509,7 +585,7 @@ private fun AboutSection(model: AppModel) {
         listOf(
             "Version" to model.platform.appVersion,
             "Platform" to when { model.platform.cloudPlatform == "apk" -> "Android"; os.startsWith("Mac") -> "macOS (Desktop)"; else -> "Windows (Desktop)" },
-            "Interface" to when (device) { DeviceClass.Tv -> "TV (10-foot)"; DeviceClass.Touch -> "Mobile"; DeviceClass.Desktop -> "Desktop" },
+            "Interface" to when (device) { DeviceClass.Tv -> "TV"; DeviceClass.Touch -> "Mobile"; DeviceClass.Desktop -> "Desktop" },
             "Device code" to remember { model.cloud.deviceCode() },
         ).forEach { (k, v) ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp)) {
@@ -594,7 +670,7 @@ private fun SettingRow(
         IconBadge(icon, tint)
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold, color = if (tint == Z.live) Z.live else Z.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            subtitle?.let { Text(it, color = Z.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            subtitle?.let { Text(it, color = Z.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) { trailing() }
     }

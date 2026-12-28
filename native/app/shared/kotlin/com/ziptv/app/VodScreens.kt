@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -189,7 +190,7 @@ fun AnimeScreen(model: AppModel) {
         onOpen = { model.openSeries = it.item as Series },
         header = {
             Column {
-                Row(Modifier.padding(start = 8.dp, top = 4.dp, bottom = 10.dp)) {
+                Row(Modifier.padding(start = 20.dp, top = 4.dp, bottom = 10.dp)) {
                     FilterDropdown(listOf("All genres") + ANIME_GENRES, genre) { genre = it }
                 }
                 if (genre == 0) { AnimeRows(model); AllTitle("All anime") }
@@ -237,7 +238,7 @@ private val SERIES_GENRES = listOf("Action", "Adventure", "Animation", "Comedy",
 @Composable
 private fun FilterBar(f: Filter, genres: List<String>, onChange: (Filter) -> Unit) {
     val first = remember { FocusRequester() }
-    FlowRow(Modifier.padding(start = 8.dp, top = 4.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    FlowRow(Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         FilterDropdown(SHOW, f.show, Modifier.focusRequester(first)) { onChange(f.copy(show = it, genre = if (SHOW[it] == "Recently added") 0 else f.genre)) }
         if (SHOW[f.show] != "Recently added") FilterDropdown(listOf("All genres") + genres, f.genre) { onChange(f.copy(genre = it)) } // the provider's list has no genres
         FilterDropdown(RATINGS, f.rating) { onChange(f.copy(rating = it)) }
@@ -435,8 +436,7 @@ private fun CatalogScreen(model: AppModel, kind: ContentKind, selected: String, 
     Column(Modifier.fillMaxSize()) {
         if (topCategories) CategoryChips(model, kind, categories, category, onCategory)
         androidx.compose.runtime.key(category) {
-            PosterGrid(posters, Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (LocalWide.current) 16.dp else 6.dp),
-                onOpen, header.takeIf { category == CAT_ALL })
+            PosterGrid(posters, Modifier.weight(1f).fillMaxWidth(), onOpen, header.takeIf { category == CAT_ALL })
         }
     }
 }
@@ -485,13 +485,15 @@ private fun PosterGridLoaded(items: List<Poster>?, min: androidx.compose.ui.unit
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Nothing here yet", color = Z.textMuted) }
         return
     }
+    // With a header the grid is the whole page: same 20dp edge as Home, and the header's rows run to the screen edge.
+    val side = if (header != null) 20.dp else 8.dp
     LazyVerticalGrid(
         GridCells.Adaptive(min), Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(8.dp),
+        contentPadding = PaddingValues(horizontal = side, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         // Full-width block above the posters that scrolls away with them (Movies: your playlists).
-        if (header != null) item(key = "header", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { header() }
+        if (header != null) item(key = "header", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { Box(Modifier.bleed(side)) { header() } }
         if (items == null) items(12) { // still loading: shapes under the rows
             val shine = shimmerBrush()
             Column {
@@ -499,23 +501,22 @@ private fun PosterGridLoaded(items: List<Poster>?, min: androidx.compose.ui.unit
                 Box(Modifier.padding(top = 10.dp).fillMaxWidth(0.8f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(shine))
             }
         } else if (items.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-            Text("Nothing matches", Modifier.padding(start = 12.dp, top = 40.dp), color = Z.textMuted)
+            Text("Nothing matches", Modifier.padding(top = 40.dp), color = Z.textMuted)
         } else items(items, key = { it.id }) { p -> PosterCard(p.title, p.image, p.rating, p.year) { onOpen(p) } }
     }
 }
 
 @Composable
 fun PosterCard(title: String, image: String?, rating: Float, year: String?, onClick: () -> Unit) {
-    Column(Modifier.focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
-        PosterImage(image, title, rating, Modifier.fillMaxWidth())
-        Text(title, Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp), style = MaterialTheme.typography.labelLarge,
+    ArtCard(onClick = onClick, art = { PosterImage(image, title, rating, Modifier.fillMaxWidth()) }) {
+        Text(title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
-        year?.let { Text(it, Modifier.padding(horizontal = 2.dp), color = Z.textMuted, style = MaterialTheme.typography.labelMedium) }
+        year?.let { Text(it, color = Z.textMuted, style = MaterialTheme.typography.labelMedium) }
     }
 }
 
 @Composable
-private fun PosterImage(image: String?, title: String, rating: Float, modifier: Modifier) {
+internal fun PosterImage(image: String?, title: String, rating: Float, modifier: Modifier) {
     // Shimmer until the artwork arrives; the movie icon only when there's no (working) artwork.
     var state by remember(image) { mutableStateOf(if (image.isNullOrBlank()) 2 else 0) } // 0 loading, 1 loaded, 2 none
     Box(modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp))
@@ -603,15 +604,17 @@ private fun MovieDetail(model: AppModel, m: Movie, onBack: () -> Unit) {
     val fav = model.userVersion.let { model.isFavorite(ContentKind.MOVIE, m.streamId) }
     fun play(fromStart: Boolean) {
         if (fromStart) model.user?.removeProgress("movie:${pick.streamId}")
-        model.play(model.moviePlayable(lib, pick, versions), true)
+        model.play(model.moviePlayable(lib, pick, versions), true, restart = fromStart)
     }
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
     DetailBackdrop(model, ContentKind.MOVIE, m.name, m.year, m.poster)
     Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
         if (LocalWide.current) PosterImage(tmdbPoster(model, ContentKind.MOVIE, m.name, m.year) ?: m.poster, m.name, m.rating, Modifier.width(260.dp))
         Column(Modifier.weight(1f).widthIn(max = 720.dp)) {
-            IconAction(Icons.Rounded.ArrowBack, "Back", onClick = onBack)
-            Text(m.name, style = MaterialTheme.typography.headlineMedium)
+            Row(Modifier.offset(x = (-10).dp), verticalAlignment = Alignment.CenterVertically) { // the arrow, not its touch area, on the text's edge
+                IconAction(Icons.Rounded.ArrowBack, "Back", onClick = onBack)
+                Text(m.name, style = MaterialTheme.typography.headlineMedium)
+            }
             Spacer(Modifier.height(6.dp))
             DetailMetaRow(m.year, m.rating, badges)
             Spacer(Modifier.height(20.dp))
@@ -626,6 +629,7 @@ private fun MovieDetail(model: AppModel, m: Movie, onBack: () -> Unit) {
                     PillButton(Icons.Rounded.PlayArrow, "Play", true, Modifier.focusRequester(playFocus)) { play(false) }
                 }
                 PillButton(Icons.Rounded.Groups, "Watch together", false) { model.watch.host(model.moviePlayable(lib, pick, versions)) }
+                DownloadButton(model, "movie:${pick.streamId}") { model.moviePlayable(lib, pick, versions) }
                 if (!ext) { // favorites and movie playlists hold the playlist's own movies
                     IconAction(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (fav) "Remove favorite" else "Add favorite",
                         if (fav) Z.gold else Z.textMuted) { model.toggleFavorite(ContentKind.MOVIE, m.streamId) }
@@ -789,13 +793,13 @@ private fun EpisodesScreen(model: AppModel, series: Series, onBack: () -> Unit) 
           Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
           if (LocalWide.current) PosterImage(tmdbPoster(model, ContentKind.SERIES, series.name, series.year) ?: series.cover, series.name, series.rating, Modifier.padding(top = 4.dp).width(260.dp))
           Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.offset(x = (-10).dp), verticalAlignment = Alignment.CenterVertically) {
                 IconAction(Icons.Rounded.ArrowBack, "Back", onClick = onBack)
                 Text(series.name, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!ext) IconAction(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                     if (fav) "Remove favorite" else "Add favorite", if (fav) Z.gold else Z.textMuted) { model.toggleFavorite(ContentKind.SERIES, series.seriesId) }
             }
-            DetailMetaRow(series.year, series.rating, badges, Modifier.padding(start = 12.dp, top = 4.dp))
+            DetailMetaRow(series.year, series.rating, badges, Modifier.padding(top = 4.dp))
             episodes?.takeIf { it.isNotEmpty() }?.let { eps -> SeriesPlayButton(model, series, eps) }
             MetaSection(model, ContentKind.SERIES, series.name, series.year)
           }
@@ -892,7 +896,7 @@ private fun SeriesPlayButton(model: AppModel, series: Series, eps: List<Episode>
     if (LocalDevice.current != DeviceClass.Touch) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val playable = { model.episodePlayable(lib, series.name, series.seriesId, series.year, series.cover, e, episodeTitle(e.title, series.name, e.number.toInt())) }
     val follows = remember(model.userVersion, series.seriesId) { model.newEpisodes.follows(series.seriesId) }
-    FlowRow(Modifier.padding(start = 12.dp, top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+    FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         PillButton(Icons.Rounded.PlayArrow, "${if (resume) "Resume" else "Play"} S${e.season}E${e.number}", true, Modifier.focusRequester(focus)) {
             model.play(playable(), full = true)
@@ -949,5 +953,6 @@ private fun EpisodeRow(model: AppModel, series: Series, e: Episode, modifier: Mo
             if (e.plot.isNotBlank()) Text(e.plot, color = Z.textMuted, style = MaterialTheme.typography.bodyMedium,
                 maxLines = if (wide) 2 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
         }
+        DownloadButton(model, "episode:${e.id}") { model.episodePlayable(lib, series.name, series.seriesId, series.year, series.cover, e, title) }
     }
 }

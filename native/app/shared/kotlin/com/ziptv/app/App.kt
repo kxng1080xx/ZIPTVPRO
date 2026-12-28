@@ -149,7 +149,8 @@ fun App(model: AppModel) {
                 // The pages stay composed under the fullscreen player. Keep the D-pad out of them while it's up:
                 // otherwise focus can slip behind the video onto e.g. the header's search box (keyboard pops up).
                 Box(Modifier.fillMaxSize()
-                    .focusProperties { onEnter = { if ((model.fullscreen && model.nowPlaying != null) || model.update != null || model.newEpisodes.open) cancelFocusChange() } }
+                    .focusProperties { onEnter = { if ((model.fullscreen && model.nowPlaying != null) || model.update != null || model.newEpisodes.open || model.sports.open != null ||
+                        model.remote.open || model.profiles.picking || model.remoteHost?.pairing != null) cancelFocusChange() } }
                     .focusGroup()) {
                 AnimatedContent(model.screen, contentKey = { it::class }, // sync progress text doesn't re-animate
                     transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) }) { s ->
@@ -179,12 +180,18 @@ fun App(model: AppModel) {
                 androidx.compose.runtime.LaunchedEffect(screenFull) { model.platform.setScreenFullscreen(screenFull) }
                 ReminderBanner(model, Modifier.align(Alignment.TopCenter))
                 WatchBanner(model, Modifier.align(Alignment.TopCenter)) // over the player too
+                RemoteBar(model, Modifier.align(Alignment.BottomCenter).padding(bottom = if (wide) 0.dp else 80.dp))
                 CastBanner(model, Modifier.align(Alignment.BottomCenter).padding(bottom = if (LocalWide.current) 0.dp else 80.dp))
+                AlertsPanel(model)
+                GamePanel(model)
+                if (introDone) ProfilePicker(model)
+                RemotePanel(model)
+                PairingDialog(model) // over the player too
                 model.error?.let { msg ->
                     LaunchedEffect(msg) { delay(5000); model.error = null }
-                    Snackbar(Modifier.align(Alignment.BottomCenter).padding(24.dp).widthIn(max = 560.dp)) { Text(msg) }
+                    Snackbar(Modifier.align(Alignment.BottomCenter).padding(24.dp).padding(bottom = if (wide || model.fullscreen) 0.dp else 80.dp).widthIn(max = 560.dp),
+                        shape = RoundedCornerShape(12.dp), containerColor = Z.surfaceHigh, contentColor = Z.text) { Text(msg) }
                 }
-                AlertsPanel(model)
                 UpdateBanner(model, Modifier) // a centred dialog over everything (topmost)
             }
         }
@@ -337,7 +344,7 @@ private fun MainScaffold(model: AppModel, wide: Boolean) {
                         onClick = { model.openWebTab(t.id) },
                         icon = { WebTabIcon(t) },
                         label = { Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        colors = NavigationBarItemDefaults.colors(indicatorColor = Z.accent, selectedTextColor = Z.text, unselectedTextColor = Z.textMuted),
+                        colors = NavigationBarItemDefaults.colors(indicatorColor = Color.Transparent, selectedTextColor = Z.text, unselectedTextColor = Z.textMuted),
                     )
                 }
                 tabs.filter { it.tab == Tab.Settings }.forEach { BottomItem(model, it) }
@@ -354,18 +361,18 @@ private fun FloatingNavigation(model: AppModel) {
     var joining by remember { mutableStateOf(false) }
     NavigationToolbar(model.platform.device == DeviceClass.Desktop, model.tab, model.webTabId, model.webTabs,
         allTabs.map { it.tab }.filterNot(model::isHiddenTab), { model.tab = it }, model::openWebTab, { joining = true },
-        unreadAlerts(model), model.newEpisodes::show)
+        unreadAlerts(model), model.newEpisodes::show, if (model.profiles.several) ({ ProfileButton(model) }) else null)
     if (joining) WatchJoinDialog(model) { joining = false }
 }
 
 @Composable
 internal fun NavigationToolbar(desktop: Boolean, current: Tab, webTabId: String?, webTabs: List<com.ziptv.core.WebTab>,
                                visible: List<Tab>, onTab: (Tab) -> Unit, onWebTab: (String) -> Unit, onJoin: () -> Unit,
-                               unread: Int = 0, onBell: () -> Unit = {}) {
+                               unread: Int = 0, onBell: () -> Unit = {}, profile: (@Composable () -> Unit)? = null) {
     val capsule = RoundedCornerShape(50)
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
         val showBrand = desktop && maxWidth >= 760.dp // narrower: the tabs need its room
-        val gutter = if (desktop) 142.dp else 56.dp // room for the icons on the right
+        val gutter = (if (desktop) 142.dp else 56.dp) + if (profile != null) 46.dp else 0.dp // room for the icons on the right
         if (showBrand) Box(Modifier.align(Alignment.CenterStart)) { Row(verticalAlignment = Alignment.CenterVertically) { LogoMark(28.dp); Spacer(Modifier.width(7.dp)); Wordmark(17) } }
         Row(Modifier.align(Alignment.Center).padding(start = if (desktop && !showBrand) 0.dp else gutter, end = gutter)
             .shadow(6.dp, capsule).clip(capsule).background(Color(0xFF20232B))
@@ -385,12 +392,14 @@ internal fun NavigationToolbar(desktop: Boolean, current: Tab, webTabId: String?
                     modifier = Modifier.focusRing(capsule).clip(capsule).clickable(onClick = onJoin).padding(9.dp))
             }
         }
-        Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        // Same capsule as the tabs: posters scroll underneath.
+        Row(Modifier.align(Alignment.CenterEnd).background(Color(0xFF20232B), capsule).border(1.dp, Color.White.copy(alpha = 0.10f), capsule), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             if (desktop && Tab.Search in visible) IconAction(Icons.Rounded.Search, "Search",
                 tint = if (current == Tab.Search) Z.focus else Z.textMuted) { onTab(Tab.Search) }
             BellButton(unread, onClick = onBell)
             if (desktop && Tab.Settings in visible) IconAction(Icons.Rounded.Settings, "Settings",
                 tint = if (current == Tab.Settings) Z.focus else Z.textMuted) { onTab(Tab.Settings) }
+            profile?.invoke()
         }
     }
 }
@@ -402,6 +411,7 @@ private fun NavigationPillItem(label: String, selected: Boolean, onClick: () -> 
         when { focused -> Color.White; selected -> Color(0xFFDFE4ED); else -> Color.Transparent },
         tween(140), label = "Navigation focus")
     Box(Modifier.onFocusChanged { focused = it.isFocused }.clip(RoundedCornerShape(50)).background(fill)
+        .border(3.dp, if (focused) Z.focus else Color.Transparent, RoundedCornerShape(50)) // the current tab is white too
         .selectable(selected = selected, role = Role.Tab, onClick = onClick)
         .padding(horizontal = 16.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
         Text(label, color = if (focused || selected) Color(0xFF15171D) else Color(0xFFCED0D6),
@@ -467,6 +477,8 @@ private fun ShortRail(model: AppModel, tabs: List<TabItem>) {
             tabs.filter { it.tab != Tab.Settings }.forEach { RailItem(model, it, open = false) }
             model.webTabs.forEach { WebRailItem(model, it, open = false) }
         }
+        ProfileButton(model)
+        RemoteButton(model, Z.textMuted)
         BellButton(unreadAlerts(model), onClick = model.newEpisodes::show)
         Icon(Icons.Rounded.Groups, "Watch Together", tint = Z.textMuted,
             modifier = Modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50)).clickable { joining = true }.padding(12.dp))
@@ -530,14 +542,13 @@ private fun Header(model: AppModel, wide: Boolean) {
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!wide) { LogoMark(30.dp); Spacer(Modifier.width(12.dp)) }
+        if (!wide) { if (model.profiles.several) ProfileButton(model) else LogoMark(30.dp); Spacer(Modifier.width(12.dp)) }
         Text(model.active?.name ?: "", Modifier.weight(1f), color = Z.textMuted, maxLines = 1,
             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
         // v9's header icon: the guest's way into a friend's Watch Together room.
         var joining by remember { mutableStateOf(false) }
         Icon(Icons.Rounded.Groups, "Watch Together", Modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
             .clickable { joining = true }.padding(8.dp))
-        Spacer(Modifier.width(8.dp))
         if (joining) WatchJoinDialog(model) { joining = false }
         if (wide) {
             SearchField(model, Modifier.width(380.dp)) { if (model.searchQuery.isNotEmpty()) model.tab = Tab.Search }
@@ -545,9 +556,10 @@ private fun Header(model: AppModel, wide: Boolean) {
         } else {
             Icon(Icons.Rounded.Search, "Search", Modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
                 .clickable { model.tab = Tab.Search }.padding(8.dp))
-            Spacer(Modifier.width(8.dp))
         }
+        RemoteButton(model)
         BellButton(unreadAlerts(model), Z.text, model.newEpisodes::show)
+        if (wide) ProfileButton(model)
         Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End) {
             Text(SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(now)), fontWeight = FontWeight.Bold)
@@ -565,7 +577,8 @@ private fun RowScope.BottomItem(model: AppModel, t: TabItem) {
         icon = { Icon(t.icon, contentDescription = null) },
         label = { Text(t.label) },
         colors = NavigationBarItemDefaults.colors(
-            selectedIconColor = Z.text, selectedTextColor = Z.text, indicatorColor = Z.accent,
+            // No pill behind the icon: with six tabs the outer ones ran off a phone's edges.
+            selectedIconColor = Z.focus, selectedTextColor = Z.text, indicatorColor = Color.Transparent,
             unselectedIconColor = Z.textMuted, unselectedTextColor = Z.textMuted,
         ),
     )

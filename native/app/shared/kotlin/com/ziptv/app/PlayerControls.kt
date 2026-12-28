@@ -146,7 +146,8 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
     val volWidth = if (inFullscreen) 96.dp else 72.dp
     // Room for the extra buttons: every button (+ its gap), the volume slider and the NOW/NEXT card on live; else they stay in More.
     val buttons = 3 + (if (skips) 2 else 0) + (if (item.source != null) 1 else 0) + (if (goLive) 1 else 0) + 3 // + Volume, More, Fullscreen
-    val extras = 5
+    val canCast = LocalDevice.current != DeviceClass.Tv // a TV is where you cast to
+    val extras = if (canCast) 5 else 4
     val roomy = !slim && maxWidth >= (size + 10.dp) * (buttons + extras) + volWidth + sidePad * 2 + (if (item.live) 260.dp else 0.dp)
     // Movies/episodes/catch-up: the buttons sit on the left under the seek bar (live keeps NOW/NEXT left, buttons right).
     val left = item.seekable
@@ -204,7 +205,7 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
             ControlIcon(Icons.Rounded.AspectRatio, "Picture size: ${model.player.pictureSize.name}", size) { model.nextPictureSize(); onInteract() }
             ControlIcon(Icons.Rounded.HighQuality, upscaleLabel, size, selected = pop == Pop.Upscale || upscaleOn || anime4kOn,
                 modifier = at(Pop.Upscale)) { open(Pop.Upscale) }
-            ControlIcon(Icons.Rounded.Cast, "Cast to TV", size, selected = pop == Pop.Cast, modifier = at(Pop.Cast)) { open(Pop.Cast) }
+            if (canCast) ControlIcon(Icons.Rounded.Cast, "Cast to TV", size, selected = pop == Pop.Cast, modifier = at(Pop.Cast)) { open(Pop.Cast) }
             ControlIcon(Icons.Rounded.Info, "Stream info", size, selected = pop == Pop.Info, modifier = at(Pop.Info)) { open(Pop.Info) }
             ControlIcon(Icons.Rounded.PictureInPictureAlt, "Picture in picture", size) { pip() }
         }
@@ -239,7 +240,7 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
             if ((item.kind == PlayKind.Movie || item.kind == PlayKind.Episode) && !model.watch.active) {
                 MenuItem(Icons.Rounded.Groups, "Watch together") { model.watch.host(); pop = Pop.None }
             }
-            if (!roomy) MenuItem(Icons.Rounded.Cast, "Cast to TV") { pop = Pop.Cast }
+            if (!roomy && canCast) MenuItem(Icons.Rounded.Cast, "Cast to TV") { pop = Pop.Cast }
             MenuItem(Icons.Rounded.Bolt, if (model.player.deinterlace) "Deinterlace (60fps) · On" else "Deinterlace (60fps)") {
                 model.toggleDeinterlace(); pop = Pop.None
             }

@@ -76,12 +76,12 @@ private fun rememberLists(model: AppModel): List<Pair<String, List<Movie>>> {
 @Composable
 fun MovieListsShelf(model: AppModel) {
     val lists = rememberLists(model)
-    val pad = if (LocalWide.current) 8.dp else 4.dp
+    val pad = 20.dp
     if (model.movieLists().isEmpty()) {
         Row(Modifier.padding(start = pad, end = pad, top = 8.dp, bottom = 4.dp).clip(RoundedCornerShape(12.dp)).background(Z.surface)
             .padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null, tint = Z.focus)
-            Text("Plan a movie marathon: open any movie and tap the playlist button to add it. Playlists play back to back.",
+            Text("Open a movie to start a playlist",
                 Modifier.padding(start = 12.dp), color = Z.textMuted, style = MaterialTheme.typography.bodyMedium)
         }
         return
@@ -90,9 +90,7 @@ fun MovieListsShelf(model: AppModel) {
         Text("Your playlists", Modifier.padding(start = pad, bottom = 10.dp), style = MaterialTheme.typography.titleLarge)
         ScrollRow(contentPadding = PaddingValues(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(lists, key = { it.first }) { (name, movies) ->
-                Column(Modifier.width(if (LocalWide.current) 300.dp else 240.dp).focusRing(RoundedCornerShape(14.dp))
-                    .clip(RoundedCornerShape(14.dp)).clickable { model.openList = name }) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(Z.surfaceHigh)) {
+                ArtCard(Modifier.width(if (LocalWide.current) 300.dp else 240.dp), 16f / 9f, onClick = { model.openList = name }, art = {
                         Collage(movies)
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Z.bg.copy(alpha = 0.9f))))
                         Text("${movies.size} ${if (movies.size == 1) "movie" else "movies"}", Modifier.align(Alignment.BottomStart).padding(12.dp),
@@ -101,13 +99,12 @@ fun MovieListsShelf(model: AppModel) {
                             .background(Z.accentGradient).clickable { model.playList(name) }, contentAlignment = Alignment.Center) {
                             Icon(Icons.Rounded.PlayArrow, "Play $name", tint = Color.White)
                         }
-                    }
-                    Text(name, Modifier.padding(top = 8.dp, start = 2.dp), style = MaterialTheme.typography.titleMedium,
+                }) {
+                    Text(name, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
-        Text("All movies", Modifier.padding(start = pad, top = 20.dp), style = MaterialTheme.typography.titleLarge)
     }
 }
 
