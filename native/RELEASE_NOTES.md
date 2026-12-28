@@ -1,3 +1,9 @@
+## ZIPTV Pro 12.2.1
+
+**New**
+- Manage downloads in Settings > Downloads: see every download and the space used, play or retry one, cancel one that's downloading, or remove one, the watched ones, or all of them.
+- Download quality: Best (up to 1080p), 720p or 480p. Lower saves space.
+
 ## ZIPTV Pro 12.2.0
 
 **New**
