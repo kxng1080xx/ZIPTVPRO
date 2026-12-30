@@ -1,3 +1,9 @@
+## ZIPTV Pro 12.2.2
+
+**Fixes**
+- Web tabs: videos played full screen now have player controls, including on movie and TV sites.
+- Android TV and Fire TV: in a web tab's full-screen video, OK plays and pauses, and left/right skip 10 seconds.
+
 ## ZIPTV Pro 12.2.1
 
 **New**
