@@ -106,6 +106,9 @@ private class TvWebView(
         controls.reload = { reload() }
         controls.exitFullscreen = { hideFullscreen() }
         controls.focusPage = { requestFocus() }
+        // Fullscreen video controls + remote keys, in every frame; an old WebView without it: the top page only.
+        val everyFrame = androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)
+        if (everyFrame) androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, com.ziptv.app.VIDEO_JS, setOf("*"))
         webChromeClient = object : WebChromeClient() {
             override fun onReceivedTitle(view: WebView, title: String?) { controls.title = title.orEmpty() }
 
@@ -115,6 +118,17 @@ private class TvWebView(
                 view.setBackgroundColor(android.graphics.Color.BLACK)
                 (rootView as android.view.ViewGroup).addView(view, android.view.ViewGroup.LayoutParams(-1, -1))
                 view.isFocusable = true; view.requestFocus()
+                // TV: the page's controls can't be reached in fullscreen (no cursor there): OK plays/pauses, left/right skip 10 s.
+                if (tv) view.setOnKeyListener { _, code, e ->
+                    val c = when (code) {
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "toggle"
+                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> "back"
+                        KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "fwd"
+                        else -> return@setOnKeyListener false
+                    }
+                    if (e.action == KeyEvent.ACTION_DOWN && (c != "toggle" || e.repeatCount == 0)) evaluateJavascript("window.__zipKey && __zipKey('$c')", null)
+                    true
+                }
                 controls.fullscreen = true
             }
 
@@ -134,6 +148,7 @@ private class TvWebView(
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                if (!everyFrame) evaluateJavascript(com.ziptv.app.VIDEO_JS, null)
                 adblock?.hideCss(url)?.takeIf { it.isNotEmpty() }?.let { css ->
                     evaluateJavascript("(function(){var s=document.createElement('style');s.textContent=${jsString(css)};document.documentElement.appendChild(s)})()", null)
                 }

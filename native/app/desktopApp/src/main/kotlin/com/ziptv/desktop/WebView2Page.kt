@@ -150,7 +150,7 @@ private class WebViewCanvas(
                 l.webview_bind(h, "__zipState", stateCb, 0)
                 l.webview_bind(h, "__zipCss", cssCb, 0)
                 l.webview_bind(h, "__zipFull", fullCb, 0)
-                l.webview_init(h, INIT_JS)
+                l.webview_init(h, INIT_JS + com.ziptv.app.VIDEO_JS) // VIDEO_JS: controls on a bare fullscreen <video>
                 l.webview_navigate(h, tab.url)
                 resizeToCanvas()
                 drain.callback(h, 0)

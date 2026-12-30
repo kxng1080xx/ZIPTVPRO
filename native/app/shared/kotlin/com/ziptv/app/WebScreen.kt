@@ -122,3 +122,33 @@ fun WebScreen(model: AppModel) {
 private fun ToolButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
     Icon(icon, label, modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
         .clickable(onClick = onClick).background(androidx.compose.ui.graphics.Color.Transparent).padding(8.dp), tint = Z.text)
+
+/**
+ * Runs in every frame of a web tab (movie/TV sites play in embedded players). Many make the bare <video> fullscreen
+ * instead of their player, so its controls stay behind and there are none: the browser's own are switched on for as
+ * long as it's fullscreen. window.__zipKey('toggle' | 'back' | 'fwd') plays/pauses or skips 10 s on the fullscreen
+ * video, passed down to every frame (the TV remote, which can't reach a page's controls in fullscreen).
+ */
+const val VIDEO_JS = """
+(function(){
+  if (window.__zipKey) return;
+  function full(){ return document.fullscreenElement || document.webkitFullscreenElement; }
+  function fix(){
+    var e = full();
+    document.querySelectorAll('video').forEach(function(v){ if (v.__zipCtl && v !== e) { v.controls = false; v.__zipCtl = 0; } });
+    if (e && e.tagName === 'VIDEO' && !e.controls) { e.controls = true; e.__zipCtl = 1; }
+  }
+  document.addEventListener('fullscreenchange', fix, true);
+  document.addEventListener('webkitfullscreenchange', fix, true);
+  window.__zipKey = function(c){
+    var e = full(), v = e && (e.tagName === 'VIDEO' ? e : e.querySelector('video'));
+    if (v) {
+      if (c === 'toggle') { if (v.paused) { var p = v.play(); if (p && p.catch) p.catch(function(){}); } else v.pause(); }
+      else if (c === 'back') v.currentTime = Math.max(0, v.currentTime - 10);
+      else if (c === 'fwd') v.currentTime = v.currentTime + 10;
+    }
+    for (var i = 0; i < frames.length; i++) try { frames[i].postMessage({ __zipKey: c }, '*'); } catch (x) {}
+  };
+  addEventListener('message', function(m){ if (m.data && m.data.__zipKey && m.source === parent) window.__zipKey(m.data.__zipKey); });
+})();
+"""
