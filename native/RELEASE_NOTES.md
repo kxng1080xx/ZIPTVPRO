@@ -9,6 +9,9 @@
 - Devices are set up only with the code on the ZIPTV Pro website. Signing in by hand, adding a playlist in the app and "Continue without a provider" are gone. Playlists you already have stay.
 - Account & Playlists is simpler.
 
+**Fixes**
+- Phones with large text: the tab names, the top bar and the "playing on your TV" bar no longer wrap or get cut off.
+
 ## ZIPTV Pro 12.3.0
 
 **New**

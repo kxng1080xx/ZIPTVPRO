@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -82,16 +83,15 @@ internal fun RemoteButton(model: AppModel, tint: Color = Z.text) {
     IconAction(Icons.Rounded.Cast, if (on) "Watching on TV" else "Watch on TV", if (on) Z.focus else tint) { model.remote.open = true }
 }
 
-/** What's on the TV, above the tab bar; a tap opens the remote. */
+/** What's on the TV; a tap opens its controls. Phone: a strip on top of the tab bar. */
 @Composable
-internal fun RemoteBar(model: AppModel, modifier: Modifier) {
+internal fun RemoteBar(model: AppModel, modifier: Modifier = Modifier) {
     val r = model.remote
     if (r.state != RemoteControl.State.On || r.open || (model.fullscreen && model.nowPlaying != null)) return
     val now = r.now
     val playing = now != null && now.state != "idle"
-    val shape = RoundedCornerShape(16.dp)
-    Row(modifier.padding(12.dp).widthIn(max = 560.dp).fillMaxWidth().clip(shape).background(Z.surfaceHigh).clickable { r.open = true }
-        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().background(Z.surfaceHigh).clickable { r.open = true }
+        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.Tv, null, tint = Z.focus, modifier = Modifier.size(22.dp))
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(if (playing) now!!.title else r.tv?.name.orEmpty(), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

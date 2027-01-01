@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -139,8 +140,9 @@ fun CastBanner(model: AppModel, modifier: Modifier) {
     val tv = c.target ?: return
     val it = c.item ?: return
     Column(
-        modifier.padding(12.dp).widthIn(max = 560.dp).clip(RoundedCornerShape(16.dp))
-            .background(Z.bg.copy(alpha = 0.94f)).padding(horizontal = 14.dp, vertical = 10.dp),
+        // Phone: a strip right on the tab bar.
+        (if (LocalWide.current) modifier.padding(12.dp).widthIn(max = 560.dp).clip(RoundedCornerShape(16.dp)) else modifier.fillMaxWidth())
+            .background(if (LocalWide.current) Z.bg.copy(alpha = 0.94f) else Z.surfaceHigh).padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Rounded.CastConnected, null, tint = Z.focus, modifier = Modifier.size(24.dp))

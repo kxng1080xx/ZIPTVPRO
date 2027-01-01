@@ -84,11 +84,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -165,7 +167,7 @@ fun App(model: AppModel) {
                 androidx.compose.runtime.LaunchedEffect(screenFull) { model.platform.setScreenFullscreen(screenFull) }
                 ReminderBanner(model, Modifier.align(Alignment.TopCenter))
                 WatchBanner(model, Modifier.align(Alignment.TopCenter)) // over the player too
-                RemoteBar(model, Modifier.align(Alignment.BottomCenter).padding(bottom = if (wide) 0.dp else 80.dp))
+                if (wide) RemoteBar(model, Modifier.align(Alignment.BottomCenter).padding(12.dp).widthIn(max = 560.dp).clip(RoundedCornerShape(16.dp)))
                 CastBanner(model, Modifier.align(Alignment.BottomCenter).padding(bottom = if (LocalWide.current) 0.dp else 80.dp))
                 AlertsPanel(model)
                 GamePanel(model)
@@ -321,6 +323,7 @@ private fun MainScaffold(model: AppModel, wide: Boolean) {
         Column(Modifier.fillMaxSize()) {
             if (!webFull) Header(model, wide = false)
             Box(Modifier.weight(1f)) { TabContent(model) }
+            if (!webFull) RemoteBar(model) // part of the page, right on the tab bar: covers nothing
             if (!webFull) NavigationBar(containerColor = Z.surface) {
                 tabs.filter { it.tab != Tab.Settings }.forEach { BottomItem(model, it) }
                 model.webTabs.forEach { t ->
@@ -328,7 +331,7 @@ private fun MainScaffold(model: AppModel, wide: Boolean) {
                         selected = model.tab == Tab.Web && model.webTabId == t.id,
                         onClick = { model.openWebTab(t.id) },
                         icon = { WebTabIcon(t) },
-                        label = { Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = { TabLabel(t.name) },
                         colors = NavigationBarItemDefaults.colors(indicatorColor = Color.Transparent, selectedTextColor = Z.text, unselectedTextColor = Z.textMuted),
                     )
                 }
@@ -528,8 +531,10 @@ private fun Header(model: AppModel, wide: Boolean) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!wide) { if (model.profiles.several) ProfileButton(model) else LogoMark(30.dp); Spacer(Modifier.width(12.dp)) }
-        Text(model.active?.name ?: "", Modifier.weight(1f), color = Z.textMuted, maxLines = 1,
+        // A phone has no room for the playlist's name next to the icons; it's in Settings.
+        if (wide) Text(model.active?.name ?: "", Modifier.weight(1f), color = Z.textMuted, maxLines = 1,
             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+        else Spacer(Modifier.weight(1f))
         // v9's header icon: the guest's way into a friend's Watch Together room.
         var joining by remember { mutableStateOf(false) }
         Icon(Icons.Rounded.Groups, "Watch Together", Modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
@@ -547,10 +552,19 @@ private fun Header(model: AppModel, wide: Boolean) {
         if (wide) ProfileButton(model)
         Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End) {
-            Text(SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(now)), fontWeight = FontWeight.Bold)
+            Text(SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(now)), fontWeight = FontWeight.Bold, maxLines = 1)
             if (wide) Text(SimpleDateFormat("MMMM d, yyyy", Locale.getDefault()).format(Date(now)),
                 color = Z.textMuted, style = MaterialTheme.typography.labelMedium)
         }
+    }
+}
+
+/** One line at its normal size, like Android's own tab bars: at a phone's large text setting six labels don't fit side by side. */
+@Composable
+private fun TabLabel(text: String) {
+    val d = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(d.density, minOf(d.fontScale, 1f))) {
+        Text(text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -560,7 +574,7 @@ private fun RowScope.BottomItem(model: AppModel, t: TabItem) {
         selected = model.tab == t.tab,
         onClick = { model.tab = t.tab },
         icon = { Icon(t.icon, contentDescription = null) },
-        label = { Text(t.label) },
+        label = { TabLabel(t.label) },
         colors = NavigationBarItemDefaults.colors(
             // No pill behind the icon: with six tabs the outer ones ran off a phone's edges.
             selectedIconColor = Z.focus, selectedTextColor = Z.text, indicatorColor = Color.Transparent,
