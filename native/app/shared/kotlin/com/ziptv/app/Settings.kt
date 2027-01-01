@@ -416,7 +416,7 @@ private fun PlaybackSection(model: AppModel) {
             listOf(15, 30, 60, 90, 120).forEach { m -> Chip("$m min", false) { model.setSleepTimer(m) } }
         }
     }
-    Group(null) {
+    if (model.player.filters) Group(null) {
         val deint = model.userVersion.let { model.user?.setting("deinterlace") == "1" }
         SettingRow(Icons.Rounded.Bolt, "Deinterlace (60fps)", "Smoother sports and news on interlaced channels",
             onClick = { model.toggleDeinterlace() }) {
@@ -592,7 +592,7 @@ private fun ApplicationSection(model: AppModel) {
             Chip("A – Z", az) { model.setSetting("cat_sort", "az") }
         }
     }
-    Text("Long-press a category to pin it, a channel to favorite it, a show in the guide to record it.",
+    Text("Long-press a category to pin it, a channel to favorite it${if (model.platform.canRecord) ", a show in the guide to record it" else ""}.",
         color = Z.textMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
     if (!model.isHiddenTab(Tab.Live)) Group("Home") {
         SettingRow(Icons.Rounded.SportsBasketball, "Game Day", "Today's games and the channels showing them", onClick = { model.setSetting("game_day", if (model.sports.on) "0" else null) }) {
@@ -629,7 +629,7 @@ private fun AboutSection(model: AppModel) {
         val os = System.getProperty("os.name").orEmpty()
         listOf(
             "Version" to model.platform.appVersion,
-            "Platform" to when { model.platform.cloudPlatform == "apk" -> "Android"; os.startsWith("Mac") -> "macOS (Desktop)"; else -> "Windows (Desktop)" },
+            "Platform" to when { os == "Tizen" -> "Samsung TV (Tizen)"; model.platform.cloudPlatform == "apk" -> "Android"; os.startsWith("Mac") -> "macOS (Desktop)"; else -> "Windows (Desktop)" },
             "Interface" to when (device) { DeviceClass.Tv -> "TV"; DeviceClass.Touch -> "Mobile"; DeviceClass.Desktop -> "Desktop" },
             "Device code" to remember { model.cloud.deviceCode() },
         ).forEach { (k, v) ->
@@ -648,7 +648,7 @@ private fun AboutSection(model: AppModel) {
         Divider()
         SettingRow(Icons.Rounded.Phone, "876 467 9006", "Phone", onClick = open("tel:8764679006"))
     }
-    Group("Updates") {
+    if (model.platform.updatePlatform != "tizen") Group("Updates") {
         SettingRow(Icons.Rounded.SystemUpdate, if (checking) "Checking…" else "Check for updates",
             model.update?.let { "Version ${it.version} is available" } ?: "You're on ${model.platform.appVersion}",
             onClick = {

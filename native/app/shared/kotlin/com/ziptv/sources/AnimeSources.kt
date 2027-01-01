@@ -1,5 +1,6 @@
 package com.ziptv.sources
 
+import com.ziptv.app.httpText
 import com.ziptv.plugins.runtime.PluginRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -36,10 +37,9 @@ object AnimeSources {
     private val loaded = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Plugin>>>()
 
     /** Asked twice: one slow answer from arm.haglund.dev or Cinemeta used to lose a long show's episode. */
-    private fun read(url: String): String? = (1..2).firstNotNullOfOrNull {
-        runCatching {
-            URL(url).openConnection().apply { connectTimeout = 10_000; readTimeout = 20_000 }.getInputStream().bufferedReader().use { it.readText() }
-        }.getOrNull()
+    private suspend fun read(url: String): String? {
+        repeat(2) { runCatching { httpText(url, connectMs = 10_000, readMs = 20_000) }.getOrNull()?.let { return it } }
+        return null
     }
 
     suspend fun plugins(): List<Plugin> = withContext(Dispatchers.IO) {
@@ -51,7 +51,7 @@ object AnimeSources {
         }
     }
 
-    private fun load(repo: Repo): List<Plugin> {
+    private suspend fun load(repo: Repo): List<Plugin> {
         val folder = File(dir ?: File(System.getProperty("java.io.tmpdir")), repo.folder).apply { mkdirs() }
         val manifestFile = File(folder, "manifest.json")
         val manifest = read(repo.manifest)?.also { runCatching { manifestFile.writeText(it) } } ?: manifestFile.takeIf { it.exists() }?.readText()
@@ -78,7 +78,7 @@ object AnimeSources {
      * show's MyAnimeList/AniList id + overall episode (counted on IMDb's list via Cinemeta), which the
      * plugins also take. null = not such a show.
      */
-    fun overall(tmdbId: String, season: Int, episode: Int): Pair<String, Int>? = runCatching {
+    suspend fun overall(tmdbId: String, season: Int, episode: Int): Pair<String, Int>? = runCatching {
         val arm = org.json.JSONArray(read("https://arm.haglund.dev/api/v2/themoviedb?id=$tmdbId") ?: return null)
         val e = (0 until arm.length()).map { arm.getJSONObject(it) }.firstOrNull {
             it.optString("media") in setOf("TV", "ONA") && it.isNull("themoviedb-season") && (it.has("myanimelist") || it.has("anilist"))

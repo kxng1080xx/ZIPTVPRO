@@ -77,7 +77,9 @@ data class SourceLink(
         else -> 0
     }
     val hasKnownSize get() = sizeBytes > 0L
-    val is4k get() = height >= 2160
+    /** Widescreen films are cropped: 3840x1600 is 4K, 1920x804 is 1080p. */
+    val is4k get() = height >= 1600
+    val isHd get() = height in 800 until 1600
     /** Scraper/provider family key ("4KHDHub", "Movy", "Your provider") for preferring same-cut rungs during ABR. */
     val family get() = source.substringBefore(" ·").trim()
 }
@@ -319,11 +321,12 @@ object Sources {
     internal fun preferredAutoSource(ranked: List<SourceLink>, audioLanguage: String, caps: DeviceCaps = DeviceCaps()): SourceLink? {
         val first = ranked.firstOrNull() ?: return null
         val languageMatches = ranked.filter { it.langTier(audioLanguage) == first.langTier(audioLanguage) }
-        val best = languageMatches.firstOrNull { it.sustainable } ?: first
-        if (best.height < 2160) return best
+        // Within the best quality on offer only: one link that looks slow is no reason to drop to 720p.
+        val best = languageMatches.firstOrNull { it.sustainable && rung(it) == rung(first) && caps.decodes(it.formats) == caps.decodes(first.formats) } ?: first
+        if (!best.is4k) return best
         // Keep 4K when a lighter known encode fits. Unknown bitrates are resolution-based guesses.
         return languageMatches.filter {
-            it.height == best.height && it.sustainable == best.sustainable && it.hasKnownSize == best.hasKnownSize &&
+            it.is4k && it.sustainable == best.sustainable && it.hasKnownSize == best.hasKnownSize &&
                 it.probeState == best.probeState && caps.decodes(it.formats) == caps.decodes(best.formats) &&
                 (it.sizeBytes > 0 || it.declaredBps > 0)
         }.minByOrNull { it.requiredBps } ?: best
@@ -393,10 +396,13 @@ object Sources {
         // Stable sort keeps the core's host and format ordering inside each size group.
         return ranked.sortedWith(
             compareByDescending<SourceLink> { it.probeState >= 0 }
-                .thenByDescending { it.langTier(lang) }
+                // Known to be in another language only: last. One that doesn't say usually has the right one too.
+                .thenByDescending { it.langTier(lang) > 0 }
                 // A stream this device can't decode smoothly (or shows in wrong colours) only plays when nothing else does.
                 .thenByDescending { caps.decodes(it.formats) }
+                // Every 4K link (4K screens), then every 1080p one, and only then 720p.
                 .thenBy { quality(it, screen4k) }
+                .thenByDescending { it.langTier(lang) }
                 .thenByDescending { it.sustainable }
                 .thenByDescending { it.hasKnownSize }
         )
@@ -421,12 +427,15 @@ object Sources {
     private fun quality(l: SourceLink, screen4k: Boolean): Int {
         val h = l.height
         return when {
-            screen4k && h >= 2160 -> 0
-            h in 1080 until 2160 -> 1
+            screen4k && l.is4k -> 0
+            l.isHd -> 1
             h in 720 until 1080 -> 2
-            h >= 2160 -> 3
+            l.is4k -> 3
             h == 0 -> 4
             else -> 5
         }
     }
+
+    /** 4K, 1080p, or less: links on the same rung are tried one after the other before going down. */
+    internal fun rung(l: SourceLink) = if (l.is4k) 2 else if (l.isHd) 1 else 0
 }

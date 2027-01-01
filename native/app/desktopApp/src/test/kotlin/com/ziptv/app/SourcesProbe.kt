@@ -50,7 +50,7 @@ class SourcesProbe {
         println("PROBE search one punch: ${found.map { it.name }}")
         assertTrue(found.firstOrNull()?.seriesId == "ext:tt4508902" && found.count { it.seriesId == "ext:tt4508902" } == 1,
             "seasons/specials not folded into one show")
-        val eps = Extras.episodes(popular.first().seriesId)
+        val eps = runBlocking { Extras.episodes(popular.first().seriesId) }
         println("PROBE ${popular.first().name} episodes=${eps.size}")
         assertTrue(eps.isNotEmpty())
     }
@@ -152,7 +152,7 @@ class SourcesProbe {
     /** ZIPTV_PROBE_TITLE="The Odyssey (2026)": what the details page's 4K check sees for one title. */
     @Test fun oneTitle() {
         val title = System.getenv("ZIPTV_PROBE_TITLE") ?: return
-        val id = Extras.tmdbIdByTitle(title, null, series = false)
+        val id = runBlocking { Extras.tmdbIdByTitle(title, null, series = false) }
         println("PROBE title=$title tmdb=$id")
         val links = runBlocking { com.ziptv.sources.Sources.lookup(id ?: return@runBlocking emptyList(), true, null, null).result.await() }
         links.forEach { println("PROBE link ${it.height}p ${it.source} ${it.url.take(70)}") }
@@ -161,10 +161,10 @@ class SourcesProbe {
 
     @Test fun endToEnd() {
         if (System.getenv("ZIPTV_PROBE") != "1") return
-        val eps = Extras.episodes(Extras.extId("tt0988824")) // Naruto Shippuden
+        val eps = runBlocking { Extras.episodes(Extras.extId("tt0988824")) } // Naruto Shippuden
         println("PROBE cinemeta episodes=${eps.size} seasons=${eps.map { it.season }.distinct().size} first=${eps.firstOrNull()?.title}")
         assertTrue(eps.size > 400)
-        println("PROBE tmdb by title: ${Extras.tmdbIdByTitle("EN - Inception (2010) 4K", null, series = false)}")
+        println("PROBE tmdb by title: ${runBlocking { Extras.tmdbIdByTitle("EN - Inception (2010) 4K", null, series = false) }}")
 
         val links = runBlocking { com.ziptv.sources.Sources.lookup("27205", movie = true, season = null, episode = null).result.await() }
         val ranked = com.ziptv.sources.Sources.ranked(links, screen4k = true)

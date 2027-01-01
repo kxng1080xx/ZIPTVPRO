@@ -6,13 +6,15 @@ use crate::xtream::{as_i64, as_str, field, opt_field};
 use crate::{ContentKind, CoreError, WatchProgress};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use web_time::Duration;
 
 // Cloudflare Pages only (Vercel dropped in v10). A list so another host can be added later.
 const BASES: [&str; 1] = ["https://ziptvpro.pages.dev"];
 const CODE_CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no confusable chars
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct CloudPlaylist {
     pub id: String,
     pub name: String,
@@ -25,7 +27,8 @@ pub struct CloudPlaylist {
 
 /// A website added as a tab from /connect. `nav`: "cursor" (on-screen pointer) or "focus"
 /// (remote jumps between links and buttons); touch and mouse just use the page.
-#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct WebTab {
     pub id: String,
     pub name: String,
@@ -33,14 +36,16 @@ pub struct WebTab {
     pub nav: String,
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct PairedDevice {
     pub device_id: String,
     pub platform: String,
     pub label: Option<String>,
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct VpnConfig {
     pub enabled: bool,
     pub version: i64,
@@ -49,7 +54,8 @@ pub struct VpnConfig {
     pub password: String,
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct DeviceState {
     /// "pending" (not activated yet), "active", "expired", ...
     pub status: String,
@@ -63,37 +69,48 @@ pub struct DeviceState {
     pub web_tabs: Vec<WebTab>,
 }
 
-#[derive(uniffi::Object)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Object))]
 pub struct Cloud {
     code: String,
     platform: String,
     app_version: String,
+    #[cfg(not(target_arch = "wasm32"))]
     agent: ureq::Agent,
     preferred: Mutex<usize>,
 }
 
-#[uniffi::export]
+#[maybe_async::maybe_async]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 impl Cloud {
     /// `platform`: "pc" or "apk" (what the admin panel shows). The device code is
     /// created once and kept in `code_file`.
-    #[uniffi::constructor]
+    #[cfg_attr(not(target_arch = "wasm32"), uniffi::constructor)]
     pub fn new(code_file: String, platform: String, app_version: String) -> Arc<Self> {
-        let code = std::fs::read_to_string(&code_file)
+        let code = crate::fsx::read_to_string(&code_file)
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| s.len() >= 4)
             .unwrap_or_else(|| {
                 // First run: a device updating from v9 keeps its code (activation, playlists, history).
+                #[cfg(not(target_arch = "wasm32"))]
                 let c = crate::v9::device_code(&crate::v9::candidate_dirs(std::path::Path::new(&code_file)))
                     .unwrap_or_else(new_code);
-                let _ = std::fs::write(&code_file, &c);
+                #[cfg(target_arch = "wasm32")]
+                let c = new_code();
+                let _ = crate::fsx::write(&code_file, &c);
                 c
             });
+        #[cfg(not(target_arch = "wasm32"))]
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(10))
             .timeout(Duration::from_secs(15))
             .build();
-        Arc::new(Self { code, platform, app_version, agent, preferred: Mutex::new(0) })
+        Arc::new(Self {
+            code, platform, app_version,
+            #[cfg(not(target_arch = "wasm32"))]
+            agent,
+            preferred: Mutex::new(0),
+        })
     }
 
     pub fn device_code(&self) -> String {
@@ -101,54 +118,54 @@ impl Cloud {
     }
 
     /// Heartbeat + state: activation status, expiry, admin playlists, VPN, companion.
-    pub fn heartbeat(&self) -> Result<DeviceState, CoreError> {
+    pub async fn heartbeat(&self) -> Result<DeviceState, CoreError> {
         let v = self.post("/api/device", json!({
             "device_id": self.code, "platform": self.platform, "app_version": self.app_version
-        }))?;
+        })).await?;
         Ok(parse_state(&v))
     }
 
     /// Mirrors a manually added playlist to this device's cloud record. Returns its id.
     /// `hidden_categories`: category ids left out (chosen when adding), kept on the cloud copy.
-    pub fn add_playlist(&self, name: String, server_url: String, username: String, password: String, hidden_categories: Vec<String>) -> Result<String, CoreError> {
+    pub async fn add_playlist(&self, name: String, server_url: String, username: String, password: String, hidden_categories: Vec<String>) -> Result<String, CoreError> {
         let v = self.post("/api/device", json!({
             "action": "add_playlist", "device_id": self.code,
             "name": name, "server_url": server_url, "username": username, "password": password, "type": "xtream",
             "hidden_categories": hidden_categories
-        }))?;
+        })).await?;
         Ok(field(&v, "id"))
     }
 
     /// Edits this device's cloud copy of a playlist (name, categories left out).
-    pub fn update_playlist(&self, remote_id: String, name: String, hidden_categories: Vec<String>) -> Result<(), CoreError> {
+    pub async fn update_playlist(&self, remote_id: String, name: String, hidden_categories: Vec<String>) -> Result<(), CoreError> {
         self.post("/api/device", json!({
             "action": "update_playlist", "device_id": self.code, "playlist_id": remote_id,
             "name": name, "hidden_categories": hidden_categories
-        })).map(|_| ())
+        })).await.map(|_| ())
     }
 
-    pub fn remove_playlist(&self, remote_id: String) -> Result<(), CoreError> {
-        self.post("/api/device", json!({ "action": "remove_playlist", "device_id": self.code, "playlist_id": remote_id }))
+    pub async fn remove_playlist(&self, remote_id: String) -> Result<(), CoreError> {
+        self.post("/api/device", json!({ "action": "remove_playlist", "device_id": self.code, "playlist_id": remote_id })).await
             .map(|_| ())
     }
 
-    pub fn remove_all_playlists(&self) -> Result<(), CoreError> {
-        self.post("/api/device", json!({ "action": "remove_all_playlists", "device_id": self.code })).map(|_| ())
+    pub async fn remove_all_playlists(&self) -> Result<(), CoreError> {
+        self.post("/api/device", json!({ "action": "remove_all_playlists", "device_id": self.code })).await.map(|_| ())
     }
 
-    pub fn pair(&self, companion_code: String) -> Result<PairedDevice, CoreError> {
+    pub async fn pair(&self, companion_code: String) -> Result<PairedDevice, CoreError> {
         let v = self.post("/api/device", json!({
             "action": "pair", "device_id": self.code, "companion_code": companion_code.trim().to_uppercase()
-        }))?;
+        })).await?;
         v.get("companion").map(parse_companion).ok_or_else(|| CoreError::Network { message: "Pairing failed".into() })
     }
 
-    pub fn unpair(&self) -> Result<(), CoreError> {
-        self.post("/api/device", json!({ "action": "unpair", "device_id": self.code })).map(|_| ())
+    pub async fn unpair(&self) -> Result<(), CoreError> {
+        self.post("/api/device", json!({ "action": "unpair", "device_id": self.code })).await.map(|_| ())
     }
 
     /// Best-effort mirror of one Continue Watching entry (never fails the caller).
-    pub fn record_history(&self, playlist_id: String, p: WatchProgress) {
+    pub async fn record_history(&self, playlist_id: String, p: WatchProgress) {
         let entry = json!({
             "id": p.key, "type": kind_name(p.kind), "name": p.title, "subtitle": p.subtitle, "logo": p.image,
             "streamId": p.stream_id, "ext": p.extension, "seriesId": p.series_id,
@@ -158,18 +175,18 @@ impl Cloud {
         });
         let _ = self.post("/api/history", json!({
             "action": "record", "device_id": self.code, "playlist_id": playlist_id, "entries": [entry]
-        }));
+        })).await;
     }
 
-    pub fn delete_history(&self, playlist_id: String, key: String) {
+    pub async fn delete_history(&self, playlist_id: String, key: String) {
         let _ = self.post("/api/history", json!({
             "action": "delete", "device_id": self.code, "playlist_id": playlist_id, "item_id": key
-        }));
+        })).await;
     }
 
     /// The paired companion's Continue Watching (newest first); empty when unpaired/offline.
-    pub fn companion_history(&self, limit: u32) -> Vec<WatchProgress> {
-        let Ok(v) = self.post("/api/history", json!({ "action": "companion-list", "device_id": self.code, "limit": limit }))
+    pub async fn companion_history(&self, limit: u32) -> Vec<WatchProgress> {
+        let Ok(v) = self.post("/api/history", json!({ "action": "companion-list", "device_id": self.code, "limit": limit })).await
         else {
             return vec![];
         };
@@ -177,15 +194,29 @@ impl Cloud {
     }
 }
 
+#[maybe_async::maybe_async]
 impl Cloud {
     /// POST JSON to the first reachable host; a non-JSON error page (ISP block,
     /// challenge) moves on to the next host. JSON errors are real answers.
-    fn post(&self, path: &str, body: Value) -> Result<Value, CoreError> {
+    async fn post(&self, path: &str, body: Value) -> Result<Value, CoreError> {
         let start = *self.preferred.lock().unwrap();
         let mut last = String::from("Cloud unreachable");
         for i in 0..BASES.len() {
             let idx = (start + i) % BASES.len();
+            #[cfg(target_arch = "wasm32")]
+            let (status, text, is_json) = {
+                let payload = serde_json::to_vec(&body).unwrap_or_default();
+                match crate::web::http("POST", &format!("{}{path}", BASES[idx]), &[("Content-Type", "application/json")], Some(payload), 15_000).await {
+                    Ok(r) => (r.status, String::from_utf8_lossy(&r.body).into_owned(), r.content_type.contains("json")),
+                    Err(e) => {
+                        last = e;
+                        continue;
+                    }
+                }
+            };
+            #[cfg(not(target_arch = "wasm32"))]
             let resp = self.agent.post(&format!("{}{path}", BASES[idx])).send_json(body.clone());
+            #[cfg(not(target_arch = "wasm32"))]
             let (status, text, is_json) = match resp {
                 Ok(r) => {
                     let j = r.content_type().contains("json");
@@ -231,7 +262,7 @@ fn new_code() -> String {
     (0..6)
         .map(|_| {
             let mut h = RandomState::new().build_hasher();
-            h.write_u64(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0));
+            h.write_u64(web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0));
             CODE_CHARS[(h.finish() % CODE_CHARS.len() as u64) as usize] as char
         })
         .collect()
@@ -376,7 +407,8 @@ mod tests {
 // Same wire protocol as v9 (functions/api/watch.js), so v9 and v10 devices can share a room.
 // Rooms are matched on a SHA-256 of the provider host only; credentials never leave the device.
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct WatchContent {
     /// "movie" or "series" (an episode), as in v9.
     pub kind: String,
@@ -386,7 +418,8 @@ pub struct WatchContent {
     pub logo: String,
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct WatchState {
     pub code: String,
     /// "lobby" | "playing" | "ended"
@@ -462,40 +495,41 @@ fn watch_error(e: CoreError) -> CoreError {
     CoreError::Auth { message: friendly.into() }
 }
 
-#[uniffi::export]
+#[maybe_async::maybe_async]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 impl Cloud {
     /// Host: opens a room for `content` on the playlist at `server`. Returns the 4-letter code.
-    pub fn watch_create(&self, server: String, content: WatchContent) -> Result<String, CoreError> {
+    pub async fn watch_create(&self, server: String, content: WatchContent) -> Result<String, CoreError> {
         let v = self.post("/api/watch", serde_json::json!({
             "action": "create", "device_id": self.code, "sub_hash": sub_hash(&server),
             "content": { "type": content.kind, "streamId": content.stream_id, "ext": content.ext,
                          "name": content.name, "logo": content.logo, "backdrop": "" }
-        })).map_err(watch_error)?;
+        })).await.map_err(watch_error)?;
         Ok(field(&v, "code"))
     }
 
-    pub fn watch_join(&self, server: String, code: String) -> Result<WatchState, CoreError> {
+    pub async fn watch_join(&self, server: String, code: String) -> Result<WatchState, CoreError> {
         self.post("/api/watch", serde_json::json!({
             "action": "join", "code": code.trim().to_uppercase(), "device_id": self.code, "sub_hash": sub_hash(&server)
-        })).map(|v| watch_state(&v)).map_err(watch_error)
+        })).await.map(|v| watch_state(&v)).map_err(watch_error)
     }
 
     /// Err with "That code isn't valid…" once the room is gone (host ended / expired).
-    pub fn watch_poll(&self, code: String) -> Result<WatchState, CoreError> {
-        self.post("/api/watch", serde_json::json!({ "action": "poll", "code": code, "device_id": self.code }))
+    pub async fn watch_poll(&self, code: String) -> Result<WatchState, CoreError> {
+        self.post("/api/watch", serde_json::json!({ "action": "poll", "code": code, "device_id": self.code })).await
             .map(|v| watch_state(&v)).map_err(watch_error)
     }
 
     /// Host only. `state`: "playing" to release the guests, "ended" to close.
-    pub fn watch_update(&self, code: String, position: f64, paused: bool, state: Option<String>) -> Result<(), CoreError> {
+    pub async fn watch_update(&self, code: String, position: f64, paused: bool, state: Option<String>) -> Result<(), CoreError> {
         let mut body = serde_json::json!({ "action": "update", "code": code, "device_id": self.code,
                                            "position": position, "paused": paused });
         if let Some(s) = state { body["state"] = Value::String(s); }
-        self.post("/api/watch", body).map(|_| ()).map_err(watch_error)
+        self.post("/api/watch", body).await.map(|_| ()).map_err(watch_error)
     }
 
-    pub fn watch_end(&self, code: String) {
-        let _ = self.post("/api/watch", serde_json::json!({ "action": "end", "code": code, "device_id": self.code }));
+    pub async fn watch_end(&self, code: String) {
+        let _ = self.post("/api/watch", serde_json::json!({ "action": "end", "code": code, "device_id": self.code })).await;
     }
 }
 

@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-#[derive(uniffi::Record, Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct WatchProgress {
     /// "movie:123", "episode:456" or "live:789".
     pub key: String,
@@ -23,7 +24,8 @@ pub struct WatchProgress {
     pub updated_at: i64,
 }
 
-#[derive(uniffi::Record, Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct Reminder {
     pub stream_id: String,
     pub channel_name: String,
@@ -62,18 +64,18 @@ pub(crate) fn finished(p: &WatchProgress) -> bool {
     p.duration_ms > 0 && p.position_ms * 100 >= p.duration_ms * 95
 }
 
-#[derive(uniffi::Object)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Object))]
 pub struct UserStore {
     path: String,
     data: RwLock<Data>,
 }
 
-#[uniffi::export]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 impl UserStore {
     /// Opens (or starts) the store at `path`. A missing or corrupt file starts empty.
-    #[uniffi::constructor]
+    #[cfg_attr(not(target_arch = "wasm32"), uniffi::constructor)]
     pub fn new(path: String) -> Arc<Self> {
-        let data = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let data = crate::fsx::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Arc::new(Self { path, data: RwLock::new(data) })
     }
 
@@ -221,8 +223,8 @@ impl UserStore {
         // ponytail: whole-file rewrite on every change; the file is a few KB.
         if let Ok(bytes) = serde_json::to_vec(&*self.data.read().unwrap()) {
             let tmp = format!("{}.tmp", self.path);
-            if std::fs::write(&tmp, bytes).is_ok() {
-                let _ = std::fs::rename(&tmp, &self.path);
+            if crate::fsx::write(&tmp, bytes).is_ok() {
+                let _ = crate::fsx::rename(&tmp, &self.path);
             }
         }
     }
@@ -245,7 +247,7 @@ mod tests {
         let reopened = UserStore::new(path.clone());
         assert_eq!(reopened.favorites(ContentKind::Live), vec!["7".to_string()]);
         assert!(!reopened.toggle_favorite(ContentKind::Live, "7".into()));
-        let _ = std::fs::remove_file(path);
+        let _ = crate::fsx::remove_file(path);
     }
 
     #[test]

@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ZIPTV Pro</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Transparent page: the TV's video plane (AVPlay) is under it and shows through the hole the player clears. -->
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}#compose{position:fixed;left:0;top:0;width:100%;height:100%;z-index:1}</style>
+<script src="$WEBAPIS/webapis/webapis.js"></script>
+</head>
+<body>
+<object id="av-player" type="application/avplayer" style="position:fixed;left:0;top:0;width:100%;height:100%;z-index:0"></object>
+<div id="compose"></div>
+<script src="player.js"></script>
+<script src="net.js"></script>
+<script src="host.js"></script>
+</body>
+</html>

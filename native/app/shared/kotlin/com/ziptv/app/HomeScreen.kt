@@ -73,6 +73,7 @@ import com.ziptv.core.Movie
 import com.ziptv.core.Series
 import com.ziptv.core.WatchProgress
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 private data class HomeData(
@@ -86,7 +87,15 @@ private data class HomeData(
     val topMovies: List<Movie> = emptyList(),
     val topSeries: List<Series> = emptyList(),
     val lists: List<Pair<String, List<Movie>>> = emptyList(),
+    /** Continue watching is in: the rest may follow. */
+    val started: Boolean = false,
+    /** Every row has been looked up (an empty page is really empty). */
+    val loaded: Boolean = false,
 )
+
+/** Home as last shown, so coming back to the tab doesn't build it up again. */
+private var lastHome: Triple<Any, Any, HomeData>? = null
+private fun lastHome(lib: Any, user: Any) = lastHome?.takeIf { it.first === lib && it.second === user }?.third ?: HomeData()
 
 /** v9 home: pick up where you left off, recent + favorite channels, recently added. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class) // BringIntoViewSpec
@@ -94,33 +103,45 @@ private data class HomeData(
 fun HomeScreen(model: AppModel) {
     val lib = model.library ?: return
     val user = model.user ?: return
-    val d by produceState(HomeData(), lib, user, model.catalogVersion, model.userVersion) {
+    val d by produceState(lastHome(lib, user), lib, user, model.catalogVersion, model.userVersion) {
+        value = lastHome(lib, user)
+        val first = !value.loaded
         val listIds = model.movieLists()
-        val builtIn = model.active?.noProvider == true
-        value = withContext(Dispatchers.IO) {
-            if (builtIn) return@withContext HomeData(
-                cont = model.withNextEpisodes(user.continueWatching()),
-                topMovies = runCatching { Extras.movies(lib) }.getOrDefault(emptyList()).take(30),
-                topSeries = runCatching { Extras.series(lib) }.getOrDefault(emptyList()).take(30),
-            )
-            HomeData(
-                cont = model.withNextEpisodes(user.continueWatching()),
-                recent = lib.channelsByIds(user.recent()),
-                favChannels = lib.channelsByIds(user.favorites(ContentKind.LIVE)),
-                newMovies = if (model.isHiddenTab(Tab.Movies)) emptyList() else lib.recentlyAddedMovies(30u),
-                newSeries = if (model.isHiddenTab(Tab.Series)) emptyList() else lib.recentlyAddedSeries(30u),
-                // Movies/Series have no categories any more, so favorites ("My list") live here.
-                favMovies = lib.moviesByIds(user.favorites(ContentKind.MOVIE)),
-                favSeries = lib.seriesByIds(user.favorites(ContentKind.SERIES)),
-                // ponytail: provider ratings, 10.0 is usually a placeholder so it's cut; TMDB-backed ranking if this proves noisy.
-                topMovies = if (model.isHiddenTab(Tab.Movies)) emptyList() else lib.movies(null).filter { it.rating in 7f..9.7f }
-                    .sortedWith(compareByDescending<Movie> { it.rating }.thenByDescending { it.added }).take(30),
-                lists = listIds.map { (name, ids) -> name to lib.moviesByIds(ids).associateBy { it.streamId }.let { by -> ids.mapNotNull { by[it] } } }
-                    .filter { it.second.isNotEmpty() },
-                topSeries = if (model.isHiddenTab(Tab.Series)) emptyList() else lib.series(null).filter { it.rating in 7f..9.7f }
-                    .sortedWith(compareByDescending<Series> { it.rating }.thenByDescending { it.added }).take(30),
-            )
+        // Each row shows as soon as it's read, in the order of the page (keep it that of the list below), so nothing
+        // turns up above what's already there.
+        suspend fun show(row: suspend (HomeData) -> HomeData) {
+            value = withContext(Dispatchers.IO) { row(value) }
+            lastHome = Triple(lib, user, value)
         }
+        val movies = !model.isHiddenTab(Tab.Movies)
+        val series = !model.isHiddenTab(Tab.Series)
+        val builtIn = model.active?.noProvider == true
+        // Saved on this device, so it's there at once; the last channel (also on the hero) right after.
+        if (first) show { it.copy(cont = model.unfinished(user.continueWatching()), started = true) }
+        if (first && !builtIn) show { it.copy(recent = lib.channelsByIds(user.recent())) }
+        // Today's games come from the internet and go above the rest: a moment for them, not more.
+        if (first && model.sports.on && !builtIn) kotlinx.coroutines.withTimeoutOrNull(1_500) {
+            androidx.compose.runtime.snapshotFlow { model.sports.games.isNotEmpty() }.first { it }
+        }
+        if (builtIn) {
+            show { it.copy(topMovies = runCatching { Extras.movies(lib) }.getOrDefault(emptyList()).take(30)) }
+            show { it.copy(topSeries = runCatching { Extras.series(lib) }.getOrDefault(emptyList()).take(30)) }
+        } else {
+            show { it.copy(lists = listIds.map { (name, ids) -> name to lib.moviesByIds(ids).associateBy { m -> m.streamId }.let { by -> ids.mapNotNull { id -> by[id] } } }
+                .filter { l -> l.second.isNotEmpty() }) }
+            show { it.copy(recent = lib.channelsByIds(user.recent()), favChannels = lib.channelsByIds(user.favorites(ContentKind.LIVE))) }
+            // Movies/Series have no categories any more, so favorites ("My list") live here.
+            show { it.copy(favMovies = lib.moviesByIds(user.favorites(ContentKind.MOVIE)), favSeries = lib.seriesByIds(user.favorites(ContentKind.SERIES))) }
+            show { it.copy(newMovies = if (movies) lib.recentlyAddedMovies(30u) else emptyList()) }
+            show { it.copy(newSeries = if (series) lib.recentlyAddedSeries(30u) else emptyList()) }
+            // ponytail: provider ratings, 10.0 is usually a placeholder so it's cut; TMDB-backed ranking if this proves noisy.
+            show { it.copy(topMovies = if (!movies) emptyList() else lib.movies(null).filter { m -> m.rating in 7f..9.7f }
+                .sortedWith(compareByDescending<Movie> { m -> m.rating }.thenByDescending { m -> m.added }).take(30)) }
+            show { it.copy(topSeries = if (!series) emptyList() else lib.series(null).filter { s -> s.rating in 7f..9.7f }
+                .sortedWith(compareByDescending<Series> { s -> s.rating }.thenByDescending { s -> s.added }).take(30)) }
+        }
+        // A finished episode's next one is looked up online: the row doesn't wait for it.
+        show { it.copy(cont = model.withNextEpisodes(user.continueWatching()), loaded = true) }
         // The paired device's history (PC <-> phone hand-off) arrives later; never blocks the page.
         // Paired: one Continue Watching for both devices; the same title keeps whichever was watched last.
         // Re-checked every minute while Home is open, so the other device's viewing shows up.
@@ -144,8 +165,8 @@ fun HomeScreen(model: AppModel) {
         return
     }
     val sports = model.sports
-    androidx.compose.runtime.LaunchedEffect(lib, sports.on, model.catalogVersion) { while (sports.on) { runCatching { sports.refresh() }; kotlinx.coroutines.delay(45_000) } }
-    val gameDay = sports.on && sports.games.isNotEmpty()
+    androidx.compose.runtime.LaunchedEffect(lib, sports.on, model.catalogVersion, d.started) { while (sports.on && d.started) { runCatching { sports.refresh() }; kotlinx.coroutines.delay(45_000) } }
+    val gameDay = d.started && sports.on && sports.games.isNotEmpty()
     var allGames by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (allGames && gameDay) {
         model.platform.BackHandler(enabled = !model.fullscreen) { allGames = false }
@@ -155,7 +176,7 @@ fun HomeScreen(model: AppModel) {
     val recordings = androidx.compose.runtime.remember(model.recordingsVersion) { model.recorder.list().isNotEmpty() }
     val empty = d.cont.isEmpty() && d.recent.isEmpty() && d.favChannels.isEmpty() && d.newMovies.isEmpty() && d.newSeries.isEmpty() &&
         d.topMovies.isEmpty() && d.topSeries.isEmpty() && model.downloads.list.isEmpty() && !gameDay
-    if (empty) {
+    if (empty && d.loaded) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Start watching and your channels and shows will show up here", color = Z.textMuted)
         }
@@ -399,7 +420,7 @@ private fun VodSlide(model: AppModel, c: WatchProgress, backdrop: String?) {
                 Spacer(Modifier.height(18.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     HeroButton(Icons.Rounded.PlayArrow, if (c.positionMs == 0L) "Play" else "Resume", primary = true) { model.resume(c) }
-                    HeroButton(null, "Details", primary = false) { openDetails(model, c) }
+                    HeroButton(null, "Details", primary = false) { model.openDetails(c) }
                     val favKind = if (c.kind == ContentKind.MOVIE) ContentKind.MOVIE else ContentKind.SERIES
                     val favId = if (c.kind == ContentKind.MOVIE) c.streamId else c.seriesId
                     if (favId != null) {
@@ -411,16 +432,6 @@ private fun VodSlide(model: AppModel, c: WatchProgress, backdrop: String?) {
                 }
             }
         }
-    }
-}
-
-/** Details page for a continue-watching entry (movie detail or the series' episodes). */
-private fun openDetails(model: AppModel, p: WatchProgress) {
-    val lib = model.library ?: return
-    if (p.kind == ContentKind.MOVIE) {
-        lib.moviesByIds(listOf(p.streamId)).firstOrNull()?.let { model.openMovie = it; model.tab = Tab.Movies }
-    } else {
-        p.seriesId?.let { id -> lib.seriesByIds(listOf(id)).firstOrNull()?.let { model.openSeries = it; model.tab = Tab.Series } }
     }
 }
 

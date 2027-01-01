@@ -15,15 +15,13 @@ object Fillers {
     private val cache = ConcurrentHashMap<String, Show?>()
 
     /** Null: not on the site, or no filler episodes. */
-    fun of(show: String): Show? {
+    suspend fun of(show: String): Show? {
         val slug = slug(show)
         if (slug.isEmpty()) return null
         if (cache.containsKey(slug)) return cache[slug]
         val html = runCatching {
-            URL("https://www.animefillerlist.com/shows/$slug").openConnection()
-                .apply { connectTimeout = 8_000; readTimeout = 10_000; setRequestProperty("User-Agent", "Mozilla/5.0") }
-                .getInputStream().bufferedReader().use { it.readText() }
-        }.getOrElse { if (it is java.io.FileNotFoundException) "" else return null } // 404 = not listed (cached); offline: next time
+            httpText("https://www.animefillerlist.com/shows/$slug", mapOf("User-Agent" to "Mozilla/5.0"), connectMs = 8_000, readMs = 10_000)
+        }.getOrElse { if (it is HttpStatusException && it.code == 404) "" else return null } // 404 = not listed (cached); offline: next time
         return parse(html).takeIf { it.fillers.isNotEmpty() }.also { cache[slug] = it }
     }
 

@@ -64,6 +64,8 @@ interface VideoPlayer {
     var deinterlace: Boolean
     /** Upscaler: sharpen filter (+ high-quality scaling on PC). Applies on the next play(). */
     var upscale: Boolean
+    /** [deinterlace] and [upscale] work here (not on a Samsung TV: its own player processes the picture). */
+    val filters: Boolean get() = true
     /** This device can run [anime4k] (PC; Android 13+). */
     val anime4kSupported: Boolean get() = false
     /** v9's Anime4K line-art shader ([ANIME4K_SKSL]) over the picture. Applies at once. */
@@ -166,6 +168,8 @@ interface Platform {
     val deviceName: String get() = "ZIPTV Pro"
     /** TV: a button pressed on the phone remote, as if on the TV's own. */
     fun pressKey(k: RemoteKey) {}
+    /** Can record channels to this device. */
+    val canRecord: Boolean get() = true
     /** Private folder for downloads (phones); null = no downloads here. */
     val downloadsDir: String? get() = null
     /** The connection costs data (mobile). null = offline. */

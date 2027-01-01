@@ -203,7 +203,7 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
         if (goLive) ControlIcon(Icons.Rounded.Sensors, if (item.live) "Go to live" else "Back to live", size) { model.goLive(); onInteract() }
         if (roomy) {
             ControlIcon(Icons.Rounded.AspectRatio, "Picture size: ${model.player.pictureSize.name}", size) { model.nextPictureSize(); onInteract() }
-            ControlIcon(Icons.Rounded.HighQuality, upscaleLabel, size, selected = pop == Pop.Upscale || upscaleOn || anime4kOn,
+            if (model.player.filters) ControlIcon(Icons.Rounded.HighQuality, upscaleLabel, size, selected = pop == Pop.Upscale || upscaleOn || anime4kOn,
                 modifier = at(Pop.Upscale)) { open(Pop.Upscale) }
             if (canCast) ControlIcon(Icons.Rounded.Cast, "Cast to TV", size, selected = pop == Pop.Cast, modifier = at(Pop.Cast)) { open(Pop.Cast) }
             ControlIcon(Icons.Rounded.Info, "Stream info", size, selected = pop == Pop.Info, modifier = at(Pop.Info)) { open(Pop.Info) }
@@ -232,7 +232,7 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
                 MenuItem(Icons.Rounded.Subtitles, "Subtitles") { pop = Pop.Subs }
                 MenuItem(Icons.Rounded.Translate, "Audio track") { pop = Pop.Audio }
             }
-            if (item.live) {
+            if (item.live && model.platform.canRecord) {
                 val recording = model.liveRecordings.let { model.recordingOf(item.streamId) } != null
                 if (recording) MenuItem(Icons.Rounded.Stop, "Stop recording", tint = Z.live) { model.stopRecording(item.streamId); pop = Pop.None }
                 else MenuItem(Icons.Rounded.FiberManualRecord, "Record this channel") { model.recordNow(); pop = Pop.None }
@@ -241,11 +241,11 @@ fun BoxScope.PlayerChrome(model: AppModel, item: Playable, inFullscreen: Boolean
                 MenuItem(Icons.Rounded.Groups, "Watch together") { model.watch.host(); pop = Pop.None }
             }
             if (!roomy && canCast) MenuItem(Icons.Rounded.Cast, "Cast to TV") { pop = Pop.Cast }
-            MenuItem(Icons.Rounded.Bolt, if (model.player.deinterlace) "Deinterlace (60fps) · On" else "Deinterlace (60fps)") {
+            if (model.player.filters) MenuItem(Icons.Rounded.Bolt, if (model.player.deinterlace) "Deinterlace (60fps) · On" else "Deinterlace (60fps)") {
                 model.toggleDeinterlace(); pop = Pop.None
             }
             if (!roomy) {
-                MenuItem(Icons.Rounded.HighQuality, upscaleLabel, trailingLabel = "›") { pop = Pop.Upscale }
+                if (model.player.filters) MenuItem(Icons.Rounded.HighQuality, upscaleLabel, trailingLabel = "›") { pop = Pop.Upscale }
                 MenuItem(Icons.Rounded.AspectRatio, "Picture size · ${model.player.pictureSize.name}") { model.nextPictureSize(); pop = Pop.None }
                 MenuItem(Icons.Rounded.Info, "Stream info") { pop = Pop.Info }
                 MenuItem(Icons.Rounded.PictureInPictureAlt, "Picture in picture") { pip() }

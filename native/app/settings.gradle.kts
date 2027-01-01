@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "ziptv"
 // Both apps compile the same UI + core bindings from shared/kotlin (see each build file).
-include(":androidApp", ":desktopApp")
+include(":androidApp", ":desktopApp", ":tizenApp")

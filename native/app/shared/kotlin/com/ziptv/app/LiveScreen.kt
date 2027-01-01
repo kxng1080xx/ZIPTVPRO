@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.clickable
@@ -71,6 +72,11 @@ import com.ziptv.core.ContentKind
 import com.ziptv.core.Programme
 import com.ziptv.core.Reminder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.key
+import androidx.compose.foundation.layout.BoxWithConstraints
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -79,7 +85,7 @@ import java.util.Date
 import java.util.Locale
 
 /** Channels for a category entry (specials included), hidden categories removed. */
-fun loadChannels(model: AppModel, categoryId: String): List<Channel> {
+suspend fun loadChannels(model: AppModel, categoryId: String): List<Channel> {
     val lib = model.library ?: return emptyList()
     val user = model.user ?: return emptyList()
     return when (categoryId) {
@@ -103,10 +109,12 @@ fun LiveScreen(model: AppModel) {
     val wide = LocalWide.current
     var categoryId by model::liveCategory // shared with the full guide
     val categories = rememberCategories(model, ContentKind.LIVE)
-    val channels by produceState(emptyList<Channel>(), model.library, model.catalogVersion, categoryId,
+    val loaded by produceState<Pair<String, List<Channel>>?>(null, model.library, model.catalogVersion, categoryId,
         if (categoryId.startsWith('\u0000')) model.userVersion else 0) {
-        value = withContext(Dispatchers.IO) { loadChannels(model, categoryId) }
+        value = withContext(Dispatchers.IO) { categoryId to loadChannels(model, categoryId) }
     }
+    val loading = loaded?.first != categoryId // never another category's channels under this one's name
+    val channels = loaded?.second?.takeUnless { loading }.orEmpty()
     var selected by remember { mutableStateOf<Channel?>(null) }
 
     fun choose(ch: Channel) {
@@ -122,19 +130,19 @@ fun LiveScreen(model: AppModel) {
         Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             // One panel like phones: categories, then that category's channels with a back arrow.
             val playingId = model.nowPlaying?.takeIf { it.live }?.streamId
-            LivePanel(model, categories, categoryId, channels, selected ?: channels.firstOrNull { it.streamId == playingId },
+            LivePanel(model, categories, categoryId, channels, loading, selected ?: channels.firstOrNull { it.streamId == playingId },
                 showChannels, { showChannels = it }, { categoryId = it }, ::choose,
                 Modifier.weight(1f).widthIn(min = 320.dp, max = 520.dp).fillMaxHeight().clip(RoundedCornerShape(16.dp)).background(Z.surface.copy(alpha = 0.5f)))
             // Started elsewhere (Home, mini player)? Show the playing channel's info anyway.
             val shown = selected ?: model.nowPlaying?.takeIf { it.live }?.let { p -> model.zapList.firstOrNull { it.streamId == p.streamId } }
-            PreviewPane(model, shown, Modifier.weight(1.6f).fillMaxHeight())
+            PreviewPane(model, shown, Modifier.weight(1.25f).fillMaxHeight()) // wider, and the video leaves no room for the show on now
         }
     } else {
         // Phones: the page's player plus one panel (categories, then that category's channels):
         // below the player in portrait, beside it in landscape.
         val playingId = model.nowPlaying?.takeIf { it.live }?.streamId
         val panel = @Composable { m: Modifier ->
-            LivePanel(model, categories, categoryId, channels, selected ?: channels.firstOrNull { it.streamId == playingId },
+            LivePanel(model, categories, categoryId, channels, loading, selected ?: channels.firstOrNull { it.streamId == playingId },
                 showChannels, { showChannels = it }, { categoryId = it }, ::choose, m)
         }
         // Landscape: same order as desktop (rail, channels, player); video on the right edge with its schedule under it.
@@ -153,7 +161,7 @@ fun LiveScreen(model: AppModel) {
 @Composable
 private fun ChannelList(model: AppModel, channels: List<Channel>, selected: Channel?, modifier: Modifier, onChoose: (Channel) -> Unit) {
     if (channels.isEmpty()) {
-        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Text("No channels here", color = Z.textMuted) }
+        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Text("No channels found", color = Z.textMuted) }
         return
     }
     LazyColumn(modifier, contentPadding = PaddingValues(vertical = 4.dp, horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -222,7 +230,7 @@ fun ChannelLogo(url: String?, modifier: Modifier, alt: String? = null) {
 
 @Composable
 private fun LivePanel(
-    model: AppModel, categories: List<CatEntry>, categoryId: String, channels: List<Channel>, current: Channel?,
+    model: AppModel, categories: List<CatEntry>, categoryId: String, channels: List<Channel>, loading: Boolean, current: Channel?,
     showChannels: Boolean, setShowChannels: (Boolean) -> Unit, pick: (String) -> Unit, choose: (Channel) -> Unit, modifier: Modifier,
 ) {
     androidx.compose.animation.AnimatedContent(showChannels, modifier, transitionSpec = {
@@ -246,11 +254,12 @@ private fun LivePanel(
                 }
                 val q = fold(query.trim())
                 val shown = remember(channels, q) { if (q.isEmpty()) channels else channels.filter { fold(it.name).contains(q) } }
-                if (shown.isEmpty()) Text("No channels match", Modifier.padding(20.dp), color = Z.textMuted)
                 // The remote lands on the channels, once they've loaded, not on the back arrow above them.
                 val list = remember { androidx.compose.ui.focus.FocusRequester() }
                 if (model.platform.device == DeviceClass.Tv) LaunchedEffect(channels.isNotEmpty()) { if (channels.isNotEmpty()) runCatching { list.requestFocus() } }
-                ChannelList(model, shown, current, Modifier.weight(1f).padding(horizontal = 6.dp).focusRequester(list).focusGroup(), choose)
+                if (loading) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(28.dp), color = Z.focus, strokeWidth = 3.dp)
+                } else ChannelList(model, shown, current, Modifier.weight(1f).padding(horizontal = 6.dp).focusRequester(list).focusGroup(), choose)
             } else {
                 Text("Categories", Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp),
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -326,14 +335,21 @@ private fun PreviewPane(model: AppModel, channel: Channel?, modifier: Modifier) 
         }
         if (channel == null) return@Column
         val short = LocalShort.current // landscape phone: every dp under the video counts
-        Row(Modifier.padding(start = if (short) 12.dp else 18.dp, end = 4.dp, top = if (short) 2.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = if (short) 12.dp else 18.dp, end = 4.dp, top = if (short) 2.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(channel.name, Modifier.weight(1f), style = if (short) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val fav = model.userVersion.let { model.isFavorite(ContentKind.LIVE, channel.streamId) }
             IconAction(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (fav) "Remove favorite" else "Add favorite",
                 if (fav) Z.gold else Z.textMuted) { model.toggleFavorite(ContentKind.LIVE, channel.streamId) }
         }
-        GuideList(model, channel, guide, Modifier.verticalScroll(rememberScrollState()).padding(horizontal = if (short) 6.dp else 10.dp, vertical = if (short) 2.dp else 8.dp))
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val tight = maxHeight < 200.dp
+            val scroll = key(channel.streamId) { rememberScrollState() }
+            val scope = rememberCoroutineScope()
+            // Left with the D-pad: back to the show on now, not wherever it was scrolled to.
+            GuideList(model, channel, guide, Modifier.onFocusChanged { if (!it.hasFocus) scope.launch { scroll.scrollTo(0) } }.verticalScroll(scroll)
+                .padding(horizontal = if (short) 6.dp else 10.dp, vertical = if (short) 2.dp else if (tight) 4.dp else 8.dp), tight)
+        }
     }
 }
 
@@ -345,7 +361,7 @@ private fun PreviewPane(model: AppModel, channel: Channel?, modifier: Modifier) 
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun GuideList(model: AppModel, channel: Channel, guide: List<Programme>, modifier: Modifier) {
+fun GuideList(model: AppModel, channel: Channel, guide: List<Programme>, modifier: Modifier, tight: Boolean = false) {
     val nowSec = System.currentTimeMillis() / 1000
     val archiveFrom = nowSec - channel.archiveDays.toLong() * 86_400
     // Start at the show on now (plus one earlier show on catch-up channels); a whole
@@ -376,16 +392,16 @@ fun GuideList(model: AppModel, channel: Channel, guide: List<Programme>, modifie
                 }
             }
             val click = Modifier.focusRing(RoundedCornerShape(12.dp), lift = 1.01f).clip(RoundedCornerShape(12.dp))
-                .combinedClickable(onLongClick = { if (!past) model.recordProgramme(channel, p.title, p.start, p.end) }, onClick = onClick)
-            if (isNow) NowCard(p, nowSec, click) else TimelineRow(p, past, reminded, click)
+                .combinedClickable(onLongClick = { if (!past && model.platform.canRecord) model.recordProgramme(channel, p.title, p.start, p.end) }, onClick = onClick)
+            if (isNow) NowCard(p, nowSec, tight, click) else TimelineRow(p, past, reminded, click)
         }
     }
 }
 
 @Composable
-private fun NowCard(p: Programme, nowSec: Long, modifier: Modifier) {
+private fun NowCard(p: Programme, nowSec: Long, tight: Boolean, modifier: Modifier) {
     val frac = ((nowSec - p.start).toFloat() / (p.end - p.start).coerceAtLeast(1)).coerceIn(0f, 1f)
-    Column(modifier.fillMaxWidth().background(Z.activeTint).padding(14.dp)) {
+    Column(modifier.fillMaxWidth().background(Z.activeTint).padding(horizontal = 14.dp, vertical = if (tight) 8.dp else 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("NOW", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Z.accentGradient).padding(horizontal = 8.dp, vertical = 2.dp))
@@ -394,13 +410,13 @@ private fun NowCard(p: Programme, nowSec: Long, modifier: Modifier) {
             Spacer(Modifier.weight(1f))
             Text("${((p.end - nowSec) / 60).coerceAtLeast(1)} min left", color = Z.textMuted, style = MaterialTheme.typography.labelMedium)
         }
-        Spacer(Modifier.height(8.dp))
-        Text(p.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(if (tight) 2.dp else 8.dp))
+        Text(p.title, style = if (tight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = if (tight) 1 else 2, overflow = TextOverflow.Ellipsis)
         if (p.description.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Text(p.description, color = Z.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(if (tight) 0.dp else 4.dp))
+            Text(p.description, color = Z.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = if (tight) 1 else 3, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(if (tight) 6.dp else 10.dp))
         Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Z.surfaceHigh)) {
             Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(Z.accentGradient))
         }

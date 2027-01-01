@@ -17,14 +17,11 @@ object OnlineSubs {
     private const val API = "https://opensubtitles-v3.strem.io/subtitles"
     private val cache = ConcurrentHashMap<String, List<OnlineSub>>()
 
-    /** Blocking (call on IO). Empty when nothing was found or the site didn't answer. */
-    fun find(imdb: String, season: Int?, episode: Int?): List<OnlineSub> {
+    /** Empty when nothing was found or the site didn't answer. */
+    suspend fun find(imdb: String, season: Int?, episode: Int?): List<OnlineSub> {
         val path = if (season != null && episode != null) "series/$imdb:$season:$episode" else "movie/$imdb"
         cache[path]?.let { return it }
-        val text = runCatching {
-            URL("$API/$path.json").openConnection().apply { connectTimeout = 8_000; readTimeout = 10_000 }
-                .getInputStream().bufferedReader().use { it.readText() }
-        }.getOrNull() ?: return emptyList()
+        val text = runCatching { httpText("$API/$path.json", connectMs = 8_000, readMs = 10_000) }.getOrNull() ?: return emptyList()
         val arr = runCatching { JSONObject(text).optJSONArray("subtitles") }.getOrNull() ?: return emptyList()
         val found = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -37,12 +34,11 @@ object OnlineSubs {
     }
 
     /**
-     * Blocking (call on IO): saves the subtitle at [url] to the temp folder and returns its file URI for the player.
+     * Saves the subtitle at [url] to the temp folder and returns its file URI for the player.
      * Throws unless it reads as SRT/VTT (an error page isn't one). One file per subtitle: picking it again overwrites it.
      */
-    fun download(url: String): String {
-        val text = URL(url).openConnection().apply { connectTimeout = 8_000; readTimeout = 15_000 }
-            .getInputStream().use { it.readBytes() }.toString(Charsets.UTF_8)
+    suspend fun download(url: String): String {
+        val text = httpText(url, connectMs = 8_000, readMs = 15_000)
         require("-->" in text) { "not a subtitle file: ${text.take(60)}" }
         val f = java.io.File(System.getProperty("java.io.tmpdir"), "ziptv-sub-${url.hashCode().toUInt()}.srt")
         f.writeText(text)

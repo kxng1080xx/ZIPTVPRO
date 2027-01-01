@@ -84,11 +84,11 @@ sealed interface Screen {
 
 private const val MAX_RETRIES = 4
 private const val LOAD_TIMEOUT_MS = 20_000L // loading this long with no picture counts as a failed attempt
-private const val VOD_TIMEOUT_MS = 12_000L  // movies/episodes have a backup (the built-in sources), so give up on a link sooner
 /** How long the filler card offers the next story episode. */
 const val FILLER_OFFER_SECS = 15
 private const val HARD_TIMEOUT_MS = 30_000L // 4K / HDR: big files on slow hosts take a while to start
-private const val INITIAL_LINEUP_MS = 3_000L // brief window for top-rung discovery when Play is pressed outside Details
+private const val INITIAL_LINEUP_MS = 12_000L // how long a lower quality waits for the best one to be found
+private const val MAX_FILL_MS = 60_000L // a buffer that keeps filling gets this long
 private const val LINEUP_TTL_MS = 20 * 60_000L
 private const val THROTTLE_COOLDOWN_MS = 75_000L
 private const val UPGRADE_STABLE_MS = 45_000L
@@ -98,6 +98,8 @@ internal class PlaybackTimeout(private val seekable: Boolean, startedAt: Long) {
     var lastProgress = startedAt
         private set
     private var lastPosition = -1L
+    private var clockAt = startedAt
+    private var loaded = 0
     private var seekedAt = Long.MIN_VALUE / 2
 
     /** Within [LOAD_TIMEOUT_MS] of a seek: buffering is the seek's, not a slow or dead link. */
@@ -107,10 +109,12 @@ internal class PlaybackTimeout(private val seekable: Boolean, startedAt: Long) {
         // ponytail: a seek is read as the clock jumping (back, or 5 s+ ahead in one 500 ms tick), so every seekTo caller counts.
         if (seekable && lastPosition >= 0 && (position < lastPosition - 1_500 || position > lastPosition + 5_000)) {
             seekedAt = now
-            lastProgress = now
+            lastProgress = now; clockAt = now; loaded = 0
         }
+        // Still filling up: slow, not dead. Only a new high counts, and not for ever.
+        if (state is PlayerState.Buffering && state.percent > loaded && now - clockAt < MAX_FILL_MS) { loaded = state.percent; lastProgress = now }
         if (state == PlayerState.Paused || (state == PlayerState.Playing && (!seekable || position != lastPosition))) {
-            lastProgress = now
+            lastProgress = now; clockAt = now; loaded = 0
         }
         lastPosition = position
         return (state == PlayerState.Playing || state is PlayerState.Buffering || state == PlayerState.Idle) &&
@@ -183,7 +187,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     /** Phone: the TV this phone is driving. */
     val remote = RemoteControl(File(platform.dataDir), platform.deviceName, scope, ::onTvNow) { error = it }
     /** TV: lets phones drive this app. */
-    val remoteHost = if (platform.device == DeviceClass.Tv)
+    val remoteHost = if (platform.device == DeviceClass.Tv && platform.updatePlatform != "tizen") // a Tizen app can't listen on the LAN
         RemoteHost(File(platform.dataDir), platform.deviceName, scope, { remoteStatus() }, { remoteCommand(it) }) else null
 
     var playlists by mutableStateOf(store.load()); private set
@@ -370,7 +374,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     }
 
     /** The episode [delta] away from [item] (1 = next, -1 = previous); a movie's next is the queue's next. */
-    private fun nextEpisode(item: Playable, delta: Int = 1): Playable? {
+    private suspend fun nextEpisode(item: Playable, delta: Int = 1): Playable? {
         val lib = library ?: return null
         if (item.kind == PlayKind.Movie) return queue.firstOrNull()?.takeIf { delta > 0 }?.let { moviePlayable(lib, it) }
         val sid = item.seriesId ?: return null
@@ -380,7 +384,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     }
 
     /** The first episode after [item] whose key isn't in [have]; null = none left. Blocking, throws when the list doesn't load. */
-    fun episodeAfter(item: Playable, have: Set<String>): Playable? {
+    suspend fun episodeAfter(item: Playable, have: Set<String>): Playable? {
         val lib = library ?: error("no playlist")
         val show = item.title.substringBefore(" · ")
         val eps = episodes(lib, item.seriesId ?: return null, show, item.source?.year)
@@ -390,7 +394,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     }
 
     /** A series' episodes, labelled as on IMDb/TMDB: the provider's (relabelled, gaps filled from Cinemeta), or Cinemeta's for an extra series. */
-    fun episodes(lib: Provider, seriesId: String, name: String, year: String?): List<com.ziptv.core.Episode> {
+    suspend fun episodes(lib: Provider, seriesId: String, name: String, year: String?): List<com.ziptv.core.Episode> {
         if (Extras.isExt(seriesId)) return Extras.episodes(seriesId)
         // Provider down or blocking this network: IMDb's episodes still list, and play through the built-in sources.
         val own = runCatching { lib.episodes(seriesId) }
@@ -445,7 +449,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     /** The first non-filler episode after [item], when [item] is filler. Numbers as on animefillerlist.com: place in the
      *  episode list (specials left out), lined up by title where IMDb's list drifts ([Fillers.number]). */
-    private fun nextCanon(item: Playable): Playable? {
+    private suspend fun nextCanon(item: Playable): Playable? {
         val lib = library ?: return null
         val sid = item.seriesId ?: return null
         val show = item.title.substringBefore(" \u00b7 ")
@@ -525,21 +529,14 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
      * The debug log to this device's cloud record (/connect downloads it), the last crash on top.
      * Tried again next check-in if it fails. The server keeps the last 300 KB, so the log is cut to leave room.
      */
-    private fun uploadLog() {
+    private suspend fun uploadLog() {
         DebugLog.changed = false
         val crash = CrashLog.read()?.let { "--- Last crash ---\n$it\n--- Log ---\n" }.orEmpty()
         val body = org.json.JSONObject().put("action", "log").put("device_id", cloud.deviceCode())
             .put("log", "ZIPTV Pro ${platform.appVersion} · ${platform.updatePlatform} · ${platform.caps.label()}\n" +
                 platform.deviceInfo.let { if (it.isEmpty()) "" else "$it\n" } + crash +
                 DebugLog.read().takeLast(230_000))
-        val ok = runCatching {
-            (java.net.URL("https://ziptvpro.pages.dev/api/device").openConnection() as java.net.HttpURLConnection).run {
-                requestMethod = "POST"; doOutput = true; connectTimeout = 10_000; readTimeout = 20_000
-                setRequestProperty("Content-Type", "application/json")
-                outputStream.use { it.write(body.toString().toByteArray()) }
-                (responseCode in 200..299).also { disconnect() }
-            }
-        }.getOrDefault(false)
+        val ok = httpPost("https://ziptvpro.pages.dev/api/device", body.toString())
         if (ok) CrashLog.markSent() else DebugLog.changed = true
     }
 
@@ -825,10 +822,25 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     /** Catch-up -> back to the live channel; live -> reconnect at the live edge (v9 "Go Live"). */
     fun goLive() {
         val cur = nowPlaying ?: return
-        val ch = zapList.firstOrNull { it.streamId == cur.streamId }
-            ?: library?.channelsByIds(listOf(cur.streamId))?.firstOrNull() ?: return
-        nowPlaying = null // force a fresh connection
-        playChannel(ch, zapList.ifEmpty { listOf(ch) }, fullscreen)
+        scope.launch {
+            val ch = zapList.firstOrNull { it.streamId == cur.streamId } ?: channel(cur.streamId) ?: return@launch
+            if (nowPlaying !== cur) return@launch
+            nowPlaying = null // force a fresh connection
+            playChannel(ch, zapList.ifEmpty { listOf(ch) }, fullscreen)
+        }
+    }
+
+    internal suspend fun channel(id: String): Channel? = library?.let { lib -> withContext(Dispatchers.IO) { lib.channelsByIds(listOf(id)).firstOrNull() } }
+
+    fun playReminder(r: Reminder) { scope.launch { channel(r.streamId)?.let { playChannel(it, listOf(it), full = true) } } }
+
+    /** Details page for a continue-watching entry (movie detail or the series' episodes). */
+    fun openDetails(p: WatchProgress) {
+        val lib = library ?: return
+        scope.launch {
+            if (p.kind == ContentKind.MOVIE) withContext(Dispatchers.IO) { lib.moviesByIds(listOf(p.streamId)).firstOrNull() }?.let { openMovie = it; tab = Tab.Movies }
+            else p.seriesId?.let { id -> withContext(Dispatchers.IO) { lib.seriesByIds(listOf(id)).firstOrNull() } }?.let { openSeries = it; tab = Tab.Series }
+        }
     }
 
     /** Next/previous channel in the list playback started from. */
@@ -880,13 +892,14 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         fullscreen = full
         retry = 0; playError = null; link = null; finding = null; sourceOptions = null
         autoQuality = true; switching = false; lastLeftMs = Long.MAX_VALUE
-        deadUrls.clear(); throttledUntil.clear(); incompatibleUpgradeUrls.clear()
+        stalledUrls.clear(); deadUrls.clear(); throttledUntil.clear(); incompatibleUpgradeUrls.clear()
         // ponytail: "anime" = started from the Anime tab (owner's rule); anime opened from Home/Search plays plain.
         playingAnime = tab == Tab.Anime
         applyPicture()
         loadSegments(item)
         checkFiller(item)
-        val session = if (item.source != null && item.file == null) prepareLineup(item) else null
+        // Played before: straight to that link, and no search unless it fails (see tryRememberedLink).
+        val session = if (item.source != null && item.file == null) prepareLineup(item, search = linkMemory.get(memoryKey(item)) == null) else null
         playbackLineup = session
         previousLineup?.let { releaseUnusedLineup(it) }
         if (session == null) startStream(item) // live, catch-up, local recording: open immediately
@@ -1109,6 +1122,8 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     private val lineups = ConcurrentHashMap<String, LineupSession>()
     /** The item whose links all failed and was searched once more (one re-search per play). */
     private var researchedFor: Playable? = null
+    /** Links too heavy for the connection during this play: not stepped "down" to again. */
+    private val stalledUrls = ConcurrentHashMap.newKeySet<String>()
 
     private val probeBudget = Semaphore(2)
     @Volatile private var playbackLineup: LineupSession? = null
@@ -1139,25 +1154,39 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     private val linkMemory = LinkMemory(platform.dataDir)
 
+    /** By id, not [lineupKey]: Continue watching knows less about a title (year, IMDb id) than its page does. */
+    private fun memoryKey(item: Playable) = item.progressKey?.let { "${active?.id.orEmpty()}:$it:$audioLanguage" } ?: lineupKey(item)
+
     /** One key per series (any episode), for picking the next episode from the same release. */
     private fun seriesKey(item: Playable): String? {
         val q = item.source?.takeIf { it.series && it.episode != null } ?: return null
-        return "${active?.id.orEmpty()}:${q.imdb ?: q.title.lowercase().trim()}:${q.year.orEmpty()}:${audioLanguage}"
+        return "${active?.id.orEmpty()}:${item.seriesId ?: q.imdb ?: q.title.lowercase().trim()}:${audioLanguage}"
     }
 
-    /** The link [item] last played on (< 24 h ago): tried first, so reopening starts at once. True = it plays. */
-    private suspend fun tryRememberedLink(item: Playable): Boolean {
-        val key = lineupKey(item)
+    /** The link [item] last played on: tried first, so reopening starts at once. True = it plays. */
+    private suspend fun tryRememberedLink(item: Playable, session: LineupSession): Boolean {
+        val key = memoryKey(item)
         val cached = linkMemory.get(key)?.takeIf { it.url !in deadUrls } ?: return false
         link = cached
         startStream(item)
-        val s = withTimeoutOrNull(if (isHardLink(cached)) HARD_TIMEOUT_MS else 15_000L) { player.state.first { it == PlayerState.Playing || it is PlayerState.Failed } }
+        suspend fun outcome(ms: Long) = withTimeoutOrNull(ms) { player.state.first { it == PlayerState.Playing || it is PlayerState.Failed } }
+        // Slow to start: search meanwhile, in case it's dead.
+        val s = outcome(4_000L) ?: run {
+            if (nowPlaying !== item) return false
+            startSearch(item, session)
+            outcome(if (isHardLink(cached)) HARD_TIMEOUT_MS else 16_000L)
+        }
         if (nowPlaying !== item) return false
-        if (s == PlayerState.Playing) return true
+        // An expired link can answer with a short notice clip instead of the film.
+        val saved = item.progressKey?.let { user?.progress(it) }?.durationMs ?: 0L
+        val notice = player.durationMs() in 1 until saved / 2
+        if (s == PlayerState.Playing && !notice) { DebugLog.add("  resumed on the saved link"); return true }
+        DebugLog.add("  the saved link no longer works: searching")
         deadUrls += cached.url
         withContext(Dispatchers.IO) { linkMemory.remove(key) }
         link = null
         player.stop()
+        startSearch(item, session)
         return false
     }
 
@@ -1168,11 +1197,13 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         val (prev, ps, pe) = seriesKey(item)?.let { linkMemory.binge(it) } ?: return null
         val alive = pool.filter { it.url !in deadUrls && it.probeState >= 0 }
         val tier = alive.maxOfOrNull { it.langTier(audioLanguage) } ?: return null
+        // The same release, but never a lower quality than the best there is now.
         return LinkMemory.bingeMatch(alive.filter { it.langTier(audioLanguage) == tier }, prev, ps, pe, q.season, q.episode ?: return null)
+            ?.takeIf { b -> val best = bestPlayable(pool); best == null || Sources.rung(b) >= minOf(Sources.rung(best), if (platform.screen4k) 2 else 1) }
     }
 
     private fun rememberLink(item: Playable, l: com.ziptv.sources.SourceLink) {
-        val key = lineupKey(item)
+        val key = memoryKey(item)
         val series = seriesKey(item)
         val q = item.source
         scope.launch(Dispatchers.IO) {
@@ -1208,8 +1239,9 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     /**
      * Starts lining up, probing, and Rust-ranking all sources (provider copies + scrapers) immediately —
      * called as soon as the user opens a Movie or Series details page so the quality ladder is ready before Play.
+     * [search] = false only sets it up: [startSearch] goes looking when the links it has aren't enough.
      */
-    fun prepareLineup(item: Playable): LineupSession {
+    fun prepareLineup(item: Playable, search: Boolean = true): LineupSession {
         val key = lineupKey(item)
         val now = System.currentTimeMillis()
         lineups[key]?.let { existing ->
@@ -1220,6 +1252,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                     existing.providerLinks = item.providerCopies.map { (u, n) -> com.ziptv.sources.Sources.providerLink(u, n) }
                     recomputeLineup(existing)
                 }
+                if (search) startSearch(item, existing)
                 return existing
             }
         }
@@ -1232,7 +1265,14 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             recomputeLineup(session)
         }
         lineups[key] = session
+        if (search) startSearch(item, session)
+        return session
+    }
 
+    /** Looks for [item]'s links on every source, once per session. */
+    private fun startSearch(item: Playable, session: LineupSession) {
+        if (session.job != null) return
+        if (session === playbackLineup) searchingSources = true
         session.job = scope.launch(Dispatchers.IO) {
             // Discover any extra provider versions ("Dune 4K" + "Dune") when Play started outside MovieDetail.
             val lib = library
@@ -1268,7 +1308,6 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             probeTopCandidates(session)
             session.finished.value = true
         }
-        return session
     }
 
     @Synchronized
@@ -1442,16 +1481,33 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
     /** 4K, HDR or Dolby Vision: the hard streams Android plays in ExoPlayer ([VideoPlayer.hardContent]). */
     private fun isHardLink(l: com.ziptv.sources.SourceLink): Boolean =
-        l.height >= 2160 || l.formats.any { it == "HDR10" || it == "HDR10+" || it == "HDR" || it == "HLG" || it == "Dolby Vision" }
+        l.is4k || l.formats.any { it == "HDR10" || it == "HDR10+" || it == "HDR" || it == "HLG" || it == "Dolby Vision" }
 
     /** The best 4K link not yet failed, in the lineup's order; preferred language first. */
     private fun next4k(pool: List<com.ziptv.sources.SourceLink>): com.ziptv.sources.SourceLink? {
-        val left = pool.filter { it.height >= 2160 && it.url !in deadUrls && it.probeState >= 0 }
+        val left = pool.filter { it.is4k && it.url !in deadUrls && it.probeState >= 0 }
         return Sources.preferredAutoSource(left, audioLanguage, platform.caps) ?: left.maxByOrNull { it.langTier(audioLanguage) }
     }
 
     private fun isTopRung(l: com.ziptv.sources.SourceLink): Boolean =
-        if (platform.screen4k) l.height >= 2160 else l.height in 1080 until 2160
+        if (platform.screen4k) l.is4k else l.isHd
+
+    /** Before something below 4K plays although there were 4K links: says why none of them does. */
+    private suspend fun explainNo4k(item: Playable, session: LineupSession, next: com.ziptv.sources.SourceLink, cause: String? = null) {
+        if (next.is4k || (!platform.screen4k && link?.is4k != true)) return
+        val all = session.ranked.value.filter { it.is4k }
+        val bad = all.firstOrNull { it.url in deadUrls } ?: all.firstOrNull { it.probeState < 0 } ?: all.firstOrNull { !platform.caps.decodes(it.formats) } ?: return
+        finding = "4K won't play. Checking why…"
+        val why = if (!platform.caps.decodes(bad.formats)) "this device can't show its format" else {
+            val (code, body) = httpPeek(bad.url, bad.headers)
+            if (code == 0) "its host didn't answer" else linkTrouble(code, body) ?: cause ?: "the player couldn't open it"
+        }
+        if (nowPlaying !== item) return
+        DebugLog.add("  no 4K: $why (${all.size} links, ${bad.source})")
+        finding = "4K won't play: $why.\nSwitching to ${if (next.height > 0) "${if (next.isHd) 1080 else next.height}p" else "another source"}."
+        delay(3_500)
+        if (nowPlaying === item) finding = null
+    }
 
     private fun bestPlayable(pool: List<com.ziptv.sources.SourceLink>, nowMs: Long = System.currentTimeMillis()): com.ziptv.sources.SourceLink? {
         val alive = pool.filter { it.url !in deadUrls && it.probeState >= 0 }
@@ -1475,10 +1531,11 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 c.audio == cur.audio &&
                 c.langTier(audioLanguage) >= minLang &&
                 (cur.langTier(audioLanguage) == 0 || c.langTier(audioLanguage) > 0) &&
-                ((c.height in 1 until cur.height) || (c.height == cur.height && cur.requiredBps > 0L && c.requiredBps in 1L until cur.requiredBps))
+                c.url !in stalledUrls && c.height > 0 && Sources.rung(c) <= Sources.rung(cur)
         }
         return candidates.sortedWith(
             compareByDescending<com.ziptv.sources.SourceLink> { platform.caps.decodes(it.formats) }
+                .thenByDescending { Sources.rung(it) } // the other links of this quality first
                 .thenByDescending { measuredBps <= 0L || it.requiredBps <= measuredBps }
                 .thenByDescending { it.height }
                 .thenByDescending { it.hasKnownSize }
@@ -1503,7 +1560,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 (throttledUntil[c.url] ?: 0L) <= nowMs &&
                 c.audio == cur.audio &&
                 c.langTier(audioLanguage) >= curLang &&
-                c.height > cur.height &&
+                Sources.rung(c) > Sources.rung(cur) && // 1080p for 804p is the same picture: no switch
                 platform.caps.decodes(c.formats) &&
                 (platform.screen4k || c.height <= ceiling)
         }, audioLanguage, platform.caps)
@@ -1514,7 +1571,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         lineupCollectJob?.cancel()
         if (session != null) {
             sourceOptions = session.ranked.value
-            searchingSources = !session.finished.value
+            searchingSources = session.job != null && !session.finished.value
             lineupCollectJob = scope.launch {
                 launch {
                     session.ranked.collect { list ->
@@ -1522,29 +1579,26 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                     }
                 }
                 session.finished.collect { done ->
-                    if (nowPlaying === item) searchingSources = !done
+                    if (nowPlaying === item) searchingSources = session.job != null && !done
                 }
             }
         }
 
         watchJob = scope.launch {
             val playStartedAt = System.nanoTime() / 1_000_000
-            if (session != null && link == null && !tryRememberedLink(item) && nowPlaying === item) {
+            if (session != null && link == null && !tryRememberedLink(item, session) && nowPlaying === item) {
+                startSearch(item, session)
                 val what = if (item.kind == PlayKind.Episode) "episode" else "movie"
-                val hasTopAlready = session.ranked.value.any { it.probeState >= 0 && it.langTier(audioLanguage) > 0 && isTopRung(it) && it.hasKnownSize } ||
+                // Checked links only: a dead one at the top would end the wait for a good one.
+                fun ready() = session.ranked.value.any { it.probeState >= 0 && it.langTier(audioLanguage) > 0 && isTopRung(it) && (it.hasKnownSize || it.probeState > 0) } ||
                     bingeLink(item, session.ranked.value) != null
+                val hasTopAlready = ready()
                 if (!hasTopAlready && !session.finished.value) {
                     finding = if (session.ranked.value.isEmpty()) "Finding your $what…" else "Lining up best quality…"
-                    val waitMs = if (session.ranked.value.isNotEmpty()) INITIAL_LINEUP_MS else 28_000L
-                    runCatching {
-                        withTimeoutOrNull(waitMs) {
-                            session.ranked.first { list ->
-                                val haveTop = list.any { it.probeState >= 0 && it.langTier(audioLanguage) > 0 && isTopRung(it) && it.hasKnownSize }
-                                haveTop || bingeLink(item, list) != null ||
-                                    (session.finished.value && list.isNotEmpty()) || (waitMs > INITIAL_LINEUP_MS && list.isNotEmpty())
-                            }
-                        }
-                    }
+                    // The best quality is worth a wait: something lower only once every source has answered, or after a while.
+                    val since = System.nanoTime() / 1_000_000
+                    while (nowPlaying === item && !ready() && !session.finished.value &&
+                        System.nanoTime() / 1_000_000 - since < (if (session.ranked.value.any { it.probeState >= 0 }) INITIAL_LINEUP_MS else 28_000L)) delay(250)
                     if (!isActive || nowPlaying !== item) return@launch
                     finding = null
                 }
@@ -1573,6 +1627,8 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 } else {
                     link = initial
                 }
+                link?.let { explainNo4k(item, session, it) }
+                if (nowPlaying !== item) return@launch
                 startStream(item)
             }
 
@@ -1620,7 +1676,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                         preferredAudioTrack(tracks, player.audioTrack(), audioLanguage)?.let(player::selectAudio)
                     }
                 }
-                val limit = if (item.source == null) LOAD_TIMEOUT_MS else if (link?.let(::isHardLink) == true) HARD_TIMEOUT_MS else VOD_TIMEOUT_MS
+                val limit = if (item.source == null) LOAD_TIMEOUT_MS else if (link?.let(::isHardLink) == true) HARD_TIMEOUT_MS else LOAD_TIMEOUT_MS
                 val stuck = timeout.expired(s, if (item.seekable) player.positionMs() else 0L, t, limit)
 
                 if (!autoQuality || s != PlayerState.Playing || stuck || upgradeFrom != link?.url) {
@@ -1656,7 +1712,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                             bufferingSince = t
                             probeTopCandidates(session)
                             recentStalls.addLast(t)
-                            while (recentStalls.isNotEmpty() && t - recentStalls.first() > 25_000L) recentStalls.removeFirst()
+                            while (recentStalls.isNotEmpty() && t - recentStalls.first() > 60_000L) recentStalls.removeFirst()
                         }
                         continuousPlaySince = 0L
                     } else if (s == PlayerState.Paused) {
@@ -1665,15 +1721,16 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                     }
 
                     // 1. Step down seamlessly if the network cannot sustain the current quality rung.
-                    val stallLong = hasPlayed && bufferingSince > 0L && (t - bufferingSince) >= 2_800L
-                    val multiStall = hasPlayed && recentStalls.size >= 2
-                    val slowDrain = hasPlayed && lowSpeedSince > 0L && (t - lowSpeedSince) >= 5_500L && (t - lastSwitchAt) >= 12_000L
-                    if (stallLong || multiStall || slowDrain) {
+                    val stallLong = hasPlayed && bufferingSince > 0L && (t - bufferingSince) >= 10_000L
+                    val multiStall = hasPlayed && recentStalls.size >= 4
+                    if (stallLong || multiStall) { // never while it plays smoothly, whatever the measured speed says
+                        startSearch(item, session) // the saved link is too much for the connection: find others
                         cancelUpgradeProbe()
                         val bps = lan.throughputBps().toLong()
                         val lower = pickStepDown(cur, session.ranked.value, bps, nowWall)
                         if (lower != null) {
-                            throttledUntil[cur.url] = nowWall + THROTTLE_COOLDOWN_MS
+                            throttledUntil[cur.url] = nowWall + THROTTLE_COOLDOWN_MS; stalledUrls += cur.url
+                            if (cur.is4k && !lower.is4k) finding = "4K is too heavy for this connection.\nSwitching to ${if (lower.isHd) 1080 else lower.height}p."
                             bufferingSince = 0L; lowSpeedSince = 0L; recentStalls.clear()
                             val conflict = cur.isProvider && lower.isProvider && isSingleConnectionPlan()
                             val ok = if (conflict) {
@@ -1684,6 +1741,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                             } else {
                                 swapSeamlessTo(item, lower, urgent = s is PlayerState.Buffering, maxDurationDiffMs = 22_000L)
                             }
+                            finding = null
                             if (ok) {
                                 lastSwitchAt = System.nanoTime() / 1_000_000
                                 continuousPlaySince = lastSwitchAt
@@ -1697,7 +1755,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
 
                     // 2. Step up seamlessly when a higher rung finishes scraping or after sustained smooth playback.
                     val ceiling = if (platform.screen4k) 2160 else 1080
-                    if (hasPlayed && s == PlayerState.Playing && !multiStall && !slowDrain && cur.height < ceiling && (t - lastSwitchAt) >= 12_000L) {
+                    if (hasPlayed && s == PlayerState.Playing && !multiStall && lowSpeedSince == 0L && cur.height < ceiling && (t - lastSwitchAt) >= 12_000L) {
                         val higher = pickStepUp(cur, ceiling, session.ranked.value, nowWall)
                         if (upgradeTo != higher?.url) cancelUpgradeProbe()
                         if (higher != null) {
@@ -1773,9 +1831,10 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                 if (session != null) {
                     saveProgress()
                     val failedLink = link
+                    startSearch(item, session)
                     link?.url?.let { failed ->
                         deadUrls += failed
-                        val key = lineupKey(item)
+                        val key = memoryKey(item)
                         launch(Dispatchers.IO) { if (linkMemory.get(key)?.url == failed) linkMemory.remove(key) }
                     }
                     // A 4K link picked by hand: the other 4K links first, Auto's choice (often 1080p) only when none is left.
@@ -1784,19 +1843,24 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
                         ?: bestPlayable(session.ranked.value)
                     // The provider's copy can fail before the other sources are found: wait for them instead of
                     // showing "Try again" while the search is still running.
-                    if (next == null && !session.finished.value) {
+                    fun lower() = next == null || (failedLink != null && Sources.rung(next!!) < Sources.rung(failedLink))
+                    if (lower() && !session.finished.value) {
                         player.stop()
                         finding = "Finding another source…"
-                        withTimeoutOrNull(60_000L) {
-                            while (bestPlayable(session.ranked.value) == null && !session.finished.value) delay(500)
+                        withTimeoutOrNull(if (next == null) 60_000L else INITIAL_LINEUP_MS) {
+                            while (lower() && !session.finished.value) { delay(500); next = bestPlayable(session.ranked.value) }
                         }
                         finding = null
                         if (nowPlaying !== item) break
                         next = bestPlayable(session.ranked.value)
                     }
-                    if (next != null) {
-                        link = next
-                        startStream(item, player.positionMs().takeIf { it > 0L })
+                    val to = next
+                    if (to != null) {
+                        val at = player.positionMs().takeIf { it > 0L }
+                        explainNo4k(item, session, to, if (stuck) "it loads too slowly" else (s as? PlayerState.Failed)?.message?.replaceFirstChar { it.lowercase() })
+                        if (nowPlaying !== item) break
+                        link = to
+                        startStream(item, at)
                         timeout = newTimeout()
                         hasPlayed = false; continuousPlaySince = 0L; bufferingSince = 0L; lowSpeedSince = 0L; recentStalls.clear()
                         continue
@@ -1893,9 +1957,12 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         }
     }
 
+    /** What [withNextEpisodes] gives without going online: a finished episode's next one isn't in yet. */
+    fun unfinished(cont: List<WatchProgress>) = notRemoved(cont, removedCards()).filter { it.durationMs <= 0 || it.positionMs * 100 < it.durationMs * 95 }
+
     /** Continue Watching: a show whose newest episode was watched to the end gets its next episode instead, at 0:00
      *  (the row says "Next episode"); the last episode leaves the row. Blocking: reads episode lists. */
-    fun withNextEpisodes(cont: List<WatchProgress>): List<WatchProgress> = notRemoved(cont, removedCards()).mapNotNull { p ->
+    suspend fun withNextEpisodes(cont: List<WatchProgress>): List<WatchProgress> = notRemoved(cont, removedCards()).mapNotNull { p ->
         if (p.durationMs <= 0 || p.positionMs * 100 < p.durationMs * 95) return@mapNotNull p
         val lib = library ?: return@mapNotNull null
         val sid = p.seriesId ?: return@mapNotNull null
@@ -1991,11 +2058,13 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     fun playList(name: String, startAt: Int = 0) {
         val lib = library ?: return
         val ids = movieLists().firstOrNull { it.first == name }?.second ?: return
-        val movies = lib.moviesByIds(ids).associateBy { it.streamId }.let { by -> ids.mapNotNull { by[it] } }
-        val first = movies.getOrNull(startAt) ?: return
-        keepQueue = true
-        queue = movies.drop(startAt + 1)
-        play(moviePlayable(lib, first), full = true)
+        scope.launch {
+            val movies = withContext(Dispatchers.IO) { lib.moviesByIds(ids) }.associateBy { it.streamId }.let { by -> ids.mapNotNull { by[it] } }
+            val first = movies.getOrNull(startAt) ?: return@launch
+            keepQueue = true
+            queue = movies.drop(startAt + 1)
+            play(moviePlayable(lib, first), full = true)
+        }
     }
 
     fun moviePlayable(lib: Provider, m: Movie, copies: List<Movie> = emptyList()): Playable {

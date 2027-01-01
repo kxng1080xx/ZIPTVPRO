@@ -17,10 +17,10 @@ class SourcesRankTest {
         assertEquals("Reanime · DUAL", Sources.ranked(links, screen4k = false, lang = "en").first().source)
     }
 
-    @Test fun languageBeatsQualityAndUnknownSitsBetween() {
+    @Test fun every1080pBefore720pAndOtherLanguagesLast() {
         val links = listOf(l("hindi4k", 2160, "hi"), l("unknown1080", 1080), l("english720", 720, "en"), l("english4k", 2160, "en"))
-        assertEquals(listOf("english4k", "english720", "unknown1080", "hindi4k"), Sources.ranked(links, screen4k = true, lang = "en").map { it.source })
-        assertEquals(listOf("english720", "english4k", "unknown1080", "hindi4k"), Sources.ranked(links, screen4k = false, lang = "en").map { it.source })
+        assertEquals(listOf("english4k", "unknown1080", "english720", "hindi4k"), Sources.ranked(links, screen4k = true, lang = "en").map { it.source })
+        assertEquals(listOf("unknown1080", "english720", "english4k", "hindi4k"), Sources.ranked(links, screen4k = false, lang = "en").map { it.source })
         assertEquals("hindi4k", Sources.ranked(links, screen4k = true, lang = "hi").first().source)
     }
 
@@ -48,7 +48,24 @@ class SourcesRankTest {
         }
         assertEquals("light", pick(120_000_000))
         assertEquals("light", pick(40_000_000))
-        assertEquals("hd", pick(16_000_000))
+        assertEquals("light", pick(16_000_000)) // every 4K link is tried before 1080p
+    }
+
+    /** Slow-looking 1080p still comes before 720p; cropped heights count as the quality they are. */
+    @Test fun goesDownOneQualityAtATime() {
+        val links = listOf(l("p720", 720, "en").copy(declaredBps = 2_000_000), l("crop1080", 804, "en"), l("slow1080", 1080, "en").copy(declaredBps = 9_000_000), l("crop4k", 1600, "en"))
+        for (k in listOf(true, false)) {
+            val left = Sources.ranked(links, k, bandwidthBps = 4_000_000).toMutableList()
+            val order = generateSequence { Sources.preferredAutoSource(left, "en")?.also { left.remove(it) } }.map { it.source }.toList()
+            assertEquals(if (k) "crop4k" else "p720", if (k) order.first() else order[2])
+            assertTrue(order.indexOf("p720") > maxOf(order.indexOf("crop1080"), order.indexOf("slow1080")), "$order")
+        }
+    }
+
+    @Test fun saysWhyALinkIsRefused() {
+        assertEquals("it reached its download limit for today", linkTrouble(403, """{"error":{"message":"The download quota for this file has been exceeded."}}"""))
+        assertEquals("the file was removed", linkTrouble(404, ""))
+        assertEquals(null, linkTrouble(206, "binary"))
     }
 
     @Test fun providerTreatedAsRegularSourceInUnifiedPool() {
@@ -57,14 +74,14 @@ class SourcesRankTest {
         val scraper720 = l("Movy", 720, "en")
         val foreignProvider4k = Sources.providerLink("http://panel/movie/2.mkv", "FR: Dune (2021) 4K", label = "Provider FR")
 
-        // No head start for the provider: its untagged copy ranks below English-tagged scrapers; foreign 4K last.
+        // Quality first: the provider's 1080p beats a 720p scraper; foreign 4K last.
         assertEquals(
-            listOf("4KHDHub", "Movy", "Your provider", "Provider FR"),
+            listOf("4KHDHub", "Your provider", "Movy", "Provider FR"),
             Sources.ranked(listOf(providerHd, scraper720, scraper4k, foreignProvider4k), screen4k = true, lang = "en").map { it.source },
         )
         // HD screen: same, the provider doesn't jump the queue.
         assertEquals(
-            listOf("Movy", "4KHDHub", "Your provider", "Provider FR"),
+            listOf("Your provider", "Movy", "4KHDHub", "Provider FR"),
             Sources.ranked(listOf(scraper4k, scraper720, providerHd, foreignProvider4k), screen4k = false, lang = "en").map { it.source },
         )
         // Plain movie title "IT (2017)" is NOT misclassified as Italian ("IT: ..." is).

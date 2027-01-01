@@ -399,13 +399,13 @@ private fun AllTitle(title: String) =
 
 /** One entry per film/show: providers list "Dune" and "Dune 4K" separately (the details page picks the copy).
  *  ponytail: a copy with no year groups with the first same-named one of any year; fine for real catalogs. */
-internal fun com.ziptv.core.Provider.distinctMovies(list: List<Movie>): List<Movie> {
+internal suspend fun com.ziptv.core.Provider.distinctMovies(list: List<Movie>): List<Movie> {
     val same = matchTitles(ContentKind.MOVIE, list.map { com.ziptv.core.RelatedTitle(it.name, it.year) })
     val seen = HashSet<String>()
     return list.filterIndexed { i, m -> seen.add(same.getOrNull(i) ?: m.streamId) }
 }
 
-internal fun com.ziptv.core.Provider.distinctSeries(list: List<Series>): List<Series> {
+internal suspend fun com.ziptv.core.Provider.distinctSeries(list: List<Series>): List<Series> {
     val same = matchTitles(ContentKind.SERIES, list.map { com.ziptv.core.RelatedTitle(it.name, it.year) })
     val seen = HashSet<String>()
     return list.filterIndexed { i, s -> seen.add(same.getOrNull(i) ?: s.seriesId) }

@@ -9,14 +9,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+#[cfg(not(target_arch = "wasm32"))]
+use web_time::Duration;
+use web_time::{SystemTime, UNIX_EPOCH};
 
 const API: &str = "https://api.themoviedb.org/3";
 const IMG: &str = "https://image.tmdb.org/t/p";
 const TTL_HIT: i64 = 7 * 86_400;
 const TTL_MISS: i64 = 86_400;
 
-#[derive(uniffi::Record, Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct CastMember {
     /// TMDB person id (0 = unknown): Tmdb::person_movies.
     #[serde(default)]
@@ -26,7 +29,8 @@ pub struct CastMember {
     pub profile: Option<String>,
 }
 
-#[derive(uniffi::Record, Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct Meta {
     pub title: String,
     pub overview: String,
@@ -55,7 +59,8 @@ pub struct Meta {
     pub tmdb_id: i64,
 }
 
-#[derive(uniffi::Record, Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct RelatedTitle {
     pub title: String,
     pub year: Option<String>,
@@ -67,28 +72,36 @@ struct Entry {
     meta: Option<Meta>,
 }
 
-#[derive(uniffi::Object)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Object))]
 pub struct Tmdb {
     token: String,
     path: String,
+    #[cfg(not(target_arch = "wasm32"))]
     agent: ureq::Agent,
     cache: Mutex<HashMap<String, Entry>>,
     // ponytail: memory only, one call per actor per run; persist like `cache` if it shows up as slow.
     people: Mutex<HashMap<i64, Vec<RelatedTitle>>>,
 }
 
-#[uniffi::export]
+#[maybe_async::maybe_async]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 impl Tmdb {
     /// `token`: TMDB v4 read access token. `cache_path`: JSON file for results.
-    #[uniffi::constructor]
+    #[cfg_attr(not(target_arch = "wasm32"), uniffi::constructor)]
     pub fn new(token: String, cache_path: String) -> Arc<Self> {
-        let cache = std::fs::read(&cache_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let cache = crate::fsx::read(&cache_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        #[cfg(not(target_arch = "wasm32"))]
         let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build();
-        Arc::new(Self { token, path: cache_path, agent, cache: Mutex::new(cache), people: Mutex::default() })
+        Arc::new(Self {
+            token, path: cache_path,
+            #[cfg(not(target_arch = "wasm32"))]
+            agent,
+            cache: Mutex::new(cache), people: Mutex::default(),
+        })
     }
 
     /// None = not found / no token / offline. Never throws: About is optional.
-    pub fn lookup(&self, kind: ContentKind, title: String, year: Option<String>) -> Option<Meta> {
+    pub async fn lookup(&self, kind: ContentKind, title: String, year: Option<String>) -> Option<Meta> {
         if self.token.is_empty() {
             return None;
         }
@@ -108,12 +121,12 @@ impl Tmdb {
         let year = year.filter(|y| !y.trim().is_empty()).or(title_year).unwrap_or_default();
         let ykey = if tv { "first_air_date_year" } else { "year" };
         // Network/HTTP failures are not cached as misses (so they retry next time).
-        let search = self.call(&format!("/search/{seg}?query={}&{ykey}={}&include_adult=false", urlencode(&query), urlencode(&year)))?;
+        let search = self.call(&format!("/search/{seg}?query={}&{ykey}={}&include_adult=false", urlencode(&query), urlencode(&year))).await?;
         let mut hit = best_match(&search, &query, tv);
         // Providers often date a show by a later season (NCIS as 2021), and the year filter then offers only
         // that year's shows (NCIS: Hawai'i). No exact title that year: an exact title from any year wins.
         if !year.is_empty() && !has_exact(&search, &query, tv) {
-            if let Some(all) = self.call(&format!("/search/{seg}?query={}&include_adult=false", urlencode(&query))) {
+            if let Some(all) = self.call(&format!("/search/{seg}?query={}&include_adult=false", urlencode(&query))).await {
                 if has_exact(&all, &query, tv) {
                     hit = best_match(&all, &query, tv);
                 }
@@ -122,15 +135,16 @@ impl Tmdb {
         let meta = match hit {
             Some(id) if id > 0 => {
                 let append = if tv { "credits,aggregate_credits,videos,external_ids" } else { "credits,videos,external_ids,recommendations" };
-                let d = self.call(&format!("/{seg}/{id}?append_to_response={append}"))?;
+                let d = self.call(&format!("/{seg}/{id}?append_to_response={append}")).await?;
                 let mut m = normalize(tv, &d);
                 m.tmdb_id = id;
                 if !tv {
                     // Collection first ("X-Men Collection" = every X-Men film), oldest first; best effort.
-                    let parts = d.pointer("/belongs_to_collection/id").map(as_i64).filter(|c| *c > 0)
-                        .and_then(|c| self.call(&format!("/collection/{c}")))
-                        .and_then(|c| c.get("parts").and_then(|p| p.as_array()).cloned())
-                        .unwrap_or_default();
+                    let coll = match d.pointer("/belongs_to_collection/id").map(as_i64).filter(|c| *c > 0) {
+                        Some(c) => self.call(&format!("/collection/{c}")).await,
+                        None => None,
+                    };
+                    let parts = coll.and_then(|c| c.get("parts").and_then(|p| p.as_array()).cloned()).unwrap_or_default();
                     let mut parts: Vec<RelatedTitle> = parts.iter().filter(|p| as_i64(p.get("id").unwrap_or(&Value::Null)) != id)
                         .map(related).collect();
                     parts.sort_by(|a, b| a.year.cmp(&b.year));
@@ -144,21 +158,21 @@ impl Tmdb {
         let mut c = self.cache.lock().unwrap();
         c.insert(key, Entry { at: now, meta: meta.clone() });
         if let Ok(bytes) = serde_json::to_vec(&*c) {
-            let _ = std::fs::write(&self.path, bytes);
+            let _ = crate::fsx::write(&self.path, bytes);
         }
         meta
     }
 
     /// Every film the person acted in, newest first (Library::similar_movies keeps what the playlist has).
     /// Empty when offline / no token; failures aren't remembered.
-    pub fn person_movies(&self, person_id: i64) -> Vec<RelatedTitle> {
+    pub async fn person_movies(&self, person_id: i64) -> Vec<RelatedTitle> {
         if self.token.is_empty() || person_id <= 0 {
             return vec![];
         }
         if let Some(v) = self.people.lock().unwrap().get(&person_id) {
             return v.clone();
         }
-        let Some(d) = self.call(&format!("/person/{person_id}/movie_credits")) else { return vec![] };
+        let Some(d) = self.call(&format!("/person/{person_id}/movie_credits")).await else { return vec![] };
         let mut v: Vec<RelatedTitle> = d.get("cast").and_then(|c| c.as_array()).map(|a| a.iter().map(related).collect()).unwrap_or_default();
         v.sort_by(|a, b| b.year.cmp(&a.year));
         self.people.lock().unwrap().insert(person_id, v.clone());
@@ -166,16 +180,28 @@ impl Tmdb {
     }
 }
 
+#[maybe_async::maybe_async]
 impl Tmdb {
-    fn call(&self, path_query: &str) -> Option<Value> {
-        let r = self
-            .agent
-            .get(&format!("{API}{path_query}"))
-            .set("Authorization", &format!("Bearer {}", self.token))
-            .set("accept", "application/json")
-            .call()
-            .ok()?;
-        r.into_json().ok()
+    async fn call(&self, path_query: &str) -> Option<Value> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let auth = format!("Bearer {}", self.token);
+            let r = crate::web::http("GET", &format!("{API}{path_query}"),
+                &[("Authorization", auth.as_str()), ("accept", "application/json")], None, 8_000).await.ok()?;
+            if r.status >= 400 { return None; }
+            return serde_json::from_slice(&r.body).ok();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let r = self
+                .agent
+                .get(&format!("{API}{path_query}"))
+                .set("Authorization", &format!("Bearer {}", self.token))
+                .set("accept", "application/json")
+                .call()
+                .ok()?;
+            r.into_json().ok()
+        }
     }
 }
 

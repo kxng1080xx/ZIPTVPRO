@@ -51,17 +51,14 @@ object Extras {
         }.apply { isDaemon = true }.start()
     }
 
-    private fun get(path: String): JSONObject? {
+    private suspend fun get(path: String): JSONObject? {
         val f = cacheDir?.let { dir ->
             val name = path.replace(Regex("[^A-Za-z0-9._=-]"), "_")
             File(dir, if (name.length > 120) name.take(100) + name.hashCode().toUInt() else name)
         }
         fun cached() = f?.takeIf { it.exists() }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
         if (f != null && System.currentTimeMillis() - f.lastModified() < CACHE_MS) cached()?.let { return it }
-        val text = runCatching {
-            val c = URL(if (path.startsWith("https://")) path else "$BASE/$path").openConnection().apply { connectTimeout = 10_000; readTimeout = 15_000 }
-            c.getInputStream().bufferedReader().use { it.readText() }
-        }.getOrNull()
+        val text = runCatching { httpText(if (path.startsWith("https://")) path else "$BASE/$path", connectMs = 10_000, readMs = 15_000) }.getOrNull()
         val json = text?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return cached() // offline: stale beats empty rows
         f?.let { runCatching { it.writeText(text) } }
         return json
@@ -86,7 +83,7 @@ object Extras {
     }.also { if (it.isNotEmpty()) top[type] = it }
 
     /** Drops what this playlist already has (same cleaned title and year, matched in the core). */
-    private fun missing(lib: Provider, kind: ContentKind, items: List<Item>): List<Item> {
+    private suspend fun missing(lib: Provider, kind: ContentKind, items: List<Item>): List<Item> {
         val have = lib.matchTitles(kind, items.map { RelatedTitle(it.name, it.year) })
         return items.filterIndexed { i, _ -> have.getOrNull(i) == null }
     }
@@ -128,7 +125,7 @@ object Extras {
     suspend fun seriesRow(lib: Provider, paths: List<String>, hidden: (String) -> Boolean): List<Series> =
         withContext(Dispatchers.IO) { seriesOf(lib, catalog("series", paths), hidden) }
 
-    private fun seriesOf(lib: Provider, items: List<Item>, hidden: (String) -> Boolean): List<Series> {
+    private suspend fun seriesOf(lib: Provider, items: List<Item>, hidden: (String) -> Boolean): List<Series> {
         val have = lib.matchTitles(ContentKind.SERIES, items.map { RelatedTitle(it.name, it.year) })
         val own = lib.seriesByIds(have.filterNotNull()).associateBy { it.seriesId }
         return items.mapIndexedNotNull { i, it ->
@@ -143,7 +140,7 @@ object Extras {
     private const val KITSU = "https://anime-kitsu.strem.fun/catalog/anime"
 
     /** One Kitsu page (20 a page), shows only, under their English name ("My Hero Academia", not "Boku no Hero Academia"). */
-    private fun kitsu(path: String): List<Item> {
+    private suspend fun kitsu(path: String): List<Item> {
         val metas = get("$KITSU/$path.json")?.optJSONArray("metas") ?: return emptyList()
         return (0 until metas.length()).mapNotNull { i ->
             val m = metas.optJSONObject(i)?.takeIf { it.optString("type") == "series" } ?: return@mapNotNull null
@@ -173,7 +170,7 @@ object Extras {
         animeCategories(lib).filter { !hidden(it) }.flatMap { lib.series(it) }
     }
 
-    fun animeCategories(lib: Provider): Set<String> =
+    suspend fun animeCategories(lib: Provider): Set<String> =
         lib.categories(ContentKind.SERIES).filter { animeWord.containsMatchIn(it.name) }.mapTo(HashSet()) { it.id }
 
     // ------------------------------------------------------------ Discover filter (Movies / Series tabs)
@@ -221,14 +218,14 @@ object Extras {
     }
 
     private val metas = ConcurrentHashMap<String, JSONObject>()
-    private fun meta(imdb: String, series: Boolean): JSONObject? = metas["$series:$imdb"]
+    private suspend fun meta(imdb: String, series: Boolean): JSONObject? = metas["$series:$imdb"]
         ?: get("meta/${if (series) "series" else "movie"}/$imdb.json")?.optJSONObject("meta")?.also { metas["$series:$imdb"] = it }
 
     /** So a long-running app asks again (get() still answers from disk for 12 h). */
     fun forgetEpisodes() = metas.clear()
 
     /** An extra series' episodes (aired ones; specials left out). */
-    fun episodes(seriesId: String): List<Episode> {
+    suspend fun episodes(seriesId: String): List<Episode> {
         val imdb = imdbOf(seriesId) ?: return emptyList()
         val m = meta(imdb, series = true) ?: return emptyList()
         m.optString("moviedb_id").takeIf { it.isNotBlank() && it != "0" }?.let { tmdbIds[imdb] = it }
@@ -247,23 +244,23 @@ object Extras {
     }
 
     /** Season/episode -> overall episode number (episodes of the earlier seasons + this one), for anime ids. */
-    fun overallEpisode(imdb: String, season: Int, episode: Int): Int {
+    suspend fun overallEpisode(imdb: String, season: Int, episode: Int): Int {
         if (season <= 1) return episode
         val v = meta(imdb, series = true)?.optJSONArray("videos") ?: return episode
         return (0 until v.length()).count { i -> v.optJSONObject(i)?.optInt("season")?.let { it in 1 until season } == true } + episode
     }
 
     /** TMDB id for an IMDb id (Cinemeta carries it). */
-    fun tmdbId(imdb: String, series: Boolean): String? = tmdbIds[imdb]
+    suspend fun tmdbId(imdb: String, series: Boolean): String? = tmdbIds[imdb]
         ?: meta(imdb, series)?.optString("moviedb_id")?.takeIf { it.isNotBlank() && it != "0" }?.also { tmdbIds[imdb] = it }
 
     /** TMDB id by name, for provider titles when the TMDB lookup has nothing (no token in this build). */
-    fun tmdbIdByTitle(title: String, year: String?, series: Boolean): String? = imdbByTitle(title, year, series)?.let { tmdbId(it, series) }
+    suspend fun tmdbIdByTitle(title: String, year: String?, series: Boolean): String? = imdbByTitle(title, year, series)?.let { tmdbId(it, series) }
 
     private val imdbByName = ConcurrentHashMap<String, String>()
 
     /** The IMDb id of a provider title, by its cleaned name (and year when known). */
-    fun imdbByTitle(title: String, year: String?, series: Boolean): String? {
+    suspend fun imdbByTitle(title: String, year: String?, series: Boolean): String? {
         val clean = com.ziptv.core.cleanName(title) // "EN - Dune (2021) 4K" -> "Dune", 2021
         val y = year?.take(4)?.takeIf { it.length == 4 } ?: clean.year
         val key = "$series:${clean.title.lowercase()}:$y"

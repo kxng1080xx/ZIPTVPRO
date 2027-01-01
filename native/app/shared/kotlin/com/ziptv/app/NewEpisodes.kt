@@ -52,6 +52,7 @@ import com.ziptv.core.Episode
 import com.ziptv.core.Series
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -135,9 +136,11 @@ class NewEpisodes(private val model: AppModel) {
 
     internal fun openShow(a: EpisodeAlert) {
         close()
-        val s = model.library?.seriesByIds(listOf(a.id))?.firstOrNull() ?: Series(a.id, a.name, "", a.cover, 0f, a.year, 0)
-        model.tab = Tab.Series
-        model.openSeries = s
+        model.scope.launch {
+            val s = withContext(Dispatchers.IO) { model.library?.seriesByIds(listOf(a.id))?.firstOrNull() } ?: Series(a.id, a.name, "", a.cover, 0f, a.year, 0)
+            model.tab = Tab.Series
+            model.openSeries = s
+        }
     }
 
     /** Looks for new episodes every 3 h while the app is open, first shortly after it starts. Runs for the app's whole life. */

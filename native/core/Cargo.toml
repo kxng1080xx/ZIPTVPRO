@@ -15,8 +15,6 @@ name = "uniffi-bindgen"
 path = "uniffi-bindgen.rs"
 
 [dependencies]
-uniffi = { version = "0.29", features = ["cli"] }
-ureq = { version = "2.12", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
@@ -24,10 +22,24 @@ regex = "1"
 thiserror = "2"
 sha2 = "0.10"
 snap = "1"
-tiny_http = "0.12"
 qrcode = { version = "0.14", default-features = false } # share link QR (matrix only, no image deps)
+web-time = "1.1" # std::time on native; Date.now()/performance.now() in WebAssembly (std panics there)
+
+# Apps (Android, Windows, Mac): uniffi + blocking network, sockets for the LAN server / casting.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+uniffi = { version = "0.29", features = ["cli"] }
+maybe-async = { version = "0.2", features = ["is_sync"] } # network fns written async, compiled blocking here
+ureq = { version = "2.12", features = ["json"] }
+tiny_http = "0.12"
 adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] } # custom web tabs: Brave's engine + EasyList
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+# Samsung TV (Tizen) app: WebAssembly, network through the page's fetch (src/web.rs), no sockets.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+maybe-async = "0.2"
+wasm-bindgen = "0.2.132"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
 
 [profile.release]
 opt-level = 3

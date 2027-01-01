@@ -57,8 +57,8 @@ internal class LinkMemory(dir: String) {
     }
 
     companion object {
-        /** CinemaOS's default: scraped links carry tokens that expire. */
-        const val LINK_TTL_MS = 24 * 3_600_000L
+        /** Long, so Continue watching picks up weeks later: a link that has expired fails at once and the search takes over. */
+        const val LINK_TTL_MS = 30 * 24 * 3_600_000L
         const val BINGE_TTL_MS = 30 * 24 * 3_600_000L
 
         /**

@@ -1,30 +1,34 @@
 //! ZIPTV v10 core: everything that isn't UI or video decoding.
 //! Exposed to Kotlin (Android phone/TV + desktop) via uniffi; one Provider per playlist.
 
-mod adblock;
 mod cloud;
 mod epg;
+mod fsx;
 mod m3u;
-mod v9;
-mod stream;
-mod lan;
-mod dlna;
-mod cast;
-mod chromecast;
 mod names;
-mod recorder;
 mod tmdb;
-mod update;
 mod user;
 mod xtream;
+// Sockets, local files and the system WebView: apps only, not the Samsung TV (WebAssembly) build.
+#[cfg(not(target_arch = "wasm32"))] mod adblock;
+#[cfg(not(target_arch = "wasm32"))] mod v9;
+#[cfg(not(target_arch = "wasm32"))] mod stream;
+#[cfg(not(target_arch = "wasm32"))] mod lan;
+#[cfg(not(target_arch = "wasm32"))] mod dlna;
+#[cfg(not(target_arch = "wasm32"))] mod cast;
+#[cfg(not(target_arch = "wasm32"))] mod chromecast;
+#[cfg(not(target_arch = "wasm32"))] mod recorder;
+#[cfg(not(target_arch = "wasm32"))] mod update;
+#[cfg(target_arch = "wasm32")] mod web;
+#[cfg(target_arch = "wasm32")] mod web_gen;
 
-pub use cast::{CastDevice, CastStatus, Caster};
-pub use lan::LanServer;
-pub use stream::SourceProbe;
+#[cfg(not(target_arch = "wasm32"))] pub use cast::{CastDevice, CastStatus, Caster};
+#[cfg(not(target_arch = "wasm32"))] pub use lan::LanServer;
+#[cfg(not(target_arch = "wasm32"))] pub use stream::SourceProbe;
+#[cfg(not(target_arch = "wasm32"))] pub use recorder::{Recorder, Recording, RecordingStatus};
+#[cfg(not(target_arch = "wasm32"))] pub use update::{check_update, UpdateInfo};
 pub use cloud::{Cloud, CloudPlaylist, DeviceState, PairedDevice, VpnConfig, WatchContent, WatchState};
-pub use recorder::{Recorder, Recording, RecordingStatus};
 pub use tmdb::{CastMember, Meta, RelatedTitle, Tmdb};
-pub use update::{check_update, UpdateInfo};
 pub use user::{Reminder, UserStore, WatchProgress};
 
 use epg::KeyIndex;
@@ -32,13 +36,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 use xtream::{as_i64, field, opt_field, Client};
 
+#[cfg(not(target_arch = "wasm32"))]
 uniffi::setup_scaffolding!();
 
-#[derive(Debug, thiserror::Error, uniffi::Error)]
-#[uniffi(flat_error)] // Kotlin: CoreException.Network etc., .message = the text below
+#[derive(Debug, thiserror::Error)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Error), uniffi(flat_error))] // Kotlin: CoreException.Network etc., .message = the text below
 pub enum CoreError {
     #[error("{message}")]
     Network { message: String },
@@ -48,14 +53,16 @@ pub enum CoreError {
     Storage { message: String },
 }
 
-#[derive(uniffi::Enum, Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Enum))]
 pub enum ContentKind {
     Live,
     Movie,
     Series,
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct AccountInfo {
     pub status: String,
     /// Unix seconds; None = no expiry.
@@ -64,7 +71,8 @@ pub struct AccountInfo {
     pub active_connections: u32,
 }
 
-#[derive(uniffi::Record, Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct Category {
     pub id: String,
     pub name: String,
@@ -72,7 +80,8 @@ pub struct Category {
     pub count: u32,
 }
 
-#[derive(uniffi::Record, Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct Channel {
     pub stream_id: String,
     /// Display name with provider junk stripped ("US: CNN HD" -> "CNN HD").
@@ -87,7 +96,8 @@ pub struct Channel {
     pub archive_days: u32,
 }
 
-#[derive(uniffi::Record, Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct Movie {
     pub stream_id: String,
     pub name: String,
@@ -101,7 +111,8 @@ pub struct Movie {
     pub added: i64,
 }
 
-#[derive(uniffi::Record, Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct Series {
     pub series_id: String,
     pub name: String,
@@ -113,7 +124,8 @@ pub struct Series {
     pub added: i64,
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct Programme {
     pub title: String,
     pub description: String,
@@ -121,7 +133,8 @@ pub struct Programme {
     pub end: i64,
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct Episode {
     pub id: String,
     pub season: u32,
@@ -134,7 +147,8 @@ pub struct Episode {
     pub duration_secs: u32,
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct SyncSummary {
     pub live: u32,
     pub movies: u32,
@@ -143,14 +157,15 @@ pub struct SyncSummary {
     pub skipped: Vec<String>,
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct SearchResults {
     pub channels: Vec<Channel>,
     pub movies: Vec<Movie>,
     pub series: Vec<Series>,
 }
 
-#[uniffi::export(callback_interface)]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export(callback_interface))]
 pub trait SyncListener: Send + Sync {
     fn on_progress(&self, message: String);
 }
@@ -168,7 +183,7 @@ struct Catalog {
     urls: HashMap<String, String>,
 }
 
-#[derive(uniffi::Object)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Object))]
 pub struct Provider {
     client: Client,
     /// Plain M3U playlist URL (a playlist saved with an empty username); None = Xtream.
@@ -180,9 +195,10 @@ pub struct Provider {
     epg_cache: RwLock<HashMap<String, (Instant, Vec<Programme>)>>,
 }
 
-#[uniffi::export]
+#[maybe_async::maybe_async]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 impl Provider {
-    #[uniffi::constructor]
+    #[cfg_attr(not(target_arch = "wasm32"), uniffi::constructor)]
     pub fn new(server_url: String, username: String, password: String) -> Arc<Self> {
         let client = Client::new(&server_url, &username, &password);
         let m3u = username.trim().is_empty().then(|| server_url.trim().to_string());
@@ -202,12 +218,12 @@ impl Provider {
     }
 
     /// Checks the login. Network failures and bad credentials are separate errors.
-    pub fn login(&self) -> Result<AccountInfo, CoreError> {
+    pub async fn login(&self) -> Result<AccountInfo, CoreError> {
         if let Some(url) = &self.m3u {
-            self.client.probe_m3u(url)?;
+            self.client.probe_m3u(url).await?;
             return Ok(AccountInfo { status: "Active".into(), expires_at: None, max_connections: 0, active_connections: 0 });
         }
-        let v = self.client.account()?;
+        let v = self.client.account().await?;
         let u = v.get("user_info").cloned().unwrap_or(Value::Null);
         let exp = u.get("exp_date").map(as_i64).filter(|&t| t > 0);
         Ok(AccountInfo {
@@ -228,41 +244,43 @@ impl Provider {
 
     /// The provider's categories (live, movies, series; counts 0) without the big lists: picked before a
     /// new playlist is added. Plain M3U playlists have none here.
-    pub fn fetch_categories(&self) -> Result<Vec<Category>, CoreError> {
+    pub async fn fetch_categories(&self) -> Result<Vec<Category>, CoreError> {
         if self.m3u.is_some() { return Ok(vec![]); }
         let mut out = vec![];
         for (action, kind) in [("get_live_categories", ContentKind::Live), ("get_vod_categories", ContentKind::Movie), ("get_series_categories", ContentKind::Series)] {
-            let v = self.client.action(action, "", |_, _| {})
-                .ok_or_else(|| CoreError::Network { message: "Couldn't load the categories".into() })?;
-            out.extend(parse_categories(&v, kind));
+            out.extend(self.client.list(action, |_, _| {}, &mut |_| {}, &|c| parse_category(c, kind)).await
+                .ok_or_else(|| CoreError::Network { message: "Couldn't load the categories".into() })?);
         }
         Ok(out)
     }
 
     /// Downloads the whole catalog, one big list at a time, each retried 3x.
     /// A list that still fails keeps its previous copy (same playlist only).
-    pub fn sync(&self, listener: Box<dyn SyncListener>) -> Result<SyncSummary, CoreError> {
+    pub async fn sync(&self, listener: Box<dyn SyncListener>) -> Result<SyncSummary, CoreError> {
         let say = |m: &str| listener.on_progress(m.to_string());
         if let Some(url) = &self.m3u {
-            return self.sync_m3u(url, &say);
+            return self.sync_m3u(url, &say).await;
         }
-        let mut skipped = vec![];
-        let mut fetch = |action: &str, label: &str| {
-            say(label);
-            let r = self.client.action_with(action, "", |n, err| say(&format!("Retrying {label} ({n}/3): {err}")),
-                &mut |b| say(&format!("{label} ({:.1} MB)", b as f64 / 1_048_576.0)));
-            if r.is_none() {
-                skipped.push(action.to_string());
-            }
-            r
-        };
-
-        let live_cats = fetch("get_live_categories", "Live categories");
-        let live = fetch("get_live_streams", "Live channels");
-        let vod_cats = fetch("get_vod_categories", "Movie categories");
-        let vod = fetch("get_vod_streams", "Movies");
-        let ser_cats = fetch("get_series_categories", "Series categories");
-        let ser = fetch("get_series", "Series");
+        let retry = |label: &str, n: u32, err: &str| say(&format!("Retrying {label} ({n}/3): {err}"));
+        let size = |label: &str, b: u64| say(&format!("{label} ({:.1} MB)", b as f64 / 1_048_576.0));
+        // Item by item: only the finished rows are kept, never the whole reply.
+        say("Live categories");
+        let live_cats = self.client.list("get_live_categories", |n, err| retry("Live categories", n, err), &mut |b| size("Live categories", b), &|v| parse_category(v, ContentKind::Live)).await;
+        say("Live channels");
+        let live = self.client.list("get_live_streams", |n, err| retry("Live channels", n, err), &mut |b| size("Live channels", b), &|v| parse_channel(v, self.logos.read().unwrap().as_ref())).await;
+        say("Movie categories");
+        let vod_cats = self.client.list("get_vod_categories", |n, err| retry("Movie categories", n, err), &mut |b| size("Movie categories", b), &|v| parse_category(v, ContentKind::Movie)).await;
+        say("Movies");
+        let vod = self.client.list("get_vod_streams", |n, err| retry("Movies", n, err), &mut |b| size("Movies", b), &parse_movie).await;
+        say("Series categories");
+        let ser_cats = self.client.list("get_series_categories", |n, err| retry("Series categories", n, err), &mut |b| size("Series categories", b), &|v| parse_category(v, ContentKind::Series)).await;
+        say("Series");
+        let ser = self.client.list("get_series", |n, err| retry("Series", n, err), &mut |b| size("Series", b), &parse_one_series).await;
+        let skipped: Vec<String> = [
+            ("get_live_categories", live_cats.is_none()), ("get_live_streams", live.is_none()),
+            ("get_vod_categories", vod_cats.is_none()), ("get_vod_streams", vod.is_none()),
+            ("get_series_categories", ser_cats.is_none()), ("get_series", ser.is_none()),
+        ].into_iter().filter(|(_, failed)| *failed).map(|(a, _)| a.to_string()).collect();
         if skipped.len() == 6 {
             return Err(CoreError::Network {
                 message: "The provider closed every download. Check your connection or VPN.".into(),
@@ -272,20 +290,19 @@ impl Provider {
         say("Saving");
         let mut cat = self.catalog.write().unwrap();
         let same = cat.synced_for == self.owner;
-        let logos = self.logos.read().unwrap();
 
         if let Some(v) = live {
-            cat.channels = parse_channels(&v, logos.as_ref());
+            cat.channels = v;
         } else if !same {
             cat.channels.clear();
         }
         if let Some(v) = vod {
-            cat.movies = parse_movies(&v);
+            cat.movies = v;
         } else if !same {
             cat.movies.clear();
         }
         if let Some(v) = ser {
-            cat.series = parse_series(&v);
+            cat.series = v;
         } else if !same {
             cat.series.clear();
         }
@@ -294,7 +311,7 @@ impl Provider {
         let mut cats = vec![];
         for (kind, v) in [(ContentKind::Live, live_cats), (ContentKind::Movie, vod_cats), (ContentKind::Series, ser_cats)] {
             match v {
-                Some(v) => cats.extend(parse_categories(&v, kind)),
+                Some(v) => cats.extend(v),
                 None if same => cats.extend(old.iter().filter(|c| c.kind == kind).cloned()),
                 None => {}
             }
@@ -315,12 +332,12 @@ impl Provider {
     pub fn save(&self, path: String) -> Result<(), CoreError> {
         let cat = self.catalog.read().unwrap();
         let bytes = serde_json::to_vec(&*cat).map_err(|e| CoreError::Storage { message: e.to_string() })?;
-        std::fs::write(&path, bytes).map_err(|e| CoreError::Storage { message: e.to_string() })
+        crate::fsx::write(&path, bytes).map_err(|e| CoreError::Storage { message: e.to_string() })
     }
 
     /// Returns false when there is no cache, or it belongs to another playlist.
     pub fn load(&self, path: String) -> bool {
-        let Ok(bytes) = std::fs::read(&path) else { return false };
+        let Ok(bytes) = crate::fsx::read(&path) else { return false };
         let Ok(cat) = serde_json::from_slice::<Catalog>(&bytes) else { return false };
         if cat.synced_for != self.owner {
             return false;
@@ -500,42 +517,50 @@ impl Provider {
     }
 
     /// All episodes of a series, sorted by season then episode.
-    pub fn episodes(&self, series_id: String) -> Result<Vec<Episode>, CoreError> {
+    pub async fn episodes(&self, series_id: String) -> Result<Vec<Episode>, CoreError> {
         let v = self
             .client
             .action("get_series_info", &format!("&series_id={series_id}"), |_, _| {})
+            .await
             .ok_or_else(|| CoreError::Network { message: "Could not load episodes".into() })?;
         Ok(parse_episodes(&v))
     }
 
     /// Guide for one channel: external guide first (provider EPG is often
     /// wrong), provider as fallback. Cached 30 min per channel.
-    pub fn epg(&self, stream_id: String) -> Vec<Programme> {
+    pub async fn epg(&self, stream_id: String) -> Vec<Programme> {
         if let Some((t, list)) = self.epg_cache.read().unwrap().get(&stream_id) {
             if t.elapsed() < Duration::from_secs(1800) {
                 return list.clone();
             }
         }
         let channel = self.catalog.read().unwrap().channels.iter().find(|c| c.stream_id == stream_id).cloned();
-        let ext = channel.as_ref().and_then(|c| {
-            let idx = self.external_index()?;
-            epg::external(&self.client, &idx, &c.raw_name, c.epg_id.as_deref())
-        });
+        let mut ext = None;
+        if let Some(c) = &channel {
+            if let Some(idx) = self.external_index().await {
+                ext = epg::external(&self.client, &idx, &c.raw_name, c.epg_id.as_deref()).await;
+            }
+        }
         // M3U has no player_api to ask; the external guide is all there is.
-        let list = ext.unwrap_or_else(|| if self.m3u.is_some() { vec![] } else { epg::provider(&self.client, &stream_id) });
+        let list = match ext {
+            Some(l) => l,
+            None if self.m3u.is_some() => vec![],
+            None => epg::provider(&self.client, &stream_id).await,
+        };
         self.epg_cache.write().unwrap().insert(stream_id, (Instant::now(), list.clone()));
         list
     }
 }
 
+#[maybe_async::maybe_async]
 impl Provider {
     /// M3U sync: one download (3 tries), parse, replace the catalog.
-    fn sync_m3u(&self, url: &str, say: &dyn Fn(&str)) -> Result<SyncSummary, CoreError> {
+    async fn sync_m3u(&self, url: &str, say: &dyn Fn(&str)) -> Result<SyncSummary, CoreError> {
         say("Playlist");
         let mut text = None;
         let mut last = String::new();
         for n in 1..=3 {
-            match self.client.get_text(url) {
+            match self.client.get_text(url).await {
                 Ok(t) => { text = Some(t); break; }
                 Err(e) => { last = e.to_string(); say(&format!("Retrying playlist ({n}/3): {last}")); }
             }
@@ -555,27 +580,21 @@ impl Provider {
         Ok(SyncSummary { live: cat.channels.len() as u32, movies: cat.movies.len() as u32, series: 0, skipped: vec![] })
     }
 
-    fn external_index(&self) -> Option<Arc<KeyIndex>> {
+    async fn external_index(&self) -> Option<Arc<KeyIndex>> {
         if let Some((t, idx)) = self.ext_epg.read().unwrap().as_ref() {
             if t.elapsed() < Duration::from_secs(6 * 3600) {
                 return Some(idx.clone());
             }
         }
-        let v = self.client.get_json(&format!("{}index.json", epg::EXT_BASE))?;
+        let v = self.client.get_json(&format!("{}index.json", epg::EXT_BASE)).await?;
         let idx = Arc::new(serde_json::from_value::<KeyIndex>(v).ok()?);
         *self.ext_epg.write().unwrap() = Some((Instant::now(), idx.clone()));
         Some(idx)
     }
 }
 
-fn parse_categories(v: &Value, kind: ContentKind) -> Vec<Category> {
-    v.as_array()
-        .map(|a| {
-            a.iter()
-                .map(|c| Category { id: field(c, "category_id"), name: field(c, "category_name"), kind, count: 0 })
-                .collect()
-        })
-        .unwrap_or_default()
+fn parse_category(c: &Value, kind: ContentKind) -> Category {
+    Category { id: field(c, "category_id"), name: field(c, "category_name"), kind, count: 0 }
 }
 
 fn count_categories(cats: &mut [Category], cat: &Catalog) {
@@ -594,57 +613,46 @@ fn count_categories(cats: &mut [Category], cat: &Catalog) {
     }
 }
 
-fn parse_channels(v: &Value, logos: Option<&KeyIndex>) -> Vec<Channel> {
-    let Some(a) = v.as_array() else { return vec![] };
-    a.iter()
-        .map(|s| {
-            let raw = field(s, "name");
-            let epg_id = opt_field(s, "epg_channel_id");
-            let alt_logo = logos.and_then(|l| l.lookup(&raw, epg_id.as_deref())).map(str::to_string);
-            let logo = opt_field(s, "stream_icon").or_else(|| alt_logo.clone());
-            Channel {
-                stream_id: field(s, "stream_id"),
-                name: names::clean_channel_name(&raw),
-                raw_name: raw,
-                category_id: field(s, "category_id"),
-                logo,
-                alt_logo,
-                epg_id,
-                archive_days: s.get("tv_archive_duration").map(as_i64).unwrap_or(0).max(0) as u32,
-            }
-        })
-        .collect()
+fn parse_channel(s: &Value, logos: Option<&KeyIndex>) -> Channel {
+    let raw = field(s, "name");
+    let epg_id = opt_field(s, "epg_channel_id");
+    let alt_logo = logos.and_then(|l| l.lookup(&raw, epg_id.as_deref())).map(str::to_string);
+    let logo = opt_field(s, "stream_icon").or_else(|| alt_logo.clone());
+    Channel {
+        stream_id: field(s, "stream_id"),
+        name: names::clean_channel_name(&raw),
+        raw_name: raw,
+        category_id: field(s, "category_id"),
+        logo,
+        alt_logo,
+        epg_id,
+        archive_days: s.get("tv_archive_duration").map(as_i64).unwrap_or(0).max(0) as u32,
+    }
 }
 
-fn parse_movies(v: &Value) -> Vec<Movie> {
-    let Some(a) = v.as_array() else { return vec![] };
-    a.iter()
-        .map(|s| Movie {
-            stream_id: field(s, "stream_id"),
-            name: field(s, "name").trim().to_string(),
-            category_id: field(s, "category_id"),
-            poster: opt_field(s, "stream_icon"),
-            rating: field(s, "rating").parse().unwrap_or(0.0),
-            year: opt_field(s, "year").or_else(|| opt_field(s, "releaseDate")),
-            extension: opt_field(s, "container_extension"),
-            added: s.get("added").map(as_i64).unwrap_or(0),
-        })
-        .collect()
+fn parse_movie(s: &Value) -> Movie {
+    Movie {
+        stream_id: field(s, "stream_id"),
+        name: field(s, "name").trim().to_string(),
+        category_id: field(s, "category_id"),
+        poster: opt_field(s, "stream_icon"),
+        rating: field(s, "rating").parse().unwrap_or(0.0),
+        year: opt_field(s, "year").or_else(|| opt_field(s, "releaseDate")),
+        extension: opt_field(s, "container_extension"),
+        added: s.get("added").map(as_i64).unwrap_or(0),
+    }
 }
 
-fn parse_series(v: &Value) -> Vec<Series> {
-    let Some(a) = v.as_array() else { return vec![] };
-    a.iter()
-        .map(|s| Series {
-            series_id: field(s, "series_id"),
-            name: field(s, "name").trim().to_string(),
-            category_id: field(s, "category_id"),
-            cover: opt_field(s, "cover"),
-            rating: field(s, "rating").parse().unwrap_or(0.0),
-            year: opt_field(s, "year").or_else(|| opt_field(s, "releaseDate")),
-            added: s.get("last_modified").map(as_i64).unwrap_or(0),
-        })
-        .collect()
+fn parse_one_series(s: &Value) -> Series {
+    Series {
+        series_id: field(s, "series_id"),
+        name: field(s, "name").trim().to_string(),
+        category_id: field(s, "category_id"),
+        cover: opt_field(s, "cover"),
+        rating: field(s, "rating").parse().unwrap_or(0.0),
+        year: opt_field(s, "year").or_else(|| opt_field(s, "releaseDate")),
+        added: s.get("last_modified").map(as_i64).unwrap_or(0),
+    }
 }
 
 /// Xtream timeshift start: "YYYY-MM-DD:HH-MM" in UTC (same as v9's fmtCatchupStart).
@@ -784,12 +792,16 @@ mod tests {
     #[test]
     fn channels_get_clean_names_and_index_logos() {
         let idx: KeyIndex = serde_json::from_str(r#"{"urls":["cnn.png"],"ids":{},"names":{"cnn":0}}"#).unwrap();
-        let v: Value = serde_json::from_str(
+        let ch = xtream::map_list(
             r#"[{"stream_id":7,"name":"US: CNN HD","category_id":"3","stream_icon":"","epg_channel_id":null,"tv_archive_duration":"2"},
                 {"stream_id":"8","name":"Mine","category_id":3,"stream_icon":"mine.png"}]"#,
+            &|v| parse_channel(v, Some(&idx)),
         )
         .unwrap();
-        let ch = parse_channels(&v, Some(&idx));
+        assert!(xtream::map_list("<html>busy</html>", &parse_movie).is_none()); // not JSON = failed, never "empty"
+        assert!(xtream::map_list("[{}] trailing", &parse_movie).is_none());
+        assert!(xtream::map_list("[{\"stream_id\":1},", &parse_movie).is_none()); // cut mid-download
+        assert_eq!(xtream::map_list("{}", &parse_movie).map(|v| v.len()), Some(0));
         assert_eq!(ch[0].name, "CNN HD");
         assert_eq!(ch[0].stream_id, "7");
         assert_eq!(ch[0].logo.as_deref(), Some("cnn.png"));
@@ -910,20 +922,21 @@ fn fold_accent(c: char) -> char {
 }
 
 /// QR code for `text` (the share link): `size` x `size` modules, row by row, true = dark.
-#[derive(uniffi::Record)]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct QrCode {
     pub size: u32,
     pub modules: Vec<bool>,
 }
 
 /// "EN - The Drop (2024) 1080p" -> ("The Drop", "2024"): the core's title cleaner, for the app's source search.
-#[uniffi::export]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 pub fn clean_name(raw: String) -> tmdb::RelatedTitle {
     let (title, year) = tmdb::clean_title(&raw);
     tmdb::RelatedTitle { title, year }
 }
 
-#[uniffi::export]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 pub fn qr_code(text: String) -> Option<QrCode> {
     let q = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::M).ok()?;
     let size = q.width() as u32;
@@ -932,7 +945,8 @@ pub fn qr_code(text: String) -> Option<QrCode> {
 
 // ---------------------------------------------------------------- adaptive source lineup
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct SourceCandidate {
     pub url: String,
     pub height: u32,
@@ -953,7 +967,8 @@ pub struct SourceCandidate {
     pub order: u32,
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(uniffi::Record))]
 pub struct RankedSource {
     pub url: String,
     /// Estimated sustained bitrate required (with 25% headroom) in bits/sec.
@@ -1001,7 +1016,7 @@ fn quality_rung(height: u32, screen_4k: bool) -> u8 {
 /// Ranks every candidate (provider copies + scraped sources in one unified pool) for Auto playback:
 /// reachable links first, preferred audio language first, screen-capped highest resolution first,
 /// then bandwidth sustainability on that host, format richness, and discovery priority.
-#[uniffi::export]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 pub fn lineup_sources(
     candidates: Vec<SourceCandidate>,
     screen_4k: bool,
@@ -1099,3 +1114,4 @@ mod lineup_tests {
         assert!(!ranked[2].sustainable);
     }
 }
+

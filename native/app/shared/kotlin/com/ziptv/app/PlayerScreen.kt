@@ -333,8 +333,8 @@ fun BoxScope.PlayerStatus(model: AppModel, compact: Boolean = false) {
                     .background(Z.accentGradient).clickable { model.retryNow() }.padding(horizontal = 18.dp, vertical = 8.dp))
         } else {
             CircularProgressIndicator(Modifier.size(if (compact) 22.dp else 34.dp), color = Z.focus, strokeWidth = 3.dp)
-            Text(finding ?: if (model.retry == 0) "Loading…" else "Retrying (${model.retry} of 4)…", Modifier.padding(top = if (compact) 6.dp else 10.dp),
-                color = Color.White, style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium)
+            Text(finding ?: if (model.retry == 0) "Loading…" else "Retrying (${model.retry} of 4)…", Modifier.padding(top = if (compact) 6.dp else 10.dp).widthIn(max = 220.dp), // between the skip buttons
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = Color.White, style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium)
         }
     }
 }

@@ -134,18 +134,12 @@ class Sports(private val model: AppModel) {
         model.playChannel(s.channel, showing[g.id].orEmpty().map { it.channel }, full = true) // up/down goes through the game's channels
     }
 
-    private fun get(l: League, now: Long): String {
+    private suspend fun get(l: League, now: Long): String {
         val day = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = TimeZone.getTimeZone("America/New_York") } // ESPN's days
         // Cricket comes as one list of everything on now and next, and takes no dates.
         val query = if (l == CRICKET) "" else "&league=${l.slug}&dates=" + day.format(Date(now - 6 * 3_600_000)) + "-" + day.format(Date(now + 24 * 3_600_000))
-        val c = URL("https://site.web.api.espn.com/apis/v2/scoreboard/header?sport=${l.sport}&region=us&lang=en$query").openConnection() as HttpURLConnection
-        c.connectTimeout = 10_000; c.readTimeout = 15_000
-        c.setRequestProperty("Accept-Encoding", "gzip")
-        try {
-            if (c.responseCode != 200) throw java.io.IOException("HTTP ${c.responseCode}")
-            val s = if (c.contentEncoding == "gzip") java.util.zip.GZIPInputStream(c.inputStream) else c.inputStream
-            return s.use { it.readBytes().toString(Charsets.UTF_8) }
-        } finally { c.disconnect() }
+        return httpText("https://site.web.api.espn.com/apis/v2/scoreboard/header?sport=${l.sport}&region=us&lang=en$query",
+            mapOf("Accept-Encoding" to "gzip"), connectMs = 10_000, readMs = 15_000)
     }
 
     internal companion object {

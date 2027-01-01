@@ -173,10 +173,12 @@ class WatchTogether(private val model: AppModel) {
         val id = content.streamId
         settleUntil = System.currentTimeMillis() + 6000 // let the stream open before policing drift
         // Opened like Continue Watching does: built-in ("ext:") titles have no provider address, only sources to look up.
-        val year = if (movie) lib.moviesByIds(listOf(id)).firstOrNull()?.year else null
+        model.scope.launch {
+        val year = if (movie) withContext(Dispatchers.IO) { lib.moviesByIds(listOf(id)).firstOrNull()?.year } else null
         model.resume(com.ziptv.core.WatchProgress(if (movie) "movie:$id" else "episode:$id",
             if (movie) com.ziptv.core.ContentKind.MOVIE else com.ziptv.core.ContentKind.SERIES, content.name, year ?: "Watch Together",
             content.logo.ifBlank { null }, id, content.ext.ifBlank { null }, Extras.imdbOf(id)?.takeIf { !movie }?.let(Extras::extId), 0, 0, 0))
+        }
     }
 
     /** Guest: match the host's pause state; hard-seek only when > 2 s off (micro-seeks judder). */

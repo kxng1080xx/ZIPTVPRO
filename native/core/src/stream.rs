@@ -162,7 +162,8 @@ pub fn probe_source_url(url: &str, headers: &[(String, String)], probe_bytes: u3
     }
 
     let start = Instant::now();
-    let Ok(resp) = get_with(&agent, url, Some(format!("bytes=0-{}", max_b - 1)), headers) else { return fail };
+    // Asked for like a player does: a host over its download limit still hands out a small piece.
+    let Ok(resp) = get_with(&agent, url, Some("bytes=0-".into()), headers) else { return fail };
     let ct = resp.header("content-type").unwrap_or("").to_ascii_lowercase();
     if ct.starts_with("text/html") {
         return fail;

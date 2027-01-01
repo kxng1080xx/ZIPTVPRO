@@ -57,9 +57,10 @@ struct ExtListing {
     end_timestamp: String,
 }
 
-pub fn external(client: &Client, index: &KeyIndex, name: &str, epg_id: Option<&str>) -> Option<Vec<Programme>> {
+#[maybe_async::maybe_async]
+pub async fn external(client: &Client, index: &KeyIndex, name: &str, epg_id: Option<&str>) -> Option<Vec<Programme>> {
     let file = index.lookup(name, epg_id)?;
-    let v = client.get_json(&format!("{EXT_BASE}ch/{file}.json"))?;
+    let v = client.get_json(&format!("{EXT_BASE}ch/{file}.json")).await?;
     let list: Vec<ExtListing> = serde_json::from_value(v).ok()?;
     let out: Vec<Programme> = list
         .into_iter()
@@ -73,9 +74,10 @@ pub fn external(client: &Client, index: &KeyIndex, name: &str, epg_id: Option<&s
     (!out.is_empty()).then_some(out)
 }
 
-pub fn provider(client: &Client, stream_id: &str) -> Vec<Programme> {
+#[maybe_async::maybe_async]
+pub async fn provider(client: &Client, stream_id: &str) -> Vec<Programme> {
     // get_simple_data_table returns the full schedule; get_short_epg often only past items.
-    let Some(v) = client.action("get_simple_data_table", &format!("&stream_id={stream_id}"), |_, _| {}) else {
+    let Some(v) = client.action("get_simple_data_table", &format!("&stream_id={stream_id}"), |_, _| {}).await else {
         return vec![];
     };
     let Some(list) = v.get("epg_listings").and_then(|l| l.as_array()) else { return vec![] };

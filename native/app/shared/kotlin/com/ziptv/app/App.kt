@@ -1,6 +1,5 @@
 package com.ziptv.app
 
-import coil3.request.crossfade
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -124,21 +123,7 @@ private const val IMAGE_UA = "ZIPTVPro/10 (+https://github.com/kxng1080xx/ZIPTVP
 
 @Composable
 fun App(model: AppModel) {
-    coil3.compose.setSingletonImageLoaderFactory { ctx ->
-        coil3.ImageLoader.Builder(ctx).crossfade(true)
-            // Posters kept in the app's own folder (Coil's default on PC is %TEMP%, which Windows cleanup empties).
-            .diskCache {
-                coil3.disk.DiskCache.Builder().directory(okio.Path.Companion.run { java.io.File(model.platform.dataDir, "images").toOkioPath() })
-                    .maxSizeBytes(512L * 1024 * 1024).build()
-            }
-            .components { // images fade in
-            add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = {
-                okhttp3.OkHttpClient.Builder()
-                    .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", IMAGE_UA).build()) }
-                    .build()
-            }))
-        }.build()
-    }
+    coil3.compose.setSingletonImageLoaderFactory { ctx -> imageLoader(ctx, model.platform.dataDir, IMAGE_UA) }
     ZipTheme(model.platform.device) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Z.bg).padding(model.platform.cutoutPadding())) {
             // TV and desktop always get the wide layout; touch decides by width (tablets/landscape).
@@ -677,7 +662,7 @@ private fun ReminderBanner(model: AppModel, modifier: Modifier) {
             Text("Starting now on ${r.channelName}", color = Z.textMuted, style = MaterialTheme.typography.bodyMedium)
         }
         TextButton(onClick = {
-            lib?.channelsByIds(listOf(r.streamId))?.firstOrNull()?.let { model.playChannel(it, listOf(it), full = true) }
+            model.playReminder(r)
             model.dueReminder = null
         }, modifier = Modifier.focusRing()) { Text("Watch", color = Z.focus) }
         TextButton(onClick = { model.dueReminder = null }, modifier = Modifier.focusRing()) { Text("Dismiss", color = Z.textMuted) }

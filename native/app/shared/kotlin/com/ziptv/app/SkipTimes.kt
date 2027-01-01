@@ -22,9 +22,7 @@ object SkipTimes {
     private const val ANISKIP = "https://api.aniskip.com/v2/skip-times"
     private val cache = ConcurrentHashMap<String, List<Segment>>()
 
-    private fun get(url: String): String? = runCatching {
-        URL(url).openConnection().apply { connectTimeout = 8_000; readTimeout = 10_000 }.getInputStream().bufferedReader().use { it.readText() }
-    }.getOrNull()
+    private suspend fun get(url: String): String? = runCatching { httpText(url, connectMs = 8_000, readMs = 10_000) }.getOrNull()
 
     private fun JSONObject.span(key: String, kind: Segment.Kind): Segment? {
         val o = optJSONObject(key) ?: return null
@@ -33,13 +31,13 @@ object SkipTimes {
         return if (s >= 0 && e > s) Segment(kind, (s * 1000).toLong(), (e * 1000).toLong()) else null
     }
 
-    private fun introDb(imdb: String, season: Int?, episode: Int?): List<Segment> {
+    private suspend fun introDb(imdb: String, season: Int?, episode: Int?): List<Segment> {
         val q = if (season == null || episode == null) "imdb_id=$imdb&is_movie=true" else "imdb_id=$imdb&season=$season&episode=$episode"
         val o = get("$INTRODB?$q")?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return emptyList()
         return listOfNotNull(o.span("intro", Segment.Kind.Intro), o.span("recap", Segment.Kind.Recap), o.span("outro", Segment.Kind.Credits))
     }
 
-    private fun aniSkip(mal: String, episode: Int): List<Segment> {
+    private suspend fun aniSkip(mal: String, episode: Int): List<Segment> {
         val o = get("$ANISKIP/$mal/$episode?types=op&types=ed&types=recap&types=mixed-op&types=mixed-ed&episodeLength=0")
             ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return emptyList()
         if (!o.optBoolean("found")) return emptyList()
@@ -62,7 +60,7 @@ object SkipTimes {
     }
 
     /** The anime's MAL id and episode number for AniSkip: per-season entries first, else one long show + overall number. */
-    private fun malTarget(imdb: String, season: Int, episode: Int): Pair<String, Int>? {
+    private suspend fun malTarget(imdb: String, season: Int, episode: Int): Pair<String, Int>? {
         val arm = get("https://arm.haglund.dev/api/v2/imdb?id=$imdb")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return null
         val tv = (0 until arm.length()).map { arm.getJSONObject(it) }
             .filter { it.optString("media") in setOf("TV", "ONA") && it.has("myanimelist") }

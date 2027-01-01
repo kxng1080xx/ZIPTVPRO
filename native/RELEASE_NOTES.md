@@ -1,3 +1,15 @@
+## ZIPTV Pro 12.3.0
+
+**New**
+- Resuming a movie or episode goes straight to the link you were watching. It only searches again if that link has stopped working.
+- Best quality first: on 4K screens every 4K link is tried, then every 1080p link, then 720p. 720p is never picked while a 1080p link works.
+- When 4K won't play, the app says why before it switches to 1080p.
+
+**Fixes**
+- Slow links get more time to start and to buffer, so working links are no longer dropped too early.
+- Home loads from the top down: Continue watching first, Game Day after.
+- Live TV: the guide under the player is no longer cut off.
+
 ## ZIPTV Pro 12.2.2
 
 **Fixes**
