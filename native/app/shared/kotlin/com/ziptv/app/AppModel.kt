@@ -187,7 +187,7 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     /** Phone: the TV this phone is driving. */
     val remote = RemoteControl(File(platform.dataDir), platform.deviceName, scope, ::onTvNow) { error = it }
     /** TV: lets phones drive this app. */
-    val remoteHost = if (platform.device == DeviceClass.Tv && platform.updatePlatform != "tizen") // a Tizen app can't listen on the LAN
+    val remoteHost = if (platform.device == DeviceClass.Tv)
         RemoteHost(File(platform.dataDir), platform.deviceName, scope, { remoteStatus() }, { remoteCommand(it) }) else null
 
     var playlists by mutableStateOf(store.load()); private set
@@ -210,6 +210,9 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
     var device by mutableStateOf<DeviceState?>(null); private set
     var error by mutableStateOf<String?>(null)
     var tab by mutableStateOf(Tab.Home)
+    /** Settings opens on Downloads with this group unfolded, once ([Downloads.groupOf]). */
+    var downloadsFor: String? = null
+    fun openDownloads(group: String) { downloadsFor = group; tab = Tab.Settings }
 
     // ------------------------------------------------------------ web tabs
     // Websites added on /connect, shown as tabs (one per site); kept on disk so they show offline.
@@ -654,28 +657,6 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
         profiles.remove(id)
     }
 
-    /** Step 1 of adding: checks the login and lists the provider's categories to choose from.
-     *  Empty list = nothing to choose (plain M3U, or the categories didn't load); error = bad login. */
-    fun checkPlaylist(p: Playlist, onDone: (List<com.ziptv.core.Category>, String?) -> Unit) {
-        scope.launch {
-            val r = withContext(Dispatchers.IO) {
-                try {
-                    val prov = Provider(p.server, p.username, p.password)
-                    prov.login()
-                    Result.success(runCatching { prov.fetchCategories() }.getOrDefault(emptyList()))
-                } catch (e: CoreException) { Result.failure(e) }
-            }
-            r.onSuccess { onDone(it, null) }.onFailure { onDone(emptyList(), it.message ?: "Could not sign in") }
-        }
-    }
-
-    /** Start without an IPTV provider: movies and series from the built-in sources only (no Live TV). */
-    fun useWithoutProvider() {
-        val p = playlists.firstOrNull { it.noProvider } ?: Playlist("Built-in sources", "", "", "")
-        if (p !in playlists) { playlists = playlists + p; store.save(playlists) }
-        open(p)
-    }
-
     /** Provider account (expiry, connections) per playlist id, for Settings. null = couldn't check. */
     val accounts = androidx.compose.runtime.mutableStateMapOf<String, com.ziptv.core.AccountInfo?>()
 
@@ -685,28 +666,6 @@ class AppModel(val platform: Platform, val scope: CoroutineScope) {
             scope.launch {
                 accounts[p.id] = withContext(Dispatchers.IO) { runCatching { Provider(p.server, p.username, p.password).login() }.getOrNull() }
             }
-        }
-    }
-
-    /** Validates the login first, so a typo never leaves a broken playlist saved. */
-    fun add(p: Playlist, onDone: (String?) -> Unit) {
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    Provider(p.server, p.username, p.password).login()
-                    // Mirror to the cloud so the admin panel sees it (best-effort).
-                    val rid = runCatching { cloud.addPlaylist(p.name, p.server, p.username, p.password, p.hiddenCategories) }.getOrNull()
-                    Result.success(p.copy(remoteId = rid?.ifBlank { null }))
-                } catch (e: CoreException) {
-                    Result.failure(e)
-                }
-            }
-            result.onSuccess { saved ->
-                playlists = listOf(saved) + playlists.filterNot { it.id == saved.id }
-                store.save(playlists)
-                open(saved)
-                onDone(null)
-            }.onFailure { onDone(it.message ?: "Could not sign in") }
         }
     }
 
@@ -2283,17 +2242,6 @@ internal fun cardId(p: WatchProgress): String = p.seriesId?.let { "series:$it" }
 /** Without the cards taken off since they were last watched, on this device or the paired one. */
 internal fun notRemoved(cont: List<WatchProgress>, removed: Map<String, Long>): List<WatchProgress> =
     cont.filter { it.updatedAt > (removed[cardId(it)] ?: -1) }
-
-/** "http://host:8080/get.php?username=U&password=P&type=m3u_plus" -> (host, U, P). */
-fun parseM3uUrl(url: String): Triple<String, String, String>? {
-    val q = url.substringAfter('?', "")
-    if (q.isEmpty()) return null
-    val params = q.split('&').associate { it.substringBefore('=') to java.net.URLDecoder.decode(it.substringAfter('=', ""), "UTF-8") }
-    val user = params["username"] ?: return null
-    val pass = params["password"] ?: return null
-    val host = url.substringBefore('?').substringBeforeLast('/')
-    return Triple(host, user, pass)
-}
 
 /** "FHD", "4K"… from the provider's raw channel name. */
 fun qualityBadge(rawName: String): String? {

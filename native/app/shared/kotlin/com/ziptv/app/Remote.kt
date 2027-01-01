@@ -16,6 +16,8 @@ data class FoundTv(val id: String, val name: String, val host: String, val port:
 data class RemoteNow(
     val state: String, val title: String, val subtitle: String, val image: String?, val live: Boolean, val skips: Boolean,
     val positionMs: Long, val durationMs: Long, val volume: Int, val muted: Boolean, val error: String?, val item: Playable?,
+    /** It takes arrows, OK and Back from the phone. A Samsung TV doesn't. */
+    val keys: Boolean,
 )
 
 // ------------------------------------------------------------------ messages
@@ -48,17 +50,18 @@ internal fun JSONObject.toPlayable(): Playable? {
 }
 
 internal fun JSONObject.toNow() = RemoteNow(optString("state", "idle"), optString("title"), optString("subtitle"), str("image"), optBoolean("live"),
-    optBoolean("skips"), optLong("pos"), optLong("dur"), optInt("vol", 100), optBoolean("muted"), str("error"), optJSONObject("item")?.toPlayable())
+    optBoolean("skips"), optLong("pos"), optLong("dur"), optInt("vol", 100), optBoolean("muted"), str("error"), optJSONObject("item")?.toPlayable(), optBoolean("keys", true))
 
 /** The TV's answer to "what's on": sent to connected phones every second. */
 internal fun AppModel.remoteStatus(): JSONObject {
-    val item = nowPlaying ?: return JSONObject().put("state", "idle").put("vol", player.volume).put("muted", player.muted)
+    val keys = platform.updatePlatform != "tizen"
+    val item = nowPlaying ?: return JSONObject().put("keys", keys).put("state", "idle").put("vol", player.volume).put("muted", player.muted)
     val state = when (player.state.value) {
         PlayerState.Playing -> "playing"
         PlayerState.Paused -> "paused"
         else -> if (playError != null) "idle" else "loading"
     }
-    return JSONObject().put("state", state).put("title", item.title).put("subtitle", item.subtitle).putOpt("image", item.image).put("live", item.live)
+    return JSONObject().put("keys", keys).put("state", state).put("title", item.title).put("subtitle", item.subtitle).putOpt("image", item.image).put("live", item.live)
         .put("skips", if (item.live) zapList.size > 1 else item.kind == PlayKind.Episode && item.seriesId != null)
         .put("pos", if (item.live) 0 else player.positionMs()).put("dur", if (item.live) 0 else player.durationMs())
         .put("vol", player.volume).put("muted", player.muted).putOpt("error", playError)

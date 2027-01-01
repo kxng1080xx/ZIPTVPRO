@@ -75,8 +75,9 @@ fun main() {
     val model = AppModel(TizenPlatform(), MainScope())
     // The remote's Back (and Escape on a PC): the open screen's handler, or leave the app from the top.
     jsOnBack { backHandlers.lastOrNull { it.first() }?.second?.invoke()?.let { true } ?: false }
-    jsOnHidden { hidden -> if (hidden) model.player.stop() }
+    jsOnHidden { hidden -> if (hidden) { model.player.stop(); model.remoteHost?.stop() } else model.remoteHost?.start() }
     model.start()
+    model.remoteHost?.start()
     // No accessibility copy of every screen in the page: keeping it up to date costs the TV time on each key press.
     ComposeViewport(document.getElementById("compose")!!, configure = { isA11YEnabled = false }) {
         val fonts = LocalFontFamilyResolver.current

@@ -1229,18 +1229,6 @@ function viewSettings(v) {
       $('.bm', r).textContent = dot([p.active ? 'Playing' : p.host, u.status && u.status !== 'Active' ? u.status : '', +u.exp_date ? 'Expires ' + day(+u.exp_date) : '']);
     });
   });
-  var form = h(`<form class="sform hidden" autocomplete="on">
-    <input class="field f nr" name="host" placeholder="Server URL or M3U link" autocapitalize="off" spellcheck="false" inputmode="url">
-    <input class="field f nr" name="user" placeholder="Username" autocomplete="username" autocapitalize="off" spellcheck="false">
-    <input class="field f nr" name="pass" placeholder="Password" type="password" autocomplete="current-password">
-    <div class="btnrow"><a class="pb primary f" tabindex="0">${ic('add')}<span>Add playlist</span></a><span class="err bm muted" aria-live="polite"></span></div></form>`);
-  var submit = () => A.add(form.host.value, form.user.value, form.pass.value, x => { $('.err', form).textContent = x; }).then(ok => { if (ok) location.reload(); });
-  act($('.pb', form), submit);
-  $$('input', form).forEach(i => i.addEventListener('keydown', e => { if (e.keyCode === 13) { e.preventDefault(); submit(); } }));
-  form.onsubmit = e => { e.preventDefault(); submit(); };
-  row(g, 'add', 'Add playlist', '', () => { form.classList.toggle('hidden'); if (!form.classList.contains('hidden')) focus(form.host); });
-  g.appendChild(form);
-
   // Companion: one Continue Watching with the app on a PC or phone (the app shows its code in Settings > Companion).
   var cg = group('COMPANION'), pr = A.paired();
   if (pr) {

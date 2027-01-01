@@ -1,5 +1,6 @@
 // The TV service against a provider that cuts connections and checks headers. Run: node native/app/tizenApp/service.test.cjs
-const assert = require('assert'), http = require('http'), zlib = require('zlib');
+const assert = require('assert'), http = require('http'), zlib = require('zlib'), net = require('net'), dgram = require('dgram');
+process.env.ZIPTV_FIND_PORT = '18791'; process.env.ZIPTV_REMOTE_PORT = '18792';
 const svc = require('./src/wasmJsMain/resources/service/service.js');
 
 const file = Buffer.alloc(300000, 0).map((_, i) => i % 251);
@@ -64,6 +65,38 @@ const up = http.createServer((q, r) => {
 
   assert.equal((await fetch(`${P}/ping`, { headers: { origin: 'https://evil.test' } })).status, 403);
   assert.equal((await fetch(`${P}/ping`, { headers: { origin: 'null' } })).headers.get('access-control-allow-origin'), 'null');
+
+  // Phones: found over UDP, paired by the code on the TV, commands out, state back, back in without a code.
+  const ask = async (o) => (await fetch(`${P}/remote`, { method: 'POST', body: JSON.stringify(o) })).json();
+  const me = { id: 'tv1', name: 'Samsung TV', phones: {}, now: { state: 'playing', title: 'Dune' } };
+  const line = (o) => JSON.stringify(o) + '\n', wait = (ms) => new Promise((f) => setTimeout(f, ms));
+  const phone = (hello) => {
+    const c = net.connect(18792, '127.0.0.1'), got = []; let t = '';
+    c.on('data', (d) => { t += d; const l = t.split('\n'); t = l.pop(); l.forEach((x) => got.push(JSON.parse(x))); });
+    c.on('error', () => {}); c.write(line(hello));
+    return { c, got, ends: new Promise((f) => c.on('close', f)) };
+  };
+  let st = await ask(me); assert.equal(st.port, 18792);
+  const found = await new Promise((f) => { const u = dgram.createSocket('udp4'); u.on('message', (m) => { u.close(); f(JSON.parse(m)); }); u.send('ZIPTV-FIND-1', 18791, '127.0.0.1'); });
+  assert.deepEqual(found, { id: 'tv1', name: 'Samsung TV', port: 18792 });
+  const a = phone({ id: 'p1', name: 'Pixel\u0007' });
+  st = await ask(me); assert(st.pairing && st.pairing.phone === 'Pixel' && /^\d{4}$/.test(st.pairing.code), JSON.stringify(st));
+  a.c.write(line({ c: 'play' })); await wait(50); // a wrong code, not a command
+  assert(a.got[1].wrong); const pend = ask(me);
+  a.c.write(line({ code: st.pairing.code })); st = await pend;
+  assert(!st.pairing && !st.cmds.length && st.phones.p1.token === a.got[2].token && a.got[3].now.title === 'Dune', JSON.stringify([st, a.got]));
+  const pend2 = ask(me); await wait(30); a.c.write(line({ c: 'play', item: { title: 'É' } })); st = await pend2;
+  assert.deepEqual(st.cmds.map((x) => x.j), [{ c: 'play', item: { title: 'É' } }]);
+  const t0 = Date.now(); await ask({ ...me, errs: [{ to: st.cmds[0].from, err: 'No playlist' }] });
+  assert(Date.now() - t0 < 1500 && a.got.some((x) => x.err === 'No playlist'), 'the state goes out every second');
+  const token = a.got[2].token; a.c.destroy(); await wait(30);
+  const again = phone({ id: 'p1', token }); await wait(50); assert(again.got[0].ok && !again.got[0].token);
+  await ask({ do: 'forget' }); await again.ends;
+  const nope = phone({ id: 'p1', token }); await wait(50); assert.equal(nope.got[0].need, 'code'); await ask({ do: 'cancel' }); await nope.ends;
+  for (let i = 0; i < 5; i++) { const g = phone({ id: 'x' + i }); await wait(40); g.c.write(line({ code: 'nope' })); await wait(40); g.c.destroy(); await wait(20); }
+  const late = phone({ id: 'x9' }); await late.ends; assert(late.got[0].end, 'hanging up after each guess does not get round the limit');
+  await ask({ do: 'stop' }); const off = phone({ id: 'p1' }); await off.ends; assert(!off.got.length);
+
   console.log('service ok'); process.exit(0);
 });
 setTimeout(() => { console.error('timed out'); process.exit(1); }, 30000);

@@ -42,9 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,12 +50,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** First run / no playlists: activate with the device code (admin panel), or sign in manually. */
+/** No playlists: this device's code. Playlists only come from /connect. Also where a playlist whose first load failed lands. */
 @Composable
 fun WelcomeScreen(model: AppModel) {
-    var manual by remember { mutableStateOf(false) }
     val d = model.device
-    model.platform.BackHandler(enabled = manual) { manual = false }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(28.dp),
@@ -71,101 +66,19 @@ fun WelcomeScreen(model: AppModel) {
                 if (d.notice.isNotBlank()) Text(d.notice, color = Z.textMuted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
                 Spacer(Modifier.height(20.dp))
             }
-            if (!manual) {
-                Text("DEVICE ACTIVATION", color = Z.textMuted, style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(12.dp))
-                Text(model.cloud.deviceCode(), fontSize = 46.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
-                    letterSpacing = 8.sp, color = Z.focus)
-                Spacer(Modifier.height(10.dp))
-                Text("Give this code to your provider. Your playlist appears here automatically once it's added.",
-                    color = Z.textMuted, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(28.dp))
-                OutlinedButton(onClick = { manual = true }, modifier = Modifier.focusRing()) { Text("Enter playlist details instead") }
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(onClick = { model.useWithoutProvider() }, modifier = Modifier.focusRing()) { Text("Continue without a provider") }
-            } else {
-                PlaylistForm(model, onAdded = {})
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(onClick = { manual = false }, modifier = Modifier.focusRing()) { Text("Back to device activation") }
+            Text("DEVICE ACTIVATION", color = Z.textMuted, style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(12.dp))
+            Text(model.cloud.deviceCode(), fontSize = 46.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
+                letterSpacing = 8.sp, color = Z.focus)
+            Spacer(Modifier.height(10.dp))
+            val failed = model.playlists.firstOrNull()
+            Text(if (failed != null) "${failed.name} didn't load." else "Give this code to your provider. Your playlist appears here automatically once it's added.",
+                color = Z.textMuted, textAlign = TextAlign.Center)
+            if (failed != null) {
+                Spacer(Modifier.height(24.dp))
+                OutlinedButton(onClick = { model.open(failed) }, modifier = Modifier.focusRing()) { Text("Try again") }
             }
         }
-    }
-}
-
-@Composable
-fun PlaylistForm(model: AppModel, onAdded: () -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var autoName by remember { mutableStateOf("") }
-    var m3u by remember { mutableStateOf("") }
-    var server by remember { mutableStateOf("") }
-    var user by remember { mutableStateOf("") }
-    var pass by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    // Step 2 (after the login checks out): the provider's categories, ticked = synced.
-    var cats by remember { mutableStateOf<List<com.ziptv.core.Category>?>(null) }
-    var hidden by remember { mutableStateOf(setOf<String>()) }
-
-    val plainM3u = m3u.trim().let { it.startsWith("http", ignoreCase = true) && parseM3uUrl(it) == null }
-    fun build(): Playlist {
-        val link = m3u.trim()
-        // A plain M3U (not an Xtream get.php link) is saved as-is: empty username = M3U in the core.
-        return if (plainM3u) Playlist(name.ifBlank { hostPort(link) }, link, "", "")
-            else Playlist(name.ifBlank { hostPort(server) }, server.trim(), user.trim(), pass)
-    }
-    fun save() {
-        busy = true; error = null
-        model.add(build().copy(hiddenCategories = hidden.toList())) { err -> busy = false; error = err; if (err == null) onAdded() }
-    }
-    cats?.let { list ->
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            CategoryPicker(list, hidden) { hidden = it }
-            error?.let { Text(it, color = Z.live, style = MaterialTheme.typography.bodyMedium) }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { cats = null }, modifier = Modifier.height(52.dp).focusRing()) { Text("Back") }
-                Button(
-                    onClick = { save() },
-                    enabled = !busy && hidden.size < list.size,
-                    colors = ButtonDefaults.buttonColors(containerColor = Z.accent),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f).height(52.dp).focusRing(),
-                ) { Text(if (busy) "Adding…" else "Add playlist") }
-            }
-        }
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Field("M3U link (Xtream links fill the fields below)", m3u, KeyboardType.Uri) {
-            m3u = it
-            parseM3uUrl(it.trim())?.let { (h, u, p) ->
-                server = h; user = u; pass = p
-                if (name.isBlank() || name == autoName) { name = hostPort(h); autoName = name } // unless one was typed
-            }
-        }
-        Field("Playlist name", name) { name = it }
-        Field("Server (host and port)", server, KeyboardType.Uri) { server = it }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.weight(1f)) { Field("Username", user) { user = it } }
-            Box(Modifier.weight(1f)) { Field("Password", pass, KeyboardType.Password, secret = true) { pass = it } }
-        }
-        error?.let { Text(it, color = Z.live, style = MaterialTheme.typography.bodyMedium) }
-        Button(
-            onClick = {
-                busy = true; error = null
-                model.checkPlaylist(build()) { list, err ->
-                    busy = false
-                    when {
-                        err != null -> error = err
-                        list.isEmpty() -> save() // nothing to choose
-                        else -> { cats = list; hidden = emptySet() }
-                    }
-                }
-            },
-            enabled = !busy && (plainM3u || (server.isNotBlank() && user.isNotBlank() && pass.isNotBlank())),
-            colors = ButtonDefaults.buttonColors(containerColor = Z.accent),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth().height(52.dp).focusRing(),
-        ) { Text(if (busy) "Checking…" else "Connect playlist") }
     }
 }
 
@@ -239,15 +152,11 @@ fun PlaylistEditor(model: AppModel, p: Playlist, onDone: () -> Unit) {
     }
 }
 
-/** Default playlist name: the server's host and port. */
-private fun hostPort(url: String) = url.trim().substringAfter("://").substringBefore('/')
-
 @Composable
-private fun Field(label: String, value: String, keyboard: KeyboardType = KeyboardType.Text, secret: Boolean = false, onChange: (String) -> Unit) {
+private fun Field(label: String, value: String, onChange: (String) -> Unit) {
     OutlinedTextField(
         value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true,
-        keyboardOptions = tvKeyboard(KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false)),
-        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = tvKeyboard(KeyboardOptions(autoCorrectEnabled = false)),
         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Z.focus, unfocusedBorderColor = Z.surfaceHigh),
         modifier = Modifier.fillMaxWidth().okOpensKeyboard(),
     )

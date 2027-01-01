@@ -1,3 +1,14 @@
+## ZIPTV Pro 12.3.1
+
+**New**
+- Watch on a Samsung TV from your phone: tap the cast icon, pick the TV, and what you choose on the phone plays there. Needs the ZIPTV Pro app on the TV.
+- Downloads has its own section in Settings, grouped by show and season.
+- If an episode or movie is downloaded, it plays from the download wherever you open it.
+
+**Changes**
+- Devices are set up only with the code on the ZIPTV Pro website. Signing in by hand, adding a playlist in the app and "Continue without a provider" are gone. Playlists you already have stay.
+- Account & Playlists is simpler.
+
 ## ZIPTV Pro 12.3.0
 
 **New**

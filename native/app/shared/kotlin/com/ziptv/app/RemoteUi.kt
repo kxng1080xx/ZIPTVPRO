@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
@@ -79,7 +79,7 @@ import coil3.compose.AsyncImage
 @Composable
 internal fun RemoteButton(model: AppModel, tint: Color = Z.text) {
     val on = model.remote.state != RemoteControl.State.Off
-    IconAction(Icons.Rounded.SettingsRemote, if (on) "TV remote, connected" else "Watch on TV", if (on) Z.focus else tint) { model.remote.open = true }
+    IconAction(Icons.Rounded.Cast, if (on) "Watching on TV" else "Watch on TV", if (on) Z.focus else tint) { model.remote.open = true }
 }
 
 /** What's on the TV, above the tab bar; a tap opens the remote. */
@@ -144,7 +144,7 @@ private fun TvList(r: RemoteControl) {
             CircularProgressIndicator(Modifier.size(20.dp), color = Z.focus, strokeWidth = 2.dp)
             Text("Looking for TVs…", Modifier.padding(start = 14.dp), color = Z.textMuted)
         } else {
-            if (r.tvs.isEmpty()) Text("No TV found. Open ZIPTV Pro on your Fire TV or Android TV, on the same Wi-Fi as this phone.", color = Z.textMuted,
+            if (r.tvs.isEmpty()) Text("No TV found. Open ZIPTV Pro on your TV, on the same Wi-Fi as this phone.", color = Z.textMuted,
                 modifier = Modifier.padding(vertical = 12.dp))
             Row(Modifier.offset(x = (-14).dp).clip(RoundedCornerShape(50)).clickable { r.discover() }.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Refresh, null, tint = Z.focus, modifier = Modifier.size(20.dp))
@@ -219,6 +219,10 @@ private fun Buttons(r: RemoteControl) {
                 onValueChangeFinished = { drag?.let { r.volume(it.toInt()) }; drag = null },
                 colors = SliderDefaults.colors(thumbColor = Z.focus, activeTrackColor = Z.accent, inactiveTrackColor = Color.White.copy(alpha = 0.2f)))
         }
+    }
+    if (now?.keys != true) { // a Samsung TV: picked here, played there
+        if (now != null && playing == null) Text("Pick something to play", Modifier.padding(top = 24.dp), color = Z.textMuted)
+        return
     }
     // The TV's arrows, OK, Back and Home.
     fun key(k: RemoteKey) = r.send("key", "k" to k.name)

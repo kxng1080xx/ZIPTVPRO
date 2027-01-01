@@ -41,21 +41,12 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material.icons.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.AutoMode
@@ -81,11 +72,13 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Minimize
 import androidx.compose.material.icons.rounded.Email
-import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Link
@@ -96,6 +89,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
@@ -118,17 +112,20 @@ import kotlinx.coroutines.withContext
 private enum class Section(val title: String, val icon: ImageVector) {
     Account("Account & Playlists", Icons.Rounded.Person),
     Playback("Playback", Icons.Rounded.PlayCircle),
+    Downloads("Downloads", Icons.Rounded.Download),
     Network("Network", Icons.Rounded.Wifi),
     Application("Application", Icons.Rounded.Apps),
     About("About", Icons.Rounded.Info),
 }
+
+private fun sections(model: AppModel) = Section.entries.filter { it != Section.Downloads || model.downloads.supported }
 
 /** v9 layout: sections on the left, cards on the right. Phones: section list, tap to open. TV: [TvSettings]. */
 @Composable
 fun SettingsScreen(model: AppModel) {
     if (LocalDevice.current == DeviceClass.Tv) return TvSettings(model)
     val wide = LocalWide.current
-    var section by remember { mutableStateOf<Section?>(if (wide) Section.Account else null) }
+    var section by remember { mutableStateOf<Section?>(if (model.downloadsFor != null) Section.Downloads else if (wide) Section.Account else null) }
     if (wide && section == null) section = Section.Account
     model.platform.BackHandler(enabled = !wide && section != null) { section = null }
 
@@ -136,7 +133,7 @@ fun SettingsScreen(model: AppModel) {
         Row(Modifier.fillMaxSize()) {
             Column(Modifier.width(240.dp).fillMaxHeight().padding(horizontal = 12.dp)) {
                 Text("Settings", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 16.dp))
-                Section.entries.forEach { s ->
+                sections(model).forEach { s ->
                     val on = s == section
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 2.dp).focusRing(RoundedCornerShape(12.dp), lift = 1.01f)
@@ -164,7 +161,7 @@ fun SettingsScreen(model: AppModel) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
                     Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
                     Card {
-                        Section.entries.forEachIndexed { i, sec ->
+                        sections(model).forEachIndexed { i, sec ->
                             if (i > 0) Divider()
                             SettingRow(sec.icon, sec.title, null, onClick = { section = sec }) {
                                 Icon(Icons.Rounded.ChevronRight, null, tint = Z.textMuted)
@@ -191,7 +188,7 @@ private fun TvSettings(model: AppModel) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(start = TV_SAFE, end = TV_SAFE, top = 6.dp, bottom = 4.dp).focusRestorer().focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Section.entries.forEach { s ->
+            sections(model).forEach { s ->
                 val on = s == section
                 Row(
                     Modifier.focusRing(RoundedCornerShape(50)).onFocusChanged { if (it.isFocused) section = s }
@@ -237,6 +234,7 @@ private fun SectionPage(model: AppModel, s: Section, back: (() -> Unit)?, tv: Bo
         when (s) {
             Section.Account -> AccountSection(model)
             Section.Playback -> PlaybackSection(model)
+            Section.Downloads -> DownloadsSection(model)
             Section.Network -> NetworkSection(model)
             Section.Application -> ApplicationSection(model)
             Section.About -> AboutSection(model)
@@ -244,147 +242,181 @@ private fun SectionPage(model: AppModel, s: Section, back: (() -> Unit)?, tv: Bo
     }
 }
 
+/** Playlists, profiles, and what this device is linked to. Rows are only names; tapping one unfolds what can be done with it, one at a time. */
 @Composable
 private fun AccountSection(model: AppModel) {
-    var adding by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<String?>(null) }
-    var confirmRemoveAll by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(model.playlists) { model.loadAccounts() }
-    // Activation set on the ZIPTV Pro website (/connect).
-    model.device?.expiresAt?.let { exp ->
-        Group(null) { SettingRow(Icons.Rounded.Cloud, "Activation", "Expires ${shortDate(exp)}") }
-    }
+    var open by remember { mutableStateOf<String?>(null) }
+    var step by remember { mutableStateOf<String?>(null) } // inside the open one: "edit" or "remove"
+    fun toggle(key: String?) { open = if (open == key) null else key; step = null }
+    LaunchedEffect(model.playlists) { model.loadAccounts() }
+    LaunchedEffect(Unit) { model.refreshCloud() } // paired from the other device? show it now
+
     Group("Playlists") {
         model.playlists.forEachIndexed { i, p ->
-            if (i > 0) Divider()
-            val isActive = model.active?.id == p.id
-            // The provider's own account expiry, checked when this page opens.
-            val exp = model.accounts[p.id]?.expiresAt?.let { "Expires " + shortDate(it) }
-            SettingRow(Icons.Rounded.PlaylistPlay, p.name,
-                listOfNotNull(if (isActive) "Playing from this playlist" else null, exp).joinToString(" · ").ifEmpty { null },
-                onClick = { if (!isActive) model.open(p) }) {
-                if (isActive) Icon(Icons.Rounded.CheckCircle, "Active", tint = Z.focus, modifier = Modifier.size(22.dp))
-                if (!p.noProvider) IconAction(Icons.Rounded.Edit, "Edit ${p.name}", Z.textMuted) { editing = if (editing == p.id) null else p.id }
-                IconAction(Icons.Rounded.Delete, "Remove ${p.name}", Z.textMuted) { model.remove(p) }
-            }
-            AnimatedVisibility(editing == p.id, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                Box(Modifier.padding(16.dp)) { PlaylistEditor(model, p) { editing = null } }
+            if (i > 0) Divider(16.dp)
+            val on = model.active?.id == p.id
+            // The provider's own expiry, checked when this page opens; else the one set on /connect.
+            val exp = model.accounts[p.id]?.expiresAt?.let { shortDate(it) } ?: model.device?.expiresAt?.let { shortDate(it) }
+            PlainRow(p.name, exp?.let { "Expires $it" }, open == p.id, open == null, checked = on && model.playlists.size > 1) { toggle(p.id) }
+            Fold(open == p.id) {
+                when (step) {
+                    "edit" -> TakesFocus { PlaylistEditor(model, p) { toggle(null) } }
+                    "remove" -> Confirm("Only your provider can add it back.", "Remove", { step = null }) { toggle(null); model.remove(p) }
+                    else -> Chips {
+                        if (on) { if (!p.noProvider) Chip("Refresh", false) { toggle(null); model.sync(background = false) } }
+                        else Chip("Switch", true) { toggle(null); model.open(p) }
+                        if (!p.noProvider) Chip("Edit", false) { step = "edit" }
+                        Chip("Remove", false) { step = "remove" }
+                    }
+                }
             }
         }
-        if (model.playlists.isNotEmpty()) Divider()
-        SettingRow(Icons.Rounded.Add, if (adding) "Cancel" else "Add playlist", "Xtream Codes login or M3U link", onClick = { adding = !adding })
-        AnimatedVisibility(adding, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-            Box(Modifier.padding(16.dp)) { PlaylistForm(model) { adding = false } }
-        }
-    }
-    ProfilesGroup(model)
-    Group("Sync & cache") {
-        SettingRow(Icons.Rounded.Refresh, "Refresh all lists", "Download channels, movies and series again",
-            onClick = { model.sync(background = false) })
-    }
-    CompanionGroup(model)
-    Group("Watch Together") {
-        SettingRow(Icons.Rounded.Groups, "Join a friend's room", "To start one, press Watch together on a movie or series")
-        WatchJoinField(model)
-    }
-    if (model.playlists.isNotEmpty()) Group(null) {
-        SettingRow(Icons.Rounded.DeleteSweep, "Remove all playlists", "From this device and the server", tint = Z.live,
-            onClick = { confirmRemoveAll = !confirmRemoveAll })
-        AnimatedVisibility(confirmRemoveAll, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("This can't be undone.", Modifier.weight(1f), color = Z.textMuted)
-                Chip("Cancel", false) { confirmRemoveAll = false }
-                Text("Remove all", color = Color.White, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50)).background(Z.live)
-                        .clickable {
-                            confirmRemoveAll = false
-                            model.removeAll { err -> model.error = err?.let { "Could not reach the server: $it" } ?: "All playlists removed" }
-                        }.padding(horizontal = 16.dp, vertical = 10.dp))
+        if (model.playlists.size > 1) {
+            Divider(16.dp)
+            PlainRow("Remove all", null, open == "all", open == null, tint = Z.live) { toggle("all") }
+            Fold(open == "all") {
+                Confirm("Only your provider can add them back.", "Remove all", { toggle(null) }) {
+                    toggle(null)
+                    model.removeAll { err -> model.error = err?.let { "Could not reach the server: $it" } ?: "All playlists removed" }
+                }
             }
         }
     }
-}
 
-/** Everyone in the household has their own Continue watching, favorites and lists. */
-@Composable
-private fun ProfilesGroup(model: AppModel) {
-    val p = model.profiles
-    var editing by remember { mutableStateOf<String?>(null) } // a profile's id, NEW = adding
-    var removing by remember { mutableStateOf<String?>(null) }
-    Group("Profiles") {
-        p.list.forEachIndexed { i, who ->
-            if (i > 0) Divider()
-            SettingRow(Icons.Rounded.Person, who.name, if (who.id == p.active && p.several) "Watching now" else null, tint = PROFILE_TINTS[who.color.mod(PROFILE_TINTS.size)],
-                onClick = if (p.several) ({ model.switchProfile(who.id) }) else null) {
-                IconAction(Icons.Rounded.Edit, "Rename ${who.name}", Z.textMuted) { removing = null; editing = if (editing == who.id) null else who.id }
-                if (who.id.isNotEmpty()) IconAction(Icons.Rounded.Delete, "Delete ${who.name}", Z.textMuted) { editing = null; removing = if (removing == who.id) null else who.id }
-            }
-            if (editing == who.id) ProfileName(who.name, "Save") { p.rename(who.id, it); editing = null }
-            if (removing == who.id) Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Their history and favorites go too.", Modifier.weight(1f), color = Z.textMuted)
-                Chip("Cancel", false) { removing = null }
-                Chip("Delete", true) { removing = null; model.removeProfile(who.id) }
-            }
+    // Everyone in the household has their own Continue watching, favorites and lists.
+    val profiles = model.profiles
+    GroupTitle("Profiles")
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        profiles.list.forEach { who ->
+            ProfileTile(who.name, open == who.id + PROFILE, open == null, checked = who.id == profiles.active && profiles.several, { toggle(who.id + PROFILE) }) { ProfileBadge(who, 56.dp) }
         }
-        if (p.list.size < Profiles.MAX) {
-            Divider()
-            SettingRow(Icons.Rounded.Add, if (editing == NEW) "Cancel" else "Add profile", null, onClick = { removing = null; editing = if (editing == NEW) null else NEW })
-            if (editing == NEW) ProfileName("", "Add") { if (p.add(it)) editing = null else model.error = "That name is taken" }
+        if (profiles.list.size < Profiles.MAX) ProfileTile("Add", open == PROFILE + PROFILE, open == null, false, { toggle(PROFILE + PROFILE) }) {
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Z.surfaceHigh), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Add, null, tint = Z.textMuted) }
         }
     }
-}
-
-private const val NEW = "+"
-/** [PROFILE_COLORS], light enough for an icon on the dark cards. */
-private val PROFILE_TINTS = PROFILE_COLORS.map { androidx.compose.ui.graphics.lerp(it, Color.White, 0.4f) }
-
-@Composable
-private fun ProfileName(initial: String, action: String, onDone: (String) -> Unit) {
-    var name by remember { mutableStateOf(initial) }
-    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(name, { name = it.take(20) }, singleLine = true, label = { Text("Name") }, keyboardOptions = tvKeyboard(),
-            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Z.focus, unfocusedBorderColor = Z.surfaceHigh),
-            modifier = Modifier.weight(1f).okOpensKeyboard())
-        Spacer(Modifier.width(10.dp))
-        Chip(action, name.isNotBlank()) { if (name.isNotBlank()) onDone(name) }
+    if (open == PROFILE + PROFILE) Card { Box(Modifier.padding(16.dp)) { NameField("", "Add") { if (profiles.add(it)) toggle(null) else model.error = "That name is taken" } } }
+    profiles.list.firstOrNull { it.id + PROFILE == open }?.let { who ->
+        Card {
+            Box(Modifier.padding(16.dp)) {
+                when {
+                    step == "remove" -> Confirm("Their history and favorites go too.", "Delete", { step = null }) { toggle(null); model.removeProfile(who.id) }
+                    step == "edit" || !profiles.several -> NameField(who.name, "Save") { profiles.rename(who.id, it); toggle(null) }
+                    else -> Chips {
+                        if (who.id != profiles.active) Chip("Switch", true) { toggle(null); model.switchProfile(who.id) }
+                        Chip("Rename", false) { step = "edit" }
+                        if (who.id.isNotEmpty()) Chip("Delete", false) { step = "remove" }
+                    }
+                }
+            }
+        }
     }
-}
 
-@Composable
-private fun CompanionGroup(model: AppModel) {
-    var pairCode by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { model.refreshCloud() } // paired from the other device? show it now
-    Group("Companion device") {
+    Group("Connect") {
         val companion = model.device?.companion
-        if (companion != null) {
-            SettingRow(Icons.Rounded.Devices, "Paired with ${companion.label ?: companion.deviceId}",
-                "Continue watching syncs both ways") {
-                IconAction(Icons.Rounded.LinkOff, "Unpair", Z.textMuted) {
+        PlainRow(if (companion != null) "Paired with ${companion.label ?: companion.deviceId}" else "Share Continue watching", null, open == "pair", open == null) { toggle("pair") }
+        Fold(open == "pair") {
+            if (companion != null) Chips {
+                Chip("Unpair", false) {
+                    toggle(null)
                     scope.launch {
                         val err = withContext(Dispatchers.IO) { runCatching { model.cloud.unpair() }.exceptionOrNull()?.message }
                         model.error = err ?: "Unpaired"
                     }
                 }
-            }
-        } else {
-            SettingRow(Icons.Rounded.Devices, "Pair with another device", "Continue watching syncs both ways")
-            Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(pairCode, { pairCode = it.uppercase().take(8) }, singleLine = true,
-                    label = { Text("Other device's code") }, keyboardOptions = tvKeyboard(),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Z.focus, unfocusedBorderColor = Z.surfaceHigh),
-                    modifier = Modifier.weight(1f).okOpensKeyboard())
-                Spacer(Modifier.width(10.dp))
-                Chip("Pair", pairCode.length >= 4) {
-                    if (pairCode.length >= 4) scope.launch {
-                        val r = withContext(Dispatchers.IO) { runCatching { model.cloud.pair(pairCode) } }
-                        model.error = r.fold({ "Paired with ${it.label ?: it.deviceId}" }, { it.message ?: "Pairing failed" })
-                    }
+            } else CodeField("Other device's code", "Pair", 8, 4) { code ->
+                scope.launch {
+                    val r = withContext(Dispatchers.IO) { runCatching { model.cloud.pair(code) } }
+                    model.error = r.fold({ toggle(null); "Paired with ${it.label ?: it.deviceId}" }, { it.message ?: "Pairing failed" })
                 }
             }
         }
+        Divider(16.dp)
+        PlainRow("Join a Watch Together room", null, open == "room", open == null) { toggle("room") }
+        if (open == "room") Box(Modifier.padding(top = 12.dp)) { WatchJoinField(model) { toggle(null) } }
     }
+}
+
+/** Marks a profile's key in the page's open row (its id may be empty); doubled = adding one. */
+private const val PROFILE = "@profile"
+
+/** Remote / keyboard: folding this up gives it the focus back, unless another one was opened instead ([idle] = none is). */
+@Composable
+private fun Modifier.regainsFocus(open: Boolean, idle: Boolean): Modifier {
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var was by remember { mutableStateOf(false) }
+    val touch = LocalDevice.current == DeviceClass.Touch
+    LaunchedEffect(open) { if (was && idle && !touch) { kotlinx.coroutines.delay(50); runCatching { focus.requestFocus() } }; was = open }
+    return focusRequester(focus)
+}
+
+@Composable
+private fun PlainRow(title: String, line: String?, open: Boolean, idle: Boolean, checked: Boolean = false, tint: Color = Z.text, onClick: () -> Unit) =
+    Row(Modifier.fillMaxWidth().regainsFocus(open, idle).focusRing(RoundedCornerShape(12.dp), lift = 1f).clickable(onClick = onClick).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            line?.let { Text(it, Modifier.padding(top = 2.dp), color = Z.textMuted, style = MaterialTheme.typography.bodyMedium) }
+        }
+        if (checked) Icon(Icons.Rounded.CheckCircle, "In use", Modifier.padding(horizontal = 12.dp).size(20.dp), tint = Z.focus)
+        Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) "Collapse" else "Expand", tint = Z.textMuted)
+    }
+
+@Composable
+private fun Fold(open: Boolean, content: @Composable () -> Unit) =
+    AnimatedVisibility(open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp)) { content() }
+    }
+
+@Composable
+private fun Chips(content: @Composable () -> Unit) = TakesFocus { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { content() } }
+
+/** Remote / keyboard: what just unfolded or replaced the pressed button gets focus (the button is gone, and focus with it). */
+@Composable
+private fun TakesFocus(content: @Composable () -> Unit) {
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    if (LocalDevice.current != DeviceClass.Touch) LaunchedEffect(Unit) { kotlinx.coroutines.delay(50); runCatching { focus.requestFocus() } }
+    Box(Modifier.focusRequester(focus).focusGroup()) { content() }
+}
+
+/** "Are you sure": what's lost, then Cancel and the action in red. */
+@Composable
+private fun Confirm(text: String, action: String, onCancel: () -> Unit, onYes: () -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Text(text, color = Z.textMuted)
+    Chips {
+        Chip("Cancel", false, onCancel)
+        Text(action, color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.focusRing(RoundedCornerShape(50)).clip(RoundedCornerShape(50))
+            .background(DANGER).clickable(onClick = onYes).padding(horizontal = 16.dp, vertical = 10.dp))
+    }
+}
+
+/** [Z.live], dark enough for white text. */
+private val DANGER = Color(0xFFB91C1C)
+
+@Composable
+private fun ProfileTile(name: String, open: Boolean, idle: Boolean, checked: Boolean, onClick: () -> Unit, badge: @Composable () -> Unit) =
+    Column(Modifier.regainsFocus(open, idle).focusRing(RoundedCornerShape(14.dp), lift = 1f).clip(RoundedCornerShape(14.dp)).background(if (open) Z.surfaceHigh else Color.Transparent)
+        .clickable(onClick = onClick).padding(8.dp).width(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        badge()
+        Text(name, Modifier.padding(top = 8.dp), color = if (checked) Z.focus else Z.text, fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+            style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+
+@Composable
+private fun NameField(initial: String, action: String, onDone: (String) -> Unit) = InputRow("Name", initial, action, { it.take(20) }, { it.isNotBlank() }, onDone)
+
+@Composable
+private fun CodeField(label: String, action: String, max: Int, min: Int, onDone: (String) -> Unit) = InputRow(label, "", action, { it.uppercase().take(max) }, { it.length >= min }, onDone)
+
+@Composable
+private fun InputRow(label: String, initial: String, action: String, clean: (String) -> String, ok: (String) -> Boolean, onDone: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    TakesFocus { Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(text, { text = clean(it) }, singleLine = true, label = { Text(label) }, keyboardOptions = tvKeyboard(),
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Z.focus, unfocusedBorderColor = Z.surfaceHigh),
+            modifier = Modifier.weight(1f).okOpensKeyboard())
+        Spacer(Modifier.width(10.dp))
+        Chip(action, ok(text)) { if (ok(text)) onDone(text) }
+    } }
 }
 
 @Composable
@@ -450,6 +482,131 @@ private fun PlaybackSection(model: AppModel) {
     }
 }
 
+/** Everything saved on this phone (all playlists): the room it takes, what's on its way, then what's here, episodes under their show. */
+@Composable
+internal fun DownloadsSection(model: AppModel) {
+    val dl = model.downloads
+    val used = dl.list.sumOf { it.bytes }
+    val (saved, coming) = dl.list.partition { it.state == Download.State.Done }
+    var asking by remember { mutableStateOf<Download?>(null) }
+    var clearing by remember { mutableStateOf<Boolean?>(null) } // true = watched only, false = all
+    var open by remember { mutableStateOf(model.downloadsFor) } // the show unfolded
+    LaunchedEffect(Unit) { model.downloadsFor = null }
+
+    Group(null) {
+        if (dl.list.isEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Rounded.Download, null, tint = Z.textMuted, modifier = Modifier.size(40.dp))
+            Text("No downloads", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("Download a movie or episode from its page", Modifier.padding(top = 4.dp), color = Z.textMuted,
+                style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        } else Column(Modifier.padding(16.dp)) {
+            val free by androidx.compose.runtime.produceState(0L, used shr 26) { value = withContext(Dispatchers.IO) { dl.free() } } // looked up again every 64 MB
+            Row(Modifier.fillMaxWidth()) {
+                Text(gb(used), Modifier.weight(1f).alignByBaseline(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+                if (free > 0) Text("${gb(free)} free", Modifier.alignByBaseline(), color = Z.textMuted)
+            }
+            if (free > 0) DownloadBar(used.toFloat() / (used + free), Modifier.padding(top = 12.dp))
+            Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (dl.list.any { it.watched }) Chip("Remove watched", false) { clearing = true }
+                Chip("Remove all", false) { clearing = false }
+            }
+        }
+    }
+
+    for ((title, part) in listOf("Downloading" to coming, "Saved" to saved.asReversed())) if (part.isNotEmpty()) Group(title) {
+        part.groupBy(Downloads::groupOf).entries.forEachIndexed { i, (key, all) ->
+            if (i > 0) Divider(DOWNLOAD_TEXT)
+            val d = all.first()
+            if (d.item.kind != PlayKind.Episode) DownloadRow(dl, d, d.item.title, d.item.image) { asking = d }
+            else {
+                val id = "$title $key"
+                val on = open == key || open == id
+                val now = all.firstOrNull { it.state == Download.State.Running }
+                ShowRow(d.item.image, Downloads.showOf(d), if (now != null) "${number(now)} · ${status(now)}" else showLine(all), now?.fraction, all.any { it.state == Download.State.Failed }, on) { open = if (on) null else id }
+                if (on) all.groupBy { it.item.source?.season }.toList().sortedBy { it.first ?: 0 }.forEach { (season, eps) ->
+                    Text(if (season == 0) "Specials" else "Season ${season ?: 1}", Modifier.padding(start = DOWNLOAD_TEXT, top = 10.dp, bottom = 2.dp),
+                        color = Z.focus, style = MaterialTheme.typography.labelLarge)
+                    eps.sortedBy { it.item.source?.episode ?: 0 }.forEach { e ->
+                        DownloadRow(dl, e, listOfNotNull(e.item.source?.episode?.toString(), e.item.subtitle.ifBlank { null }).joinToString(". "), null) { asking = e }
+                    }
+                }
+            }
+        }
+    }
+
+    Group("Options") {
+        SettingRow(Icons.Rounded.HighQuality, "Quality", "For new downloads")
+        Row(Modifier.padding(start = 66.dp, end = 16.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(1080 to "Best", 720 to "720p", 480 to "480p").forEach { (h, label) -> Chip(label, dl.maxHeight == h) { dl.setQuality(h) } }
+        }
+        Divider()
+        SettingRow(Icons.Rounded.AutoMode, "Smart downloads", "Swaps an episode you've finished for the next one", onClick = { dl.toggleSmart() }) {
+            Switch(checked = dl.smart, onCheckedChange = null,
+                colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
+        }
+        Divider()
+        SettingRow(Icons.Rounded.SignalCellularAlt, "Use mobile data", null, onClick = { dl.toggleMobileData() }) {
+            Switch(checked = dl.onMobileData, onCheckedChange = null,
+                colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
+        }
+    }
+
+    asking?.let { RemoveDownload(model, it) { asking = null } }
+    clearing?.let { watchedOnly ->
+        val going = dl.list.filter { !watchedOnly || it.watched }
+        androidx.compose.material3.AlertDialog(onDismissRequest = { clearing = null }, containerColor = Z.surfaceHigh,
+            title = { Text(if (watchedOnly) "Remove watched downloads?" else "Remove all downloads?", style = MaterialTheme.typography.titleLarge) },
+            text = { Text("This frees ${gb(going.sumOf { it.bytes })}.", color = Z.textMuted) },
+            confirmButton = { androidx.compose.material3.TextButton({ dl.removeAll(watchedOnly); clearing = null }) { Text("Remove", color = Z.live) } },
+            dismissButton = { androidx.compose.material3.TextButton({ clearing = null }) { Text("Keep", color = Z.text) } })
+    }
+}
+
+/** Where a download's text starts: past the 56dp picture. */
+private val DOWNLOAD_TEXT = 82.dp
+
+private fun number(d: Download) = d.item.source?.let { "S${it.season}E${it.episode}" } ?: d.item.title.substringAfterLast(" · ")
+
+/** A movie ([image]) or an episode under its show (none). Tap plays it, or tries a failed one again. */
+@Composable
+private fun DownloadRow(dl: Downloads, d: Download, title: String, image: String?, onRemove: () -> Unit) {
+    val done = d.state == Download.State.Done
+    val failed = d.state == Download.State.Failed
+    DownloadLine(image, d.item.kind != PlayKind.Episode, title, status(d), failed, d.fraction.takeIf { it > 0f && !done && !failed },
+        onClick = if (done) ({ dl.play(d) }) else if (failed) ({ dl.retry(d) }) else null) {
+        IconAction(if (done) Icons.Rounded.Delete else Icons.Rounded.Close, (if (done) "Remove " else "Cancel ") + d.item.title, Z.textMuted, onRemove)
+    }
+}
+
+@Composable
+private fun ShowRow(image: String?, title: String, line: String, fraction: Float?, failed: Boolean, open: Boolean, onClick: () -> Unit) =
+    DownloadLine(image, true, title, line, failed, fraction?.takeIf { it > 0f }, onClick) {
+        Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) "Collapse" else "Expand", tint = Z.textMuted, modifier = Modifier.padding(10.dp))
+    }
+
+@Composable
+private fun DownloadLine(image: String?, picture: Boolean, title: String, line: String, failed: Boolean, fraction: Float?, onClick: (() -> Unit)?, trailing: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.focusRing(RoundedCornerShape(12.dp), lift = 1f).clickable(onClick = onClick) else Modifier)
+        .padding(start = if (picture) 12.dp else DOWNLOAD_TEXT, end = 6.dp, top = if (picture) 10.dp else 6.dp, bottom = if (picture) 10.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (picture) Box(Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(Z.surfaceHigh), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Movie, null, tint = Z.textMuted, modifier = Modifier.size(22.dp))
+            if (!image.isNullOrBlank()) coil3.compose.AsyncImage(image, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        }
+        Column(Modifier.weight(1f).padding(start = if (picture) 14.dp else 0.dp, end = 6.dp)) {
+            Text(title, fontWeight = if (picture) FontWeight.SemiBold else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(line, Modifier.padding(top = 2.dp), color = if (failed) Z.live else Z.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            fraction?.let { DownloadBar(it, Modifier.padding(top = 8.dp)) }
+        }
+        trailing()
+    }
+}
+
+@Composable
+private fun DownloadBar(fraction: Float, modifier: Modifier) =
+    Box(modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(Z.surfaceHigh)) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(Z.accentGradient))
+    }
+
 @Composable
 private fun NetworkSection(model: AppModel) {
     val d = model.device
@@ -471,62 +628,11 @@ private fun NetworkSection(model: AppModel) {
     Text("Enter this code on the ZIPTV Pro website to send playlists to this device.", color = Z.textMuted,
         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp))
     model.remoteHost?.let { host ->
-        Group("Phone remote") {
+        Group("Phones") {
             SettingRow(Icons.Rounded.Smartphone, if (host.paired == 0) "No phones connected" else if (host.paired == 1) "1 phone can connect" else "${host.paired} phones can connect",
-                "In ZIPTV Pro on your phone, tap the remote icon") {
+                "In ZIPTV Pro on your phone, tap the cast icon") {
                 if (host.paired > 0) Chip("Forget", false) { host.forgetPhones() }
             }
-        }
-    }
-    if (model.downloads.supported) Group("Downloads") {
-        SettingRow(Icons.Rounded.AutoMode, "Smart downloads", "Swaps an episode you've finished for the next one", onClick = { model.downloads.toggleSmart() }) {
-            Switch(checked = model.downloads.smart, onCheckedChange = null,
-                colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
-        }
-        Divider()
-        SettingRow(Icons.Rounded.SignalCellularAlt, "Download on mobile data", null, onClick = { model.downloads.toggleMobileData() }) {
-            Switch(checked = model.downloads.onMobileData, onCheckedChange = null,
-                colors = SwitchDefaults.colors(checkedTrackColor = Z.accent, checkedThumbColor = Color.White))
-        }
-        Divider()
-        SettingRow(Icons.Rounded.HighQuality, "Download quality", "Lower saves space; applies to downloads that start next") {
-            listOf(1080 to "Best", 720 to "720p", 480 to "480p").forEach { (h, label) -> Chip(label, model.downloads.maxHeight == h) { model.downloads.setQuality(h) } }
-        }
-        // Every download on this phone (all playlists), newest first: tap to play (or retry), the X removes or cancels it.
-        val dl = model.downloads
-        var asking by remember { mutableStateOf<Download?>(null) }
-        var clearing by remember { mutableStateOf<Boolean?>(null) } // true = watched only, false = all
-        if (dl.list.isEmpty()) {
-            Divider()
-            SettingRow(Icons.Rounded.Download, "No downloads", "Download a movie or episode from its page")
-        }
-        dl.list.asReversed().forEach { d ->
-            Divider()
-            val failed = d.state == Download.State.Failed
-            SettingRow(when (d.state) { Download.State.Done -> Icons.Rounded.PlayArrow; Download.State.Failed -> Icons.Rounded.ErrorOutline; else -> Icons.Rounded.Download },
-                d.item.title + (d.item.subtitle?.takeIf { d.item.kind == PlayKind.Episode && it.isNotBlank() }?.let { " · $it" } ?: ""),
-                status(d), tint = if (failed) Z.live else Z.focus,
-                onClick = when (d.state) { Download.State.Done -> ({ dl.play(d) }); Download.State.Failed -> ({ dl.retry(d) }); else -> null }) {
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(50)).clickable(onClickLabel = if (d.state == Download.State.Done) "Remove" else "Cancel") { asking = d },
-                    contentAlignment = Alignment.Center) {
-                    Icon(if (d.state == Download.State.Done) Icons.Rounded.Delete else Icons.Rounded.Close, null, tint = Z.textMuted)
-                }
-            }
-        }
-        if (dl.list.isNotEmpty()) {
-            Divider()
-            SettingRow(Icons.Rounded.Storage, "${dl.list.size} download${if (dl.list.size == 1) "" else "s"} · ${gb(dl.list.sumOf { it.bytes })}", null) {
-                if (dl.list.any { it.watched }) Chip("Remove watched", false) { clearing = true }
-                Chip("Remove all", false) { clearing = false }
-            }
-        }
-        asking?.let { RemoveDownload(model, it) { asking = null } }
-        clearing?.let { watchedOnly ->
-            androidx.compose.material3.AlertDialog(onDismissRequest = { clearing = null }, containerColor = Z.surfaceHigh,
-                title = { Text(if (watchedOnly) "Remove watched downloads?" else "Remove all downloads?", style = MaterialTheme.typography.titleLarge) },
-                text = { Text("${dl.list.count { !watchedOnly || it.watched }} will be deleted from this phone. Ones still downloading are cancelled.", color = Z.textMuted) },
-                confirmButton = { androidx.compose.material3.TextButton({ dl.removeAll(watchedOnly); clearing = null }) { Text("Remove", color = Z.live) } },
-                dismissButton = { androidx.compose.material3.TextButton({ clearing = null }) { Text("Keep", color = Z.text) } })
         }
     }
     // v9's Smart TV Access: any TV browser on this Wi-Fi (Samsung, LG...) opens the app served from here.
@@ -681,18 +787,20 @@ private fun AboutSection(model: AppModel) {
 
 @Composable
 private fun Group(title: String?, content: @Composable () -> Unit) {
-    if (title != null) Text(title.uppercase(), color = Z.textMuted, style = MaterialTheme.typography.labelMedium,
-        modifier = Modifier.padding(start = 6.dp, top = 18.dp, bottom = 8.dp))
-    else Spacer(Modifier.height(14.dp))
+    if (title != null) GroupTitle(title) else Spacer(Modifier.height(14.dp))
     Card(content)
 }
+
+@Composable
+private fun GroupTitle(title: String) = Text(title.uppercase(), color = Z.textMuted, style = MaterialTheme.typography.labelMedium,
+    modifier = Modifier.padding(start = 6.dp, top = 18.dp, bottom = 8.dp))
 
 @Composable
 private fun Card(content: @Composable () -> Unit) =
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Z.surface).animateContentSize()) { content() }
 
 @Composable
-private fun Divider() = Box(Modifier.fillMaxWidth().padding(start = 64.dp).height(1.dp).background(Z.outline))
+private fun Divider(start: androidx.compose.ui.unit.Dp = 64.dp) = Box(Modifier.fillMaxWidth().padding(start = start).height(1.dp).background(Z.outline))
 
 @Composable
 private fun IconBadge(icon: ImageVector, tint: Color = Z.focus) {

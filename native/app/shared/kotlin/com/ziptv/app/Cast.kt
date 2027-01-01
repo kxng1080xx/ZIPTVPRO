@@ -15,7 +15,6 @@ import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -117,7 +116,7 @@ fun CastPicker(model: AppModel, item: Playable, onDone: () -> Unit) {
         // Our own app on the TV plays it itself, with this phone as its remote: better than casting where it's installed.
         if (model.platform.device == DeviceClass.Touch) Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { model.remote.open = true; onDone() }
             .padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.SettingsRemote, null, tint = Z.focus, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.Cast, null, tint = Z.focus, modifier = Modifier.size(20.dp))
             Text("ZIPTV Pro on a TV", Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (!c.searching && c.devices.isEmpty()) Text("No TVs found. Turn the TV on and make sure it's on the same Wi-Fi.",

@@ -95,6 +95,11 @@
       if (!net.up()) return Promise.resolve(unknown);
       return go().catch(function () { return ensureService(3000).then(function (up) { return up ? go() : unknown; }); }).catch(function () { return unknown; });
     },
+    // The phone link (service.js /remote). '' = no service to ask.
+    remote: function (body) {
+      return fetch(net.PHONES + '/remote', { method: 'POST', body: body }).then(function (r) { return r.ok ? r.text() : ''; })
+        .catch(function () { return ensureService(3000).then(function () { return ''; }); });
+    },
     image: function (url, ua) { return net.up() && /^https?:/i.test(url) && url.indexOf('http://127.0.0.1') !== 0 ? net.IMAGES + '/img?' + q({ u: url, ua: ua }) : url; },
     sleep: function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); },
     vfsRead: function (p) { return files.get(norm(p)); },

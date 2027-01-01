@@ -1,17 +1,20 @@
 // The app's background service on a Samsung TV (config.xml <tizen:service>, Node without npm packages).
 // A page can't send Referer/User-Agent/Cookie, read other sites' answers or resume a cut stream; this can. It answers
 // on 127.0.0.1 only, with the same /src/play and /src/live as the apps' LAN server (native/core/src/lan.rs, stream.rs),
-// so the shared code's player links work unchanged. Run it on a PC for tests: node service.js
+// so the shared code's player links work unchanged. Only the phone link (remote, below) is open to the home network. Run it on a PC for tests: node service.js
 'use strict';
 const http = require('http');
 const https = require('https');
 const zlib = require('zlib');
+const net = require('net');
+const dgram = require('dgram');
+const crypto = require('crypto');
 const URL = require('url').URL;
 
 const PORT = 47620;
 // A page gets 6 connections per address, far too few for everything at once: host.js spreads its requests over
-// PORT..PORT+5 (playback and checks, images, then data).
-const PORTS = 6;
+// PORT..PORT+6 (playback and checks, images, then data; the last one is the phone link's waiting request).
+const PORTS = 7;
 const VLC = 'VLC/3.0.20';
 const TEST_ORIGIN = process.env.ZIPTV_ORIGIN || ''; // PC tests only: the page is served over http there
 
@@ -332,6 +335,124 @@ function probe(q, cb) {
   step(u, /\.m3u8$/i.test(u.split('?')[0]), 0);
 }
 
+// ---- phones: pick on the phone, it plays here ----
+// The TV's side of RemoteJvm.kt (same ports, messages and limits), for the phones that have that app. The page can't listen on
+// the network, so this does and the page asks for what came in: POST /remote with its state, answered with the phones'
+// commands, or after a second (the phones expect the state that often). No page asking = not on screen = not listening.
+const FIND_PORT = +process.env.ZIPTV_FIND_PORT || 8791, REMOTE_PORT = +process.env.ZIPTV_REMOTE_PORT || 8792; // env: PC tests only
+const FIND = 'ZIPTV-FIND-1', MAX_LINE = 256 * 1024, MAX_CLIENTS = 8, CODE_TRIES = 5, PAIR_WAIT_MS = 120000, LOCKOUT_MS = 60000;
+let R = null, wrongCodes = 0, lockedUntil = 0; // wrong codes count across connections and restarts
+const same = (a, b) => { const h = (x) => crypto.createHash('sha256').update(String(x)).digest(); return crypto.timingSafeEqual(h(a), h(b)); };
+const say = (c, o) => { if (!c.s.destroyed && !(c.s.writableLength > MAX_LINE)) c.s.write(JSON.stringify(o) + '\n'); };
+const known = (r, id) => (Object.prototype.hasOwnProperty.call(r.phones, id) ? r.phones[id] : null);
+
+/** Answers the page's waiting request with everything as it is now. */
+function wake(r) {
+  const w = r.wait;
+  if (!w) return;
+  r.wait = null; clearTimeout(r.hold);
+  const p = r.pairing;
+  w({ port: r.port, phones: r.phones, pairing: p ? { phone: p.name, code: p.code } : null, cmds: r.cmds.splice(0) });
+  r.idle = setTimeout(() => stopRemote(r), 10000);
+}
+function stopRemote(r) {
+  if (R !== r || !r) return;
+  R = null;
+  r.port = 0; r.pairing = null; r.cmds = [];
+  wake(r); clearTimeout(r.idle);
+  r.clients.forEach((c) => c.s.destroy());
+  try { r.tcp.close(); } catch (e) { /* not listening */ }
+  try { r.udp.close(); } catch (e) { /* not bound */ }
+}
+function startRemote(o) {
+  const r = { id: String(o.id), name: String(o.name), phones: o.phones || {}, now: {}, clients: [], cmds: [], pairing: null, port: 0, wait: null };
+  r.tcp = net.createServer((s) => phone(r, s));
+  let again = true;
+  r.tcp.on('error', (e) => { console.error(e); if (again && R === r) { again = false; r.tcp.listen(0, '0.0.0.0'); } }); // taken: any port, phones are told which
+  r.tcp.on('listening', () => { r.port = r.tcp.address().port; wake(r); });
+  r.tcp.listen(REMOTE_PORT, '0.0.0.0');
+  r.udp = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  r.udp.on('error', (e) => { console.error(e); });
+  r.udp.on('message', (m, from) => {
+    if (r.port && m.toString() === FIND) r.udp.send(Buffer.from(JSON.stringify({ id: r.id, name: r.name, port: r.port })), from.port, from.address, () => {});
+  });
+  r.udp.bind(FIND_PORT);
+  return r;
+}
+/** One phone: a line with who it is, a code if it's new here, then its commands. */
+function phone(r, s) {
+  if (R !== r || r.clients.length >= MAX_CLIENTS) return s.destroy();
+  const c = { s: s, n: ++r.count || (r.count = 1), ok: false, id: '' };
+  r.clients.push(c);
+  s.setNoDelay(true);
+  s.setTimeout(10000, () => s.destroy());
+  s.on('error', () => {});
+  s.on('close', () => {
+    r.clients = r.clients.filter((x) => x !== c);
+    if (r.pairing && r.pairing.c === c) { r.pairing = null; wake(r); }
+  });
+  const ready = (o) => { c.ok = true; s.setTimeout(0); say(c, o); say(c, { now: r.now }); wake(r); };
+  const line = (j) => {
+    if (c.ok) { if (r.cmds.length < 50) r.cmds.push({ from: c.n, j: j }); return wake(r); }
+    const p = r.pairing;
+    if (p && p.c === c) {
+      if (same(p.code, j.code)) {
+        const token = crypto.randomBytes(24).toString('hex');
+        wrongCodes = 0; r.pairing = null;
+        r.phones[c.id] = { name: p.name, token: token };
+        return ready({ ok: true, token: token });
+      }
+      if (++wrongCodes >= CODE_TRIES) { wrongCodes = 0; lockedUntil = Date.now() + LOCKOUT_MS; return s.destroy(); } // 5 tries a minute at 1 in 10,000
+      return say(c, { need: 'code', wrong: true });
+    }
+    c.id = String(j.id || '').slice(0, 64);
+    if (!c.id || c.id === '__proto__') return s.destroy();
+    const k = known(r, c.id);
+    if (k && k.token && same(k.token, j.token)) return ready({ ok: true });
+    if (p || Date.now() < lockedUntil) return s.end(JSON.stringify({ end: 'The TV is busy pairing. Try again in a minute.' }) + '\n');
+    const name = String(j.name || '').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 40).trim() || 'A phone';
+    r.pairing = { c: c, name: name, code: ('000' + crypto.randomBytes(4).readUInt32BE(0) % 10000).slice(-4) };
+    s.setTimeout(PAIR_WAIT_MS);
+    say(c, { need: 'code' });
+    return wake(r);
+  };
+  let buf = Buffer.alloc(0);
+  s.on('data', (d) => {
+    buf = Buffer.concat([buf, d]);
+    for (let i = buf.indexOf(10); i >= 0 && !s.destroyed; i = buf.indexOf(10)) {
+      let j = null;
+      try { j = JSON.parse(buf.slice(0, i).toString('utf8')); } catch (e) { /* skip it */ }
+      buf = buf.slice(i + 1);
+      if (j && typeof j === 'object') line(j); else if (!c.ok) s.destroy();
+    }
+    if (buf.length > MAX_LINE) s.destroy();
+  });
+  return undefined;
+}
+/** The page: {id, name, phones, now, errs: [{to, err}]}, or {do: stop | cancel | forget}. cb gets the answer, when there is one. */
+function remote(o, res, cb) {
+  if (o.do) {
+    if (R && o.do === 'stop') stopRemote(R);
+    if (R && o.do === 'cancel' && R.pairing) R.pairing.c.s.destroy();
+    if (R && o.do === 'forget') { R.phones = {}; R.clients.forEach((c) => c.s.destroy()); wake(R); }
+    return cb({});
+  }
+  const fresh = !R;
+  if (fresh) R = startRemote(o); // later the phones here are the newer ones
+  const r = R;
+  wake(r); // a request the page gave up on
+  clearTimeout(r.idle);
+  r.now = o.now || {};
+  (o.errs || []).forEach((e) => r.clients.forEach((c) => { if (c.n === e.to) say(c, { err: e.err }); }));
+  const on = r.clients.filter((c) => c.ok);
+  on.forEach((c) => say(c, { now: r.now }));
+  r.wait = cb;
+  r.hold = setTimeout(() => wake(r), on.length ? 1000 : 20000);
+  res.on('close', () => { if (r.wait === cb) { r.wait = null; clearTimeout(r.hold); r.idle = setTimeout(() => stopRemote(r), 10000); } });
+  if (r.cmds.length) wake(r);
+  return undefined;
+}
+
 // ---- server ----
 function handle(req, res) {
   // ponytail: an open proxy for this TV. 127.0.0.1 only, and web pages in the TV's browser (http/https origins) are
@@ -349,6 +470,15 @@ function handle(req, res) {
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': '*' }); return res.end(); }
   if (path === '/ping') return json({ ok: true, node: process.version });
   if (path === '/bps') return json({ bps: bps() });
+  if (path === '/remote' && req.method === 'POST') {
+    const parts = [];
+    req.on('data', (c) => parts.push(c));
+    return req.on('end', () => {
+      let o;
+      try { o = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch (e) { return fail(res, 400); }
+      return remote(o, res, json);
+    });
+  }
   if (!/^https?:\/\//i.test(q.get('u') || '')) return fail(res, 400);
   if (/^\/src\/play(\/|$)/.test(path)) return play(req, res, q);
   if (/^\/src\/live(\/|$)/.test(path)) return live(req, res, q);
@@ -410,5 +540,5 @@ function start(port) {
   return servers[0];
 }
 
-module.exports = { onStart: () => { start(); }, onRequest: () => { start(); }, onExit: () => { servers.forEach((s) => s.close()); servers = []; }, start: start };
+module.exports = { onStart: () => { start(); }, onRequest: () => { start(); }, onExit: () => { stopRemote(R); servers.forEach((s) => s.close()); servers = []; }, start: start };
 if (require.main === module) start();

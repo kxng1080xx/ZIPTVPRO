@@ -86,6 +86,8 @@ data class Download(
  */
 class Downloads(private val model: AppModel, private val dir: File?) {
     val supported get() = dir != null
+    /** Room left on the phone. */
+    fun free() = dir?.parentFile?.usableSpace ?: 0L
     var list by mutableStateOf<List<Download>>(emptyList()); private set
     private val index = dir?.let { File(it, "downloads.json") }
     private val mobileFile = dir?.let { File(it, "mobile_data") }
@@ -133,13 +135,16 @@ class Downloads(private val model: AppModel, private val dir: File?) {
     private fun mine(d: Download) = d.login == model.active?.id || Extras.isExt(d.item.streamId)
     fun of(key: String?): Download? = list.firstOrNull { it.item.progressKey == key && mine(it) }
 
-    /** [item] from this phone when it's downloaded. */
-    fun local(item: Playable): Playable = if (item.file != null) item else of(item.progressKey)?.let(::playable) ?: item
+    /** [item]'s download, also when it was saved from another copy of the title (another playlist, the built-in catalog, "Dune 4K"). */
+    fun find(item: Playable): Download? = of(item.progressKey) ?: item.source?.let { q -> list.filter { it.item.kind == item.kind && sameTitle(q, it.item.source) }.let { l -> l.firstOrNull { it.state == Download.State.Done } ?: l.firstOrNull() } }
 
-    private fun playable(d: Download): Playable? {
+    /** [item] from this phone when it's downloaded, wherever in the app it was started. */
+    fun local(item: Playable): Playable = if (item.file != null) item else find(item)?.let { playable(it, item) } ?: item
+
+    private fun playable(d: Download, item: Playable = d.item): Playable? {
         val f = d.file?.takeIf { d.state == Download.State.Done }?.let { File(File(dir, d.folder), it) }?.takeIf { it.exists() } ?: return null
         fun uri(x: File) = "file://" + x.toURI().rawPath // three slashes, which VLC needs; Path.toUri isn't on Android 7
-        return d.item.copy(file = uri(f), fileSubtitle = d.subtitle?.let { uri(File(File(dir, d.folder), it)) })
+        return item.copy(file = uri(f), fileSubtitle = d.subtitle?.let { uri(File(File(dir, d.folder), it)) })
     }
 
     fun play(d: Download) {
@@ -149,7 +154,7 @@ class Downloads(private val model: AppModel, private val dir: File?) {
     }
 
     fun add(item: Playable) {
-        if (!supported || item.progressKey == null || of(item.progressKey) != null) return
+        if (!supported || item.progressKey == null || find(item) != null) return
         list = list + Download(item, model.active?.id.orEmpty(), java.util.UUID.randomUUID().toString(), Download.State.Queued)
         save(); start()
     }
@@ -182,7 +187,7 @@ class Downloads(private val model: AppModel, private val dir: File?) {
 
     /** [item] was seen to the end. */
     fun watched(item: Playable) {
-        val d = of(item.progressKey) ?: return
+        val d = list.firstOrNull { item.file?.contains(it.folder) == true } ?: of(item.progressKey) ?: return
         if (!smart || item.kind != PlayKind.Episode || d.watched || d.state != Download.State.Done) return
         update(d.folder, true) { it.copy(watched = true) }
         start()
@@ -343,6 +348,20 @@ class Downloads(private val model: AppModel, private val dir: File?) {
         private const val KEEP_FREE = 300L * 1024 * 1024
         private const val MIN_VIDEO = 1024L * 1024
 
+        private fun plain(title: String) = title.replace(Regex("""\(\d{4}\)|\b(4k|uhd|fhd|hd|2160p|1080p|720p)\b""", RegexOption.IGNORE_CASE), " ").lowercase().filter { it.isLetterOrDigit() }
+
+        /** One film or one episode, by IMDb id, else by name and year (a show's year may be missing, a film's may not: remakes). */
+        fun sameTitle(a: SourceQuery, b: SourceQuery?): Boolean {
+            if (b == null || a.series != b.series || a.season != b.season || a.episode != b.episode) return false
+            if (a.imdb != null && b.imdb != null) return a.imdb == b.imdb
+            val (x, y) = a.year?.take(4)?.toIntOrNull() to b.year?.take(4)?.toIntOrNull()
+            return plain(a.title).let { it.isNotEmpty() && it == plain(b.title) } && (x == y && x != null || a.series && (x == null || y == null))
+        }
+
+        /** What [d] is listed under: its show, or itself for a movie. */
+        fun groupOf(d: Download) = if (d.item.kind == PlayKind.Episode) "show:" + plain(showOf(d)) else d.folder
+        fun showOf(d: Download) = d.item.source?.title ?: d.item.title.substringBeforeLast(" · ")
+
         fun replaced(all: List<Download>) = all.filter { d ->
             d.watched && !d.next.isNullOrEmpty() && all.any { it.login == d.login && it.item.progressKey == d.next && it.state == Download.State.Done }
         }
@@ -449,7 +468,8 @@ internal fun gb(bytes: Long) = if (bytes >= 1L shl 30) "%.1f GB".format(bytes / 
 internal fun DownloadButton(model: AppModel, key: String, item: () -> Playable) {
     val dl = model.downloads
     if (!dl.supported) return
-    val d = dl.list.let { dl.of(key) }
+    val made = remember(key) { item() }
+    val d = dl.list.let { dl.find(made) }
     var asking by remember { mutableStateOf<Download?>(null) }
     when (d?.state) {
         null -> IconAction(Icons.Rounded.Download, "Download", Z.textMuted) { dl.add(item()) }
@@ -469,6 +489,17 @@ internal fun status(d: Download) = when (d.state) {
     Download.State.Failed -> "${d.note ?: "Failed"}. Tap to try again"
     Download.State.Queued -> d.note ?: "Queued"
     Download.State.Running -> if (d.fraction > 0f) "${(d.fraction * 100).toInt()}% · ${gb(d.bytes)}" else "Finding a source…"
+}
+
+/** One line for a show's downloads. */
+internal fun showLine(all: List<Download>): String {
+    val failed = all.count { it.state == Download.State.Failed }
+    val left = all.count { it.state != Download.State.Done } - failed
+    return "${all.size} episode${if (all.size == 1) "" else "s"} · " + when {
+        failed > 0 -> "$failed failed"
+        left > 0 -> all.firstNotNullOfOrNull { it.note } ?: "$left to download"
+        else -> gb(all.sumOf { it.bytes })
+    }
 }
 
 @Composable
@@ -491,8 +522,16 @@ internal fun DownloadsRow(model: AppModel) {
     Column {
         RowTitle(if (used > 0) "Downloads · ${gb(used)}" else "Downloads")
         ScrollRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(dl.list.asReversed(), key = { it.folder }) { d ->
-                Box(Modifier.animateItem().width(200.dp)) {
+            items(dl.list.asReversed().groupBy(Downloads::groupOf).entries.toList(), key = { it.key }) { (key, all) ->
+                val d = all.first()
+                if (d.item.kind == PlayKind.Episode) Box(Modifier.animateItem().width(200.dp)) { // a show is one card; its episodes are in Settings > Downloads
+                    ArtCard(ratio = 16f / 9f, onClick = { model.openDownloads(key) }, art = {
+                        AsyncImage(d.item.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    }) {
+                        Text(Downloads.showOf(d), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(showLine(all), color = Z.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else Box(Modifier.animateItem().width(200.dp)) {
                     ArtCard(ratio = 16f / 9f, enabled = d.state == Download.State.Done || d.state == Download.State.Failed,
                         onClick = { if (d.state == Download.State.Done) dl.play(d) else dl.retry(d) }, art = {
                             AsyncImage(d.item.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = if (d.state == Download.State.Done) 1f else 0.45f)

@@ -99,6 +99,6 @@
 
   self.ZiptvNet = {
     fetch: httpFetch, ensureService: ensureService, query: q,
-    up: function () { return service; }, SERVICE: SERVICE, IMAGES: IMAGES,
+    up: function () { return service; }, SERVICE: SERVICE, IMAGES: IMAGES, PHONES: 'http://127.0.0.1:47626',
   };
 })();

@@ -589,7 +589,7 @@ const cloud = body => fetch('/api/device', { method: 'POST', headers: { 'Content
   body: JSON.stringify({ device_id: deviceCode(), platform: 'web', app_version: 'web', ...body }) }).then(r => r.json());
 let device = null; // the last check-in: { expired, expires_at, notice, playlists }
 
-/* The device code's playlists (admin panel, or added here) merged into this browser's list:
+/* The device code's playlists (admin panel) merged into this browser's list:
    new ones added, changed ones updated, ones the panel removed (or an expired code) dropped. Local-only ones stay. */
 function merge(d) {
   if (!d || d.error) return false;
@@ -617,7 +617,8 @@ function setActive(p) {
   LS.set('active', p ? p.id : '');
 }
 
-function loginScreen(msg) {
+/* No playlist yet: this browser's code. Playlists only come from the admin panel. */
+function codeScreen() {
   const box = document.createElement('div');
   box.id = 'login';
   box.innerHTML = `<div class="card">
@@ -627,57 +628,17 @@ function loginScreen(msg) {
       <div class="lbl">DEVICE ACTIVATION</div>
       <div class="code">${deviceCode()}</div>
       <p class="muted">Give this code to your provider. Your playlist appears here once it's added.</p>
-      <button class="alt" type="button" data-to="manual">Enter playlist details instead</button>
     </div>
-    <form class="hidden">
-      <input class="field" name="host" placeholder="Server URL or M3U link" autocomplete="url" autocapitalize="off" spellcheck="false" required>
-      <input class="field" name="user" placeholder="Username" autocomplete="username" autocapitalize="off" spellcheck="false">
-      <input class="field" name="pass" placeholder="Password" type="password" autocomplete="current-password">
-      <div class="err" aria-live="polite">${msg || ''}</div>
-      <button class="go" type="submit">Sign in</button>
-      <button class="alt" type="button" data-to="code">Back to device activation</button>
-    </form>
   </div>`;
   document.body.appendChild(box);
-  const form = box.querySelector('form'), act = box.querySelector('.act-code');
-  const show = manual => { form.classList.toggle('hidden', !manual); act.classList.toggle('hidden', manual); if (manual) form.host.focus(); };
-  box.querySelectorAll('[data-to]').forEach(b => { b.onclick = () => show(b.dataset.to === 'manual'); });
-  if (msg) show(true);
-  const enter = () => { clearInterval(poll); location.reload(); };
   // Checks in now and every 10 s until the provider adds a playlist to this code.
   const check = () => cloud({}).then(d => {
     merge(d);
     box.querySelector('.notice').textContent = d && d.expired ? ['Your subscription has expired', d.notice].filter(Boolean).join('\n') : '';
-    if (saved.length && document.body.contains(box)) { setActive(saved[0]); enter(); }
+    if (saved.length) { clearInterval(poll); setActive(saved[0]); location.reload(); }
   }).catch(() => {});
   const poll = setInterval(check, 10000);
   check();
-  form.onsubmit = e => {
-    e.preventDefault();
-    addPlaylist(form.host.value, form.user.value, form.pass.value, t => { form.querySelector('.err').textContent = t; }).then(ok => { if (ok) enter(); });
-  };
-}
-/* Sign in to a provider, save it (here and on the device code, so the admin panel sees it) and make it the one playing.
-   Resolves true when it's saved; says what went wrong through note(). */
-function addPlaylist(host, user, pass, note) {
-  const c = parseLogin(host, user, pass);
-  if (!c) { note('Enter the server URL, username and password, or an M3U link'); return Promise.resolve(false); }
-  note('Signing in…');
-  const check = c.url ? getM3u(c.url).then(() => true) : xt(c, '').then(j => !!(j && j.user_info && String(j.user_info.auth) === '1'));
-  return check.then(ok => {
-    if (!ok) throw new Error('auth');
-    const name = label(c), p = saved.find(x => same(x, c)) || { id: 'p' + Date.now(), name };
-    Object.assign(p, c);
-    if (!saved.includes(p)) saved.push(p);
-    LS.set('playlists', saved); setActive(p);
-    if (c.url) return true; // the device code only keeps Xtream logins
-    return cloud({ action: 'add_playlist', name, server_url: c.host, username: c.user, password: c.pass })
-      .then(r => { if (r && r.id) { p.cloud = r.id; LS.set('playlists', saved); } }, () => {}).then(() => true);
-  }).catch(e => {
-    note(c.url ? 'Couldn\'t load that M3U link' : /^HTTP/.test(e.message) || e.message === 'auth' ? 'Couldn\'t sign in: check the server URL, username and password'
-      : 'Couldn\'t reach the provider from this browser (it may block web browsers)');
-    return false;
-  });
 }
 
 /* What the Settings page uses (app.js). Switching reloads: every list in this file belongs to one provider. */
@@ -688,7 +649,6 @@ window.ACCOUNT = {
   // The provider's own account: expiry date (unix s) and connections.
   info: id => { const p = saved.find(x => x.id === id); return p && !p.url && !p.tmdb ? xt(p, '').then(j => (j && j.user_info) || null, () => null) : Promise.resolve(null); },
   use(id) { const p = saved.find(x => x.id === id); if (p) { setActive(p); location.reload(); } },
-  add: addPlaylist,
   remove(id) {
     const p = saved.find(x => x.id === id);
     if (!p) return Promise.resolve();
@@ -724,4 +684,4 @@ function start() {
     document.body.appendChild(s);
   }
 }
-if (creds) { start(); recheck(); } else loginScreen();
+if (creds) { start(); recheck(); } else codeScreen();
